@@ -1,0 +1,86 @@
+[
+  {
+    "id": "q1_bottleneck",
+    "question": "Which transition seems to be the biggest bottleneck?",
+    "expected_policy": {
+      "needs_event_log": true,
+      "needs_waiting_time": true,
+      "needs_case_level_analysis": false,
+      "needs_documentation": false,
+      "needs_clarification_check": false
+    },
+    "expected_status": "answered"
+  },
+  {
+    "id": "q2_approval_too_long",
+    "question": "Is the approval step taking too long?",
+    "expected_policy": {
+      "needs_event_log": true,
+      "needs_waiting_time": true,
+      "needs_case_level_analysis": true,
+      "needs_documentation": true,
+      "needs_clarification_check": true
+    },
+    "expected_status": "answered"
+  },
+  {
+    "id": "q3_next_check",
+    "question": "What should I check next?",
+    "expected_policy": {
+      "needs_event_log": true,
+      "needs_waiting_time": true,
+      "needs_case_level_analysis": true,
+      "needs_documentation": true,
+      "needs_clarification_check": false
+    },
+    "expected_status": "answered"
+  },
+  {
+    "id": "q4_policy_shipment_delays",
+    "question": "What does the policy say about shipment delays?",
+    "expected_policy": {
+      "needs_event_log": false,
+      "needs_waiting_time": false,
+      "needs_case_level_analysis": false,
+      "needs_documentation": true,
+      "needs_clarification_check": false
+    },
+    "expected_status": "answered"
+  },
+  {
+    "id": "q5_invoice_delayed",
+    "question": "Is invoice sending delayed?",
+    "expected_policy": {
+      "needs_event_log": true,
+      "needs_waiting_time": true,
+      "needs_case_level_analysis": true,
+      "needs_documentation": true,
+      "needs_clarification_check": true
+    },
+    "expected_status": "answered"
+  },
+  {
+    "id": "q6_slow_cases",
+    "question": "Which cases are slow?",
+    "expected_policy": {
+      "needs_event_log": true,
+      "needs_waiting_time": false,
+      "needs_case_level_analysis": true,
+      "needs_documentation": false,
+      "needs_clarification_check": false
+    },
+    "expected_status": "answered"
+  },
+  {
+    "id": "q7_process_spending_time",
+    "question": "Where is the process spending most time?",
+    "expected_policy": {
+      "needs_event_log": true,
+      "needs_waiting_time": true,
+      "needs_case_level_analysis": false,
+      "needs_documentation": false,
+      "needs_clarification_check": false
+    },
+    "expected_status": "answered"
+  }
+]
