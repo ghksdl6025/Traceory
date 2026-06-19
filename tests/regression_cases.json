@@ -1,0 +1,32 @@
+[
+  {
+    "id": "q1_bottleneck",
+    "question": "Which transition seems to be the biggest bottleneck?",
+    "expected_policy": {
+      "needs_event_log": true,
+      "needs_waiting_time": true,
+      "needs_documentation": false
+    },
+    "expected_evidence_keys": [
+      "average_waiting_times"
+    ],
+    "expected_answer_contains": [
+      "Approve Order",
+      "Ship Goods"
+    ]
+  },
+  {
+    "id": "q2_shipment_policy",
+    "question": "What does the policy say about shipment delays?",
+    "expected_policy": {
+      "needs_event_log": false,
+      "needs_documentation": true
+    },
+    "expected_evidence_keys": [
+      "documentation_evidence"
+    ],
+    "expected_answer_contains": [
+      "Shipment"
+    ]
+  }
+]
