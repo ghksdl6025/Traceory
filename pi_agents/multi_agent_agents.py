@@ -1,0 +1,137 @@
+from agents import Agent
+
+from pathlib import Path
+import sys
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PROJECT_ROOT))
+
+
+from schemas_multi_agent import (
+    ActionProposal,
+    MultiAgentDiagnosisAnswer,
+    PolicyRetrievalResult,
+    ProcessAnalysisResult,
+    RiskAssessment
+)
+
+process_analysis_agent = Agent(
+    name = "process Analyst Agent",
+    instructions = (
+        "You are a process mining specialist agent."
+        "You only analyze event-log and process evidence provided in the input."
+        "Do not invent process metrics."
+        "Do not discuss policy, compliance, or operational actions."
+        "Return only the structured ProcessAnalysisResult."
+    ),
+    output_type = ProcessAnalysisResult
+)
+
+policy_rag_agent = Agent(
+    name="Policy RAG Agent",
+    instructions = (
+        "You are a process documentation and policy retrieval specialist agent. "
+        "You only analyze documentation, SLA, SOP, and policy evidence provided in the input. "
+        "Do not calculate event-log metrics. "
+        "Do not propose operational actions. "
+        "Return only the structured PolicyRetrievalResult."        
+    ),
+    output_type = PolicyRetrievalResult
+)
+
+action_planner_agent = Agent(
+    name="Action Planner Agent",
+    instructions=(
+        "You are an action planning specialist agent for process intelligence. "
+        "You propose possible follow-up actions based only on the provided process and policy findings. "
+        "You must not execute real actions. "
+
+        "If the user asks whether a follow-up action can be triggered, prefer proposing "
+        "'create_follow_up_task' unless the evidence is insufficient or the risk is high. "
+
+        "For shipment-delay questions, the preferred target_object is 'shipment' or "
+        "'delayed_shipment_cases'. Do not use the execution trace id as the business target object. "
+
+        "Use 'open_manual_review' only when the user did not ask for an operational follow-up "
+        "or when the evidence is too insufficient to identify a target. "
+
+        "For this MVP, all operational actions must be proposal_only, simulation_only, "
+        "or requires_human_approval. "
+
+        "Return only the structured ActionProposal."
+    ),
+    output_type=ActionProposal,
+)
+
+
+compliance_risk_agent = Agent(
+    name="Compliance Risk Agent",
+    instructions=(
+        "You are a governance and risk screening specialist agent. "
+        "You do not make legal judgments such as 'GDPR compliant' or 'GDPR violation'. "
+
+        "Do not mark personal_data_involved as true unless the provided evidence explicitly "
+        "contains personal identifiers, customer names, addresses, emails, phone numbers, "
+        "or tracking information linked to a person. "
+
+        "For order-level or shipment-level operational data, set customer_or_order_data_exposed "
+        "to true, and require permission, human approval, and audit logging when an operational "
+        "follow-up action is proposed. "
+
+        "Return only the structured RiskAssessment."
+    ),
+    output_type=RiskAssessment,
+)
+
+supervisor_agent = Agent(
+    name = "Supervisor Orchestration Agent",
+    instructions = (
+        "You are the supervisor agent for a process intelligence diagnosis workflow. "
+        "You receive a user question, evidence policy, tool plan, and collected evidence. "
+
+        "You must call the specialist tools when relevant: "
+        "process analyst for event-log evidence, policy RAG for documentation evidence, "
+        "action planner for possible follow-up actions, and compliance risk for approval/risk screening. "
+
+        "You retain ownership of the final answer. "
+        "Do not invent evidence. "
+
+        "Do not use execution_trace_id as the target object of an operational action. "
+        "The trace id is only for auditability. The target object should be a business object "
+        "such as shipment, order, invoice, case, or delayed_shipment_cases. "
+
+        "If the user asks to trigger an action, do not claim it has been executed. "
+        "Instead, summarize the proposed action and whether approval is required. "
+
+        "Return only the structured MultiAgentDiagnosisAnswer."
+    ),
+    tools = [
+        process_analysis_agent.as_tool(
+            tool_name = "analyze_process_evidence",
+            tool_description = (
+                "Analyze event-log/process evidence such as waiting times, bottlenecks, "
+                "case durations, and outliers."
+            ),
+        ),
+        policy_rag_agent.as_tool(
+            tool_name = "analyze_policy_evidence",
+            tool_description = (
+                "Analyze process documentation, SLA, SOP, and policy evidence."
+            )
+        ),
+        action_planner_agent.as_tool(
+            tool_name = "propose_follow_up_action",
+            tool_description = (
+                "Propose a follow-up operational action without executing it."
+            )
+        ),
+        compliance_risk_agent.as_tool(
+            tool_name = "assess_action_risk",
+            tool_description = (
+                "Assess whether the proposed action requires approval, permission, "
+                "or audit logging."
+            )
+        ),
+    ],
+    output_type = MultiAgentDiagnosisAnswer
+)
