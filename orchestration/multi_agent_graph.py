@@ -17,12 +17,18 @@ from schemas_multi_agent import (
     RiskAssessment
 )
 
+from orchestration.evidence_policy import infer_required_evidence
+from orchestration.tool_planner import create_tool_plan
+from orchestration.evidence_collector import collect_evidence
+
 class MultiAgentState(TypedDict, total=False):
     user_input: str
     conversation: List[Any]
 
     trace_id: str
-    stage7_state: Dict[str, Any]
+
+    evidence_policy: Dict[str, Any]
+    tool_plan: Dict[str, Any]
     collected_evidence: Dict[str, Any]
 
     process_analysis: ProcessAnalysisResult
@@ -179,42 +185,42 @@ def summarize_average_waiting_times(average_waiting_time: Any) -> tuple[Optional
     
     return None, str(data)
 
-async def collect_stage7_evidence_node(state: MultiAgentState) -> Dict[str, Any]:
+async def collect_required_evidence_node(state: MultiAgentState) -> Dict[str, Any]:
     trace_id = state.get("trace_id") or f"trace_{uuid4().hex[:8]}"
     user_input = state["user_input"]
 
-    stage7_state = await process_graph.ainvoke(
-        {
-            "user_input": user_input,
-            "conversation": state.get("conversation", []),
-        }
-    )
-
-    stage7_state_dict = to_dict(stage7_state)
-    collected_evidence = (
-        stage7_state_dict.get("collected_evidence") or stage7_state_dict.get("evidence") or
-        {}
-    )
+    policy = infer_required_evidence(user_input)
+    tool_plan = create_tool_plan(user_input, policy)
+    collected_evidence = await collect_evidence(user_input=user_input, policy=policy, tool_plan=tool_plan)
+    
+    policy_dict = to_dict(policy)
+    tool_plan_dict = to_dict(tool_plan)
+    collected_evidence_dict = to_dict(collected_evidence)
 
     new_state: MultiAgentState = {
         **state,
         "trace_id": trace_id,
-        "stage7_state": stage7_state_dict,
-        "collected_evidence": collected_evidence
+        "evidence_policy": policy_dict,
+        "tool_plan": tool_plan_dict,
+        "collected_evidence": collected_evidence_dict
     }
 
     return {
         "trace_id": trace_id,
-        "stage7_state": stage7_state_dict,
-        "collected_evidence": collected_evidence,
+        "evidence_policy": policy_dict,
+        "tool_plan": tool_plan_dict,
+        "collected_evidence": collected_evidence_dict,
         "trace_events": add_trace(
             new_state,
             agent_name="supervisor",
-            activity="collect_stage7_evidence",
+            activity="collect_required_evidence",
             status = "completed",
             input_summary=user_input,
-            output_summary=f"Collected evidence keys: {list(collected_evidence.keys())}",
-            tools_used=["stage7_process_graph"]
+            output_summary=(
+                f"Policy={policy_dict}; "
+                f"Evidence keys={list(collected_evidence_dict.keys())}"
+            ),
+            tools_used=["infer_evidence_policy", "create_tool_plan", "collect_evidence"]
         )
     }
 
@@ -478,16 +484,16 @@ async def supervisor_aggregate_node(state: MultiAgentState) -> Dict[str, Any]:
 
 workflow = StateGraph(MultiAgentState)
 
-workflow.add_node("collect_stage7_evidence", collect_stage7_evidence_node)
+workflow.add_node("collect_required_evidence", collect_required_evidence_node)
 workflow.add_node("process_analyst", process_analyst_node)
 workflow.add_node("policy_rag", policy_rag_node)
 workflow.add_node("action_planner", action_planner_node)
 workflow.add_node("risk_assessment", risk_assessment_node)
 workflow.add_node("supervisor_aggregate", supervisor_aggregate_node)
 
-workflow.set_entry_point("collect_stage7_evidence")
+workflow.set_entry_point("collect_required_evidence")
 
-workflow.add_edge("collect_stage7_evidence", "process_analyst")
+workflow.add_edge("collect_required_evidence", "process_analyst")
 workflow.add_edge("process_analyst", "policy_rag")
 workflow.add_edge("policy_rag", "action_planner")
 workflow.add_edge("action_planner", "risk_assessment")

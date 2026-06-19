@@ -23,6 +23,10 @@ async def test_stage8_multi_agent_graph_shipment_delay_action_question():
     assert "risk_assessment" in final_state
     assert "final_answer" in final_state
     assert "trace_events" in final_state
+    assert "evidence_policy" in final_state
+    assert "tool_plan" in final_state
+    assert "collected_evidence" in final_state
+    assert "stage7_state" not in final_state
 
     process_analysis = final_state["process_analysis"]
     policy_retrieval = final_state["policy_retrieval"]
