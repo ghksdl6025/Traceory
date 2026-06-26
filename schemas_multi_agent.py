@@ -3,6 +3,8 @@ from pydantic import BaseModel, Field
 
 from schemas import EvidenceItem
 
+from datetime import datetime
+
 ConfidenceLevel = Literal["low", "medium", "high"]
 
 class ProcessAnalysisResult(BaseModel):
@@ -119,3 +121,40 @@ class MultiAgentDiagnosisAnswer(BaseModel):
     confidence: ConfidenceLevel = "medium"
     execution_trace_id: str
 
+class ApprovalRequest(BaseModel):
+    """
+    Human approval request for a proposed operational action.
+    No real action should be executed before approval.
+    """
+
+    approval_id: str
+    trace_id: str
+    user_input: str
+    action: ActionProposal
+    risk_assessment: RiskAssessment
+    status: Literal["pending", "approved", "rejected"] = "pending"
+    created_at: str
+    decided_at: Optional[str] = None
+    decision_reason: Optional[str] = None
+
+class ActionExecutionResult(BaseModel):
+    """
+    Result of simulated action execution.
+    This MVP never performs real-world execution.
+    """
+
+    execution_id: str
+    approval_id: str
+    trace_id: str
+    action_type: str
+    target_object: Optional[str] = None
+    status: Literal[
+        "simulated_completed",
+        "blocked_no_approval",
+        "rejected",
+        "failed"
+    ]
+    message: str
+    executed_at: str
+    real_execution_performed: bool = False
+    
