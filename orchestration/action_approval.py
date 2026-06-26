@@ -1,14 +1,18 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 from uuid import uuid4
 from datetime import datetime, timezone
+
+import json
 
 from schemas_multi_agent import (
     ApprovalRequest,
     ActionExecutionResult,
-    MultiAgentDiagnosisAnswer
+    MultiAgentDiagnosisAnswer,
+    ActionProposal,
+    RiskAssessment
 )
 
 from orchestration.trace_logger import append_jsonl, to_jsonable
@@ -139,3 +143,106 @@ def simulated_action_executions(
 
     return result
 
+def load_latest_approval_by_id(
+        approval_id: str,
+        path: Path = APPROVAL_LOG_PATH
+) -> ApprovalRequest:
+    """
+    Load the latest approval state for an approval_id from the JSONL approval log.
+    """
+
+    if not path.exists():
+        raise FileNotFoundError(f"Approval log not found: {path}")
+    
+    latest_approval = None
+
+    with path.open("r", encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+
+            record = json.loads(line)
+            approval_data = record.get("approval") or {}
+
+            if approval_data.get("approval_id") == approval_id:
+                latest_approval = approval_data
+    
+    if latest_approval is None:
+        raise ValueError(f"Approval id not found: {approval_id}")
+    
+    return ApprovalRequest(**latest_approval)
+
+def create_approval_request_from_parts(
+        trace_id: str,
+        user_input: str,
+        proposed_action: dict,
+        risk_assessment: dict,
+        path: Path = APPROVAL_LOG_PATH
+) -> dict:
+    """
+    MCP-friendly approval creation.
+    Receives plain dictionaries and returns a plain dictionary.
+    """
+
+    action = ActionProposal(**proposed_action)
+    risk = RiskAssessment(**risk_assessment)
+
+    approval = ApprovalRequest(
+        approval_id=f"approval_{uuid4().hex[:8]}",
+        trace_id=trace_id,
+        user_input=user_input,
+        action=action,
+        risk_assessment=risk,
+        status="pending",
+        created_at=utc_now_iso(),
+    )
+
+    append_jsonl(
+        {
+            "event_type": "approval_requested",
+            "timestamp": utc_now_iso(),
+            "approval": to_jsonable(approval)
+        },
+        path = path
+    )
+
+    return to_jsonable(approval)
+
+def record_approval_decision_by_id(approval_id: str, approved: bool, reason: str, path: Path = APPROVAL_LOG_PATH) -> dict:
+    """
+    MCP-friendly approval decision.
+    Loads the approval by id, updates status, and appends the decision event.
+    """
+    approval = load_latest_approval_by_id(approval_id=approval_id, path=path)
+
+    updated = record_approval_decision(
+        approval = approval,
+        approved = approved,
+        reason = reason,
+        path = path
+    )
+
+    return to_jsonable(updated)
+
+def simulate_action_execution_by_approval_id(
+        approval_id: str,
+        approval_path: Path = APPROVAL_LOG_PATH,
+        execution_path: Path = EXECUTION_LOG_PATH
+) -> dict:
+    """
+    MCP-friendly simulated execution.
+    Loads approval by id and simulates execution only if approved.
+    """
+
+    approval = load_latest_approval_by_id(
+        approval_id=approval_id,
+        path = approval_path
+    )
+
+    result = simulated_action_executions(
+        approval = approval,
+        path = execution_path
+    )
+
+    return to_jsonable(result)

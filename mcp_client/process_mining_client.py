@@ -4,6 +4,7 @@ import json
 from contextlib import AsyncExitStack
 from typing import Any
 
+from agents import result
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
@@ -101,4 +102,29 @@ class ProcessMiningMCPClient:
     ) -> Any:
         return await self._call_tool(
             "retrieve_process_policy", {"query": query, "top_k": top_k}
+        )
+    
+    async def create_approval_request(self, trace_id: str, user_input: str, proposed_action: dict, risk_assessment: dict) -> dict:
+        return await self._call_tool(
+            "create_approval_request", {"trace_id": trace_id, "user_input": user_input, "proposed_action": proposed_action, "risk_assessment": risk_assessment}
+        )
+    
+    async def record_approval_decision(
+        self,
+        approval_id: str,
+        approved: bool,
+        reason: str,
+    ) -> dict:
+        return await self._call_tool(
+            "record_approval_decision",
+            {"approval_id": approval_id, "approved": approved, "reason": reason}
+        )
+
+    async def simulate_action_execution(
+        self,
+        approval_id: str,
+    ) -> dict:
+        return await self._call_tool(
+            "simulate_action_execution",
+            {"approval_id": approval_id}
         )

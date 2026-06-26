@@ -11,13 +11,27 @@ import json
 from orchestration.multi_agent_graph import multi_agent_graph
 from orchestration.agentic_supervisor_runner import run_agentic_supervisor
 from orchestration.trace_logger import log_multi_agent_run, to_jsonable
-from orchestration.action_approval import (
-    answer_requires_human_approval,
-    create_approval_request,
-    record_approval_decision,
-    simulate_action_execution,
-)
+from mcp_client.process_mining_client import ProcessMiningMCPClient
+from orchestration.evidence_collector import MCP_SERVER_URL
 
+def answer_requires_human_approval(answer) -> bool:
+    """
+    Local check only.
+    The actual approval creation / decision / simulated execution
+    must go through MCP tools.
+    """
+    action = answer.proposed_action
+    risk = answer.risk_assessment
+
+    if action is None or risk is None:
+        return False
+    
+    if action.action_type == "no_action":
+        return False
+    
+    return (
+        action.execution_mode == "requires_human_approval" or risk.human_approval_required is True
+    )
 
 async def main():
     question = (
@@ -59,11 +73,13 @@ async def main():
         print("\nNo human approval is required. No action simulation will be created.")
         return
 
-    approval = create_approval_request(
-        answer=answer,
-        user_input=question,
-    )
-
+    async with ProcessMiningMCPClient(MCP_SERVER_URL) as client:
+        approval = await client.create_approval_request(
+            trace_id=answer.execution_trace_id,
+            user_input=question,
+            proposed_action=to_jsonable(answer.proposed_action),
+            risk_assessment=to_jsonable(answer.risk_assessment),
+        )
     print("\n" + "=" * 80)
     print("APPROVAL REQUEST CREATED")
     print("=" * 80)
@@ -71,30 +87,37 @@ async def main():
 
     decision = input("\nApprove simulated action? [y/N]: ").strip().lower()
 
-    if decision == "y":
-        decided = record_approval_decision(
-            approval=approval,
-            approved=True,
-            reason="User approved the simulated follow-up action.",
-        )
-    else:
-        decided = record_approval_decision(
-            approval=approval,
-            approved=False,
-            reason="User rejected or skipped the simulated follow-up action.",
+    async with ProcessMiningMCPClient(MCP_SERVER_URL) as client:
+        if decision == "y":
+            decided = await client.record_approval_decision(
+                approval_id=approval["approval_id"],
+                approved=True,
+                reason="User approved the simulated follow-up action.",
+            )
+        else:
+            decided = await client.record_approval_decision(
+                approval_id=approval["approval_id"],
+                approved=False,
+                reason="User rejected or skipped the simulated follow-up action.",
+            )
+
+        print("\n" + "=" * 80)
+        print("APPROVAL DECISION RECORDED")
+        print("=" * 80)
+        print(
+            json.dumps(decided,indent=2,ensure_ascii=False,default=str,
+            )
         )
 
-    execution_result = simulate_action_execution(decided)
+
+        execution_result = await client.simulate_action_execution(approval_id=decided["approval_id"])
 
     print("\n" + "=" * 80)
     print("SIMULATED ACTION EXECUTION RESULT")
     print("=" * 80)
     print(
         json.dumps(
-            to_jsonable(execution_result),
-            indent=2,
-            ensure_ascii=False,
-            default=str,
+            execution_result, indent=2, ensure_ascii=False, default=str
         )
     )
 
