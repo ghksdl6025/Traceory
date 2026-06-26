@@ -3,7 +3,7 @@ from pydantic import BaseModel, Field
 
 from schemas import EvidenceItem
 
-from datetime import datetime
+from datetime import datetime, timezone
 
 ConfidenceLevel = Literal["low", "medium", "high"]
 
@@ -102,6 +102,9 @@ class AgentTraceEvent(BaseModel):
     agent_name: str
     activity: str
     status: Literal["started", "completed", "failed", "skipped"]
+    timestamp: str = Field(
+        default_factory=lambda: datetime.now(timezone.utc).isoformat()
+    )
     input_summary: Optional[str] = None
     output_summary: Optional[str] = None
     tools_used: List[str] = Field(default_factory=list)
