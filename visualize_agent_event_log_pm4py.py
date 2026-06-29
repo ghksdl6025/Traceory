@@ -8,7 +8,7 @@ import pm4py
 from pm4py.visualization.dfg import visualizer as dfg_visualizer
 
 
-EVENT_LOG_PATH = Path("logs") / "multi_agent_event_log.csv"
+EVENT_LOG_PATH = Path("logs") / "process_improvement_event_log.csv"
 OUTPUT_DIR = Path("logs") / "visualizations"
 
 

@@ -8,7 +8,7 @@ from typing import Any, Dict, List, Optional
 
 TRACE_DIR = Path("logs")
 TRACE_PATH = TRACE_DIR / "multi_agent_traces.jsonl"
-
+ENTRYPOINT_TRACE_PATH = TRACE_DIR / "process_improvement_entrypoint_runs.jsonl"
 
 def to_jsonable(obj: Any) -> Any:
     if obj is None:
@@ -16,10 +16,16 @@ def to_jsonable(obj: Any) -> Any:
 
     if isinstance(obj, dict):
         return {key: to_jsonable(value) for key, value in obj.items()}
-
+    
+    if isinstance(obj, type):
+        return str(obj)
+    
     if isinstance(obj, list):
         return [to_jsonable(item) for item in obj]
 
+    if isinstance(obj, tuple):
+        return [to_jsonable(item) for item in obj]
+    
     if hasattr(obj, "model_dump"):
         return to_jsonable(obj.model_dump())
 
@@ -67,6 +73,32 @@ def log_multi_agent_run(
         "collected_evidence_keys": list(to_jsonable(collected_evidence).keys()),
         "deterministic_trace_events": to_jsonable(deterministic_trace_events),
         "final_answer": to_jsonable(final_answer),
+    }
+
+    append_jsonl(record, path=path)
+
+def log_entrypoint_run(
+        entry_trace_id: str,
+        user_input: str,
+        route_decision: Any,
+        routed_result: Dict[str, Any],
+        started_at: str,
+        route_decided_at: str,
+        route_execution_started_at: str,
+        completed_at: str,
+        path: Path = ENTRYPOINT_TRACE_PATH
+) -> None:
+    record = {
+        "timestamp": utc_now_iso(),
+        "event_type": "process_improvement_entrypoint_run",
+        "entry_trace_id": entry_trace_id,
+        "user_input": user_input,
+        "started_at": started_at,
+        "route_decided_at": route_decided_at,
+        "route_execution_started_at": route_execution_started_at,
+        "completed_at": completed_at,
+        "route_decision": to_jsonable(route_decision),
+        "routed_result": to_jsonable(routed_result),
     }
 
     append_jsonl(record, path=path)
