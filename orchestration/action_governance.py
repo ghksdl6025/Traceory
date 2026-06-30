@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from typing import Optional
 
-from schemas_multi_agent import (
+from pi_schemas.multi_agent import (
     ActionProposal,
     MultiAgentDiagnosisAnswer,
 )

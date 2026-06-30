@@ -6,8 +6,8 @@ from uuid import uuid4
 
 from langgraph.graph import StateGraph, END
 
-from schemas import EvidenceItem
-from schemas_multi_agent import (
+from pi_schemas.common import EvidenceItem
+from pi_schemas.multi_agent import (
     ActionProposal,
     AgentTraceEvent,
     MultiAgentDiagnosisAnswer,

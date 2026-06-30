@@ -1,6 +1,6 @@
 from agents import Agent
 
-from schemas_router import RouteDecision
+from pi_schemas.router import RouteDecision
 
 entry_router_agent = Agent(
     name="process_improvement_entry_router",

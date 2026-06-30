@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 
 import json
 
-from schemas_multi_agent import (
+from pi_schemas.multi_agent import (
     ApprovalRequest,
     ActionExecutionResult,
     MultiAgentDiagnosisAnswer,

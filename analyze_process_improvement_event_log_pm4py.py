@@ -7,14 +7,14 @@ import pandas as pd
 import pm4py
 
 
-EVENT_LOG_PATH = Path("logs") / "multi_agent_event_log.csv"
+EVENT_LOG_PATH = Path("logs") / "process_improvement_event_log.csv"
 
 
-def load_agent_event_log(path: Path = EVENT_LOG_PATH) -> pd.DataFrame:
+def load_process_improvement_event_log(path: Path = EVENT_LOG_PATH) -> pd.DataFrame:
     if not path.exists():
         raise FileNotFoundError(
-            f"Event log not found: {path}. "
-            "Run export_process_improvement_event_log.py first."
+            f"Unified process improvement event log not found: {path}.\n"
+            "Run: python export_process_improvement_event_log.py"
         )
 
     df = pd.read_csv(path)
@@ -45,7 +45,7 @@ def load_agent_event_log(path: Path = EVENT_LOG_PATH) -> pd.DataFrame:
 
 def print_basic_summary(df: pd.DataFrame) -> None:
     print("\n" + "=" * 80)
-    print("BASIC EVENT LOG SUMMARY")
+    print("BASIC PROCESS IMPROVEMENT EVENT LOG SUMMARY")
     print("=" * 80)
 
     print(f"Number of events: {len(df)}")
@@ -60,6 +60,35 @@ def print_basic_summary(df: pd.DataFrame) -> None:
     print("\nResources:")
     for resource, count in df["resource"].value_counts().items():
         print(f"- {resource}: {count}")
+
+
+def print_process_improvement_fields(df: pd.DataFrame) -> None:
+    print("\n" + "=" * 80)
+    print("PROCESS IMPROVEMENT FIELD SUMMARY")
+    print("=" * 80)
+
+    for column in [
+        "route",
+        "selected_specialist",
+        "main_trace_id",
+        "final_status",
+        "action_type",
+        "risk_level",
+        "human_approval_required",
+        "real_execution_performed",
+    ]:
+        if column not in df.columns:
+            continue
+
+        values = df[column].dropna()
+        values = values[values.astype(str) != ""]
+
+        if values.empty:
+            continue
+
+        print(f"\n{column}:")
+        for value, count in values.astype(str).value_counts().items():
+            print(f"- {value}: {count}")
 
 
 def print_variants(df: pd.DataFrame) -> None:
@@ -167,9 +196,14 @@ def print_resource_handoffs(df: pd.DataFrame) -> None:
 
 
 def main() -> None:
-    df = load_agent_event_log()
+    try:
+        df = load_process_improvement_event_log()
+    except FileNotFoundError as e:
+        print(e)
+        return
 
     print_basic_summary(df)
+    print_process_improvement_fields(df)
     print_variants(df)
     print_directly_follows_summary(df)
     print_pm4py_dfg(df)
@@ -179,7 +213,7 @@ def main() -> None:
     print("\n" + "=" * 80)
     print("DONE")
     print("=" * 80)
-    print("This confirms that the multi-agent execution trace can be treated as a process mining event log.")
+    print("This confirms that the unified process improvement event log can be analyzed with process mining views.")
 
 
 if __name__ == "__main__":

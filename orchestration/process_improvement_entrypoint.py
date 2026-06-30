@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from pi_agents.entry_router_agent import entry_router_agent
 from pi_agents.handoff_agents import policy_handoff_agent, risk_handoff_agent, action_handoff_agent, process_handoff_agent
-from schemas_router import RouteDecision
+from pi_schemas.router import RouteDecision
 from orchestration.process_improvement_flow import run_full_process_improvement_flow
 from orchestration.trace_logger import utc_now_iso, log_entrypoint_run
 

@@ -6,7 +6,7 @@ sys.path.insert(0, str(PROJECT_ROOT))
 
 from agents import Agent
 
-from schemas_handoff import HandoffSpecialistAnswer
+from pi_schemas.handoff import HandoffSpecialistAnswer
 
 policy_handoff_agent = Agent(
     name="policy_handoff_agent",
