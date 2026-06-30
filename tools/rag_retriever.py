@@ -1,3 +1,5 @@
+"""Tiny local vector retriever for process policy/documentation evidence."""
+
 from __future__ import annotations
 
 import hashlib
@@ -18,6 +20,8 @@ EMBEDDING_MODEL = "text-embedding-3-small"
 
 @dataclass
 class DocumentChunk:
+    """One markdown-derived documentation chunk."""
+
     chunk_id: str
     source_name: str
     heading: str
@@ -26,18 +30,21 @@ class DocumentChunk:
 
 @dataclass
 class IndexedChunk:
+    """A document chunk plus its embedding."""
+
     chunk: DocumentChunk
     embedding: list[float]
 
 def load_markdown(path: Path = DEFAULT_POLICY_PATH) -> str:
+    """Read the process policy markdown file."""
     if not path.exists():
         raise FileNotFoundError(f"Process policy file not found: {path}")
     return path.read_text(encoding="utf-8")
 
 def chunk_markdown_by_heading(
-        text:str,
-        source_name: str = "process_policy.md",
-        max_chars: int = 900
+    text: str,
+    source_name: str = "process_policy.md",
+    max_chars: int = 900,
 ) -> list[DocumentChunk]:
     """
     Simple heading-aware chunker.
@@ -57,7 +64,7 @@ def chunk_markdown_by_heading(
         if heading_match:
             if current_lines:
                 sections.append((current_heading, "\n".join(current_lines).strip()))
-                current_lines =[]
+                current_lines = []
             current_heading = heading_match.group(2).strip()
         else:
             current_lines.append(line)
@@ -81,9 +88,9 @@ def chunk_markdown_by_heading(
                     _make_chunk(
                         source_name=source_name,
                         heading=heading,
-                        text = chunk_text,
+                        text=chunk_text,
                         section_idx=section_idx,
-                        part_idx = part_idx
+                        part_idx=part_idx,
                     )
                 )
                 buffer = []
@@ -108,7 +115,13 @@ def chunk_markdown_by_heading(
 
     return [chunk for chunk in chunks if chunk.text]
 
-def _make_chunk(source_name: str, heading: str, text: str, section_idx: int, part_idx: int) -> DocumentChunk:
+def _make_chunk(
+    source_name: str,
+    heading: str,
+    text: str,
+    section_idx: int,
+    part_idx: int,
+) -> DocumentChunk:
     raw_id = f"{source_name}:{heading}:{section_idx}:{part_idx}:{text}"
     chunk_id = hashlib.sha1(raw_id.encode("utf-8")).hexdigest()[:12]
 
@@ -116,11 +129,11 @@ def _make_chunk(source_name: str, heading: str, text: str, section_idx: int, par
         chunk_id=chunk_id,
         source_name=source_name,
         heading=heading,
-        text = text,
+        text=text,
         metadata={
             "section_idx": section_idx,
-            "part_idx": part_idx
-        }
+            "part_idx": part_idx,
+        },
     )
 
 def embed_texts(texts: list[str], model: str = EMBEDDING_MODEL) -> list[list[float]]:
@@ -129,16 +142,16 @@ def embed_texts(texts: list[str], model: str = EMBEDDING_MODEL) -> list[list[flo
     
     client = OpenAI()
     response = client.embeddings.create(
-        model = model,
-        input = texts
+        model=model,
+        input=texts,
     )
 
     return [item.embedding for item in response.data]
 
 def build_policy_vector_index(
-        policy_path: Path = DEFAULT_POLICY_PATH,
-        index_path: Path = DEFAULT_INDEX_PATH,
-        force_rebuild: bool = False
+    policy_path: Path = DEFAULT_POLICY_PATH,
+    index_path: Path = DEFAULT_INDEX_PATH,
+    force_rebuild: bool = False,
 ) -> list[IndexedChunk]:
     """
     Build or load a small local vector index.
@@ -184,6 +197,7 @@ def build_policy_vector_index(
     return indexed
 
 def load_policy_vector_index(index_path: Path = DEFAULT_INDEX_PATH) -> list[IndexedChunk]:
+    """Load the cached local vector index."""
     raw = json.loads(index_path.read_text(encoding="utf-8"))
 
     indexed: list[IndexedChunk] = []
@@ -194,17 +208,18 @@ def load_policy_vector_index(index_path: Path = DEFAULT_INDEX_PATH) -> list[Inde
             source_name=chunk_data["source_name"],
             heading=chunk_data["heading"],
             text=chunk_data["text"],
-            metadata=chunk_data["metadata"]
+            metadata=chunk_data["metadata"],
         )
         indexed.append(
             IndexedChunk(
                 chunk=chunk,
-                embedding=item["embedding"]
+                embedding=item["embedding"],
             )
         )
     return indexed
 
 def cosine_similarity(query_embedding: list[float], matrix: np.ndarray) -> np.ndarray:
+    """Return cosine similarity scores for one query vector against a matrix."""
     query = np.array(query_embedding, dtype=np.float32)
 
     query_norm = np.linalg.norm(query)
@@ -216,25 +231,26 @@ def cosine_similarity(query_embedding: list[float], matrix: np.ndarray) -> np.nd
     return matrix @ query / denominator
 
 def retrieve_policy_chunks(
-        query: str,
-        top_k: int = 3,
-        policy_path: Path = DEFAULT_POLICY_PATH,
-        index_path: Path = DEFAULT_INDEX_PATH
+    query: str,
+    top_k: int = 3,
+    policy_path: Path = DEFAULT_POLICY_PATH,
+    index_path: Path = DEFAULT_INDEX_PATH,
 ) -> list[dict[str, Any]]:
+    """Retrieve the top matching policy chunks for a user query."""
     if not query.strip():
         return []
     
     indexed = build_policy_vector_index(
-        policy_path = policy_path,
-        index_path = index_path,
-        force_rebuild= False
+        policy_path=policy_path,
+        index_path=index_path,
+        force_rebuild=False,
     )
 
     if not indexed:
         return []
     
     query_embedding = embed_texts([query])[0]
-    matrix = np.array([item.embedding for item in indexed], dtype = np.float32)
+    matrix = np.array([item.embedding for item in indexed], dtype=np.float32)
     scores = cosine_similarity(query_embedding, matrix)
 
     ranked_indices = np.argsort(scores)[::-1][:top_k]
@@ -253,7 +269,7 @@ def retrieve_policy_chunks(
                 "heading": item.chunk.heading,
                 "text": item.chunk.text,
                 "similarity": round(score, 4),
-                "retrieval_method":"vector_embedding",
+                "retrieval_method": "vector_embedding",
                 "metadata": item.chunk.metadata,
             }
         )

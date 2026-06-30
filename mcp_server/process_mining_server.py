@@ -1,3 +1,5 @@
+"""Stable MCP tool surface for process mining, policy, approval, and simulation."""
+
 from __future__ import annotations
 
 from typing import Any
@@ -51,7 +53,10 @@ def get_average_waiting_time() -> list[dict[str, Any]]:
     return get_average_waiting_time_between_activities_core()
 
 @mcp.tool()
-def get_transition_waiting_times(from_activity: str, to_activity: str) -> list[dict[str, Any]]:
+def get_transition_waiting_times(
+    from_activity: str,
+    to_activity: str,
+) -> list[dict[str, Any]]:
     """
     Return case-level waiting times for a selected transition.
     Useful for checking whether a specific step is delayed.
@@ -67,7 +72,7 @@ def get_case_durations() -> list[dict[str, Any]]:
     return get_case_durations_core()
 
 @mcp.tool()
-def retrieve_process_policy(query: str, top_k: int =3) -> list[dict[str, Any]]:
+def retrieve_process_policy(query: str, top_k: int = 3) -> list[dict[str, Any]]:
     """
     Retrieve relevant process documentation, SLA, or policy evidence.
     """
@@ -86,7 +91,7 @@ def create_approval_request(
         trace_id=trace_id,
         user_input=user_input,
         proposed_action=proposed_action,
-        risk_assessment=risk_assessment
+        risk_assessment=risk_assessment,
     )
 
 @mcp.tool()
@@ -100,7 +105,7 @@ def record_approval_decision(
     return record_approval_decision_by_id(
         approval_id=approval_id,
         approved=approved,
-        reason=reason
+        reason=reason,
     )
 
 @mcp.tool()
@@ -112,7 +117,7 @@ def simulate_action_execution(
     """
 
     return simulate_action_execution_by_approval_id(
-        approval_id=approval_id
+        approval_id=approval_id,
     )
 
 if __name__ == "__main__":

@@ -1,3 +1,5 @@
+"""Local event-log calculations exposed through function tools and MCP."""
+
 from typing import List
 
 import pandas as pd
@@ -10,6 +12,7 @@ LOG_PATH = "data/sample_log.csv"
 # =========================
 
 def load_log() -> pd.DataFrame:
+    """Load the sample process event log used by the prototype."""
     df = pd.read_csv(LOG_PATH)
     df["timestamp"] = pd.to_datetime(df["timestamp"])
     return df
