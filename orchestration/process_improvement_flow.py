@@ -1,12 +1,14 @@
 import json
 from typing import Any, Dict, Optional
 
-from datetime import datetime, timezone
 from orchestration.multi_agent_graph import multi_agent_graph
 from orchestration.agentic_supervisor_runner import run_agentic_supervisor
 from orchestration.trace_logger import log_multi_agent_run, to_jsonable, utc_now_iso
 from mcp_client.process_mining_client import ProcessMiningMCPClient
 from orchestration.evidence_collector import MCP_SERVER_URL
+from orchestration.action_approval import (
+    answer_requires_human_approval as _answer_requires_human_approval,
+)
 
 
 def answer_requires_human_approval(answer) -> bool:
@@ -15,19 +17,39 @@ def answer_requires_human_approval(answer) -> bool:
     The actual approval creation / decision / simulated execution
     must go through MCP tools.
     """
-    action = answer.proposed_action
-    risk = answer.risk_assessment
+    return _answer_requires_human_approval(answer)
 
-    if action is None or risk is None:
-        return False
 
-    if action.action_type == "no_action":
-        return False
+def _build_flow_result(
+    question: str,
+    deterministic_state: Dict[str, Any],
+    answer: Any,
+    agentic_answer_produced_at: str,
+) -> Dict[str, Any]:
+    return {
+        "mode": "main_process_improvement",
+        "trace_id": deterministic_state["trace_id"],
+        "question": question,
+        "deterministic_state": {
+            "trace_id": deterministic_state["trace_id"],
+            "evidence_policy": to_jsonable(deterministic_state["evidence_policy"]),
+            "tool_plan": to_jsonable(deterministic_state["tool_plan"]),
+            "collected_evidence": to_jsonable(deterministic_state["collected_evidence"]),
+            "trace_events": to_jsonable(deterministic_state["trace_events"]),
+        },
+        "agentic_answer": to_jsonable(answer),
+        "approval_required": answer_requires_human_approval(answer),
+        "approval_request": None,
+        "approval_decision": None,
+        "execution_result": None,
+        "agentic_answer_produced_at": agentic_answer_produced_at,
+    }
 
-    return (
-        action.execution_mode == "requires_human_approval"
-        or risk.human_approval_required is True
-    )
+
+def _default_approval_reason(approved: bool) -> str:
+    if approved:
+        return "User approved the simulated follow-up action."
+    return "User rejected or skipped the simulated follow-up action."
 
 
 async def run_full_process_improvement_flow(
@@ -77,24 +99,12 @@ async def run_full_process_improvement_flow(
         final_answer=answer,
     )
 
-    result: Dict[str, Any] = {
-        "mode": "main_process_improvement",
-        "trace_id": deterministic_state["trace_id"],
-        "question": question,
-        "deterministic_state": {
-            "trace_id": deterministic_state["trace_id"],
-            "evidence_policy": to_jsonable(deterministic_state["evidence_policy"]),
-            "tool_plan": to_jsonable(deterministic_state["tool_plan"]),
-            "collected_evidence": to_jsonable(deterministic_state["collected_evidence"]),
-            "trace_events": to_jsonable(deterministic_state["trace_events"]),
-        },
-        "agentic_answer": to_jsonable(answer),
-        "approval_required": answer_requires_human_approval(answer),
-        "approval_request": None,
-        "approval_decision": None,
-        "execution_result": None,
-        "agentic_answer_produced_at": agentic_answer_produced_at
-    }
+    result = _build_flow_result(
+        question=question,
+        deterministic_state=deterministic_state,
+        answer=answer,
+        agentic_answer_produced_at=agentic_answer_produced_at,
+    )
 
     if not result["approval_required"]:
         result["status"] = "answered_without_approval"
@@ -121,10 +131,7 @@ async def run_full_process_improvement_flow(
         approval_decision = decision == "y"
 
     if approval_reason is None:
-        if approval_decision:
-            approval_reason = "User approved the simulated follow-up action."
-        else:
-            approval_reason = "User rejected or skipped the simulated follow-up action."
+        approval_reason = _default_approval_reason(approval_decision)
 
     async with ProcessMiningMCPClient(MCP_SERVER_URL) as client:
         decided = await client.record_approval_decision(

@@ -11,6 +11,7 @@ TRACE_PATH = TRACE_DIR / "multi_agent_traces.jsonl"
 ENTRYPOINT_TRACE_PATH = TRACE_DIR / "process_improvement_entrypoint_runs.jsonl"
 
 def to_jsonable(obj: Any) -> Any:
+    """Convert Pydantic models and agent SDK objects into JSON-friendly data."""
     if obj is None:
         return None
 
@@ -27,10 +28,16 @@ def to_jsonable(obj: Any) -> Any:
         return [to_jsonable(item) for item in obj]
     
     if hasattr(obj, "model_dump"):
-        return to_jsonable(obj.model_dump())
+        try:
+            return to_jsonable(obj.model_dump())
+        except TypeError:
+            return str(obj)
 
     if hasattr(obj, "dict"):
-        return to_jsonable(obj.dict())
+        try:
+            return to_jsonable(obj.dict())
+        except TypeError:
+            return str(obj)
 
     if hasattr(obj, "__dict__"):
         return {
@@ -43,10 +50,12 @@ def to_jsonable(obj: Any) -> Any:
 
 
 def utc_now_iso() -> str:
+    """Return the current UTC time in ISO 8601 format."""
     return datetime.now(timezone.utc).isoformat()
 
 
 def append_jsonl(record: Dict[str, Any], path: Path = TRACE_PATH) -> None:
+    """Append one JSON-serializable record to a JSONL file."""
     path.parent.mkdir(parents=True, exist_ok=True)
 
     with path.open("a", encoding="utf-8") as f:
@@ -64,6 +73,7 @@ def log_multi_agent_run(
     final_answer: Any,
     path: Path = TRACE_PATH,
 ) -> None:
+    """Log one full main process-improvement run."""
     record = {
         "timestamp": utc_now_iso(),
         "trace_id": trace_id,
@@ -78,16 +88,17 @@ def log_multi_agent_run(
     append_jsonl(record, path=path)
 
 def log_entrypoint_run(
-        entry_trace_id: str,
-        user_input: str,
-        route_decision: Any,
-        routed_result: Dict[str, Any],
-        started_at: str,
-        route_decided_at: str,
-        route_execution_started_at: str,
-        completed_at: str,
-        path: Path = ENTRYPOINT_TRACE_PATH
+    entry_trace_id: str,
+    user_input: str,
+    route_decision: Any,
+    routed_result: Dict[str, Any],
+    started_at: str,
+    route_decided_at: str,
+    route_execution_started_at: str,
+    completed_at: str,
+    path: Path = ENTRYPOINT_TRACE_PATH,
 ) -> None:
+    """Log one top-level entrypoint run, including route and routed result."""
     record = {
         "timestamp": utc_now_iso(),
         "event_type": "process_improvement_entrypoint_run",

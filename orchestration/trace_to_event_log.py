@@ -42,7 +42,12 @@ EVENT_LOG_FIELDS = [
     "real_execution_performed",
 ]
 
+
+# Shared helpers
+
+
 def read_jsonl(path: Path) -> Iterable[Dict[str, Any]]:
+    """Read a JSONL file into dictionaries; missing files behave like empty logs."""
     if not path.exists():
         return []
 
@@ -59,6 +64,7 @@ def read_jsonl(path: Path) -> Iterable[Dict[str, Any]]:
 
 
 def parse_timestamp(value: Optional[str]) -> datetime:
+    """Parse an ISO timestamp, falling back to current UTC time for old/empty records."""
     if not value:
         return datetime.utcnow()
 
@@ -69,6 +75,7 @@ def parse_timestamp(value: Optional[str]) -> datetime:
 
 
 def stringify_tools(tools: Any) -> str:
+    """Format a tool list for one CSV cell."""
     if not tools:
         return ""
 
@@ -76,6 +83,29 @@ def stringify_tools(tools: Any) -> str:
         return ";".join(str(tool) for tool in tools)
 
     return str(tools)
+
+
+def sort_event_rows(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    return sorted(
+        rows,
+        key=lambda row: (
+            row.get("case_id", ""),
+            int(row.get("event_index", 0)),
+            row.get("timestamp", ""),
+        ),
+    )
+
+
+def write_event_log(rows: List[Dict[str, Any]], output_path: Path) -> None:
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+
+    with output_path.open("w", encoding="utf-8", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=EVENT_LOG_FIELDS)
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+# Legacy multi-agent trace conversion
 
 
 def get_final_answer_fields(record: Dict[str, Any]) -> Dict[str, Any]:
@@ -164,6 +194,7 @@ def convert_traces_to_event_log(
     trace_path: Path = DEFAULT_TRACE_PATH,
     output_path: Path = DEFAULT_EVENT_LOG_PATH,
 ) -> List[Dict[str, Any]]:
+    """Convert legacy multi-agent trace logs into the legacy event-log CSV."""
     records = read_jsonl(trace_path)
 
     rows: List[Dict[str, Any]] = []
@@ -173,16 +204,13 @@ def convert_traces_to_event_log(
     rows.extend(approval_records_to_event_rows())
     rows.extend(execution_records_to_event_rows())
 
-    rows = sorted(rows, key=lambda row: (row.get("case_id", ""), int(row.get("event_index", 0)), row.get("timestamp", "")))
-
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-
-    with output_path.open("w", encoding="utf-8", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=EVENT_LOG_FIELDS)
-        writer.writeheader()
-        writer.writerows(rows)
+    rows = sort_event_rows(rows)
+    write_event_log(rows, output_path)
 
     return rows
+
+
+# Approval/execution rows used by the legacy converter
 
 def approval_records_to_event_rows(approval_path: Path = APPROVAL_LOG_PATH) -> List[Dict[str, Any]]:
     if not approval_path.exists():
@@ -278,6 +306,9 @@ def execution_records_to_event_rows(
 
     return rows
 
+# Current unified process-improvement entrypoint conversion
+
+
 def add_entrypoint_row(
     rows: List[Dict[str, Any]],
     *,
@@ -332,6 +363,7 @@ def add_entrypoint_row(
 
 
 def entrypoint_record_to_event_rows(record: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Convert one current entrypoint JSONL record into unified event-log rows."""
     rows: List[Dict[str, Any]] = []
 
     case_id = record.get("entry_trace_id", "")
@@ -599,6 +631,7 @@ def convert_entrypoint_traces_to_event_log(
     trace_path: Path = ENTRYPOINT_TRACE_PATH,
     output_path: Path = UNIFIED_EVENT_LOG_PATH,
 ) -> List[Dict[str, Any]]:
+    """Convert current entrypoint traces into the unified process-improvement CSV."""
     records = read_jsonl(trace_path)
 
     rows: List[Dict[str, Any]] = []
@@ -606,21 +639,8 @@ def convert_entrypoint_traces_to_event_log(
     for record in records:
         rows.extend(entrypoint_record_to_event_rows(record))
 
-    rows = sorted(
-        rows,
-        key=lambda row: (
-            row.get("case_id", ""),
-            int(row.get("event_index", 0)),
-            row.get("timestamp", ""),
-        ),
-    )
-
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-
-    with output_path.open("w", encoding="utf-8", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=EVENT_LOG_FIELDS)
-        writer.writeheader()
-        writer.writerows(rows)
+    rows = sort_event_rows(rows)
+    write_event_log(rows, output_path)
 
     return rows
 

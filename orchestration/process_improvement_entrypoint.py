@@ -8,47 +8,11 @@ from pi_agents.entry_router_agent import entry_router_agent
 from pi_agents.handoff_agents import policy_handoff_agent, risk_handoff_agent, action_handoff_agent, process_handoff_agent
 from pi_schemas.router import RouteDecision
 from orchestration.process_improvement_flow import run_full_process_improvement_flow
-from orchestration.trace_logger import utc_now_iso, log_entrypoint_run
-
-def to_jsonable(obj: Any) -> Any:
-    if obj is None:
-        return None
-
-    if isinstance(obj, type):
-        return str(obj)
-
-    if isinstance(obj, dict):
-        return {key: to_jsonable(value) for key, value in obj.items()}
-
-    if isinstance(obj, list):
-        return [to_jsonable(item) for item in obj]
-
-    if isinstance(obj, tuple):
-        return [to_jsonable(item) for item in obj]
-
-    if hasattr(obj, "model_dump") and not isinstance(obj, type):
-        try:
-            return to_jsonable(obj.model_dump())
-        except TypeError:
-            return str(obj)
-
-    if hasattr(obj, "dict") and not isinstance(obj, type):
-        try:
-            return to_jsonable(obj.dict())
-        except TypeError:
-            return str(obj)
-
-    if hasattr(obj, "__dict__") and not isinstance(obj, type):
-        return {
-            key: to_jsonable(value)
-            for key, value in vars(obj).items()
-            if not key.startswith("_")
-        }
-
-    return obj
+from orchestration.trace_logger import log_entrypoint_run, to_jsonable, utc_now_iso
 
 
 async def route_question(question: str) -> RouteDecision:
+    """Route a user question to the current entrypoint execution mode."""
     result = await Runner.run(
         entry_router_agent,
         input=question,
@@ -64,6 +28,7 @@ async def route_question(question: str) -> RouteDecision:
 
 
 async def run_specialist_handoff(question: str, specialist_type: str) -> Dict[str, Any]:
+    """Run one specialist-only agent after the entry router selects it."""
     specialist_agents = {
         "policy": policy_handoff_agent,
         "risk": risk_handoff_agent,
@@ -101,6 +66,7 @@ async def run_process_improvement_entrypoint(
     approval_reason: Optional[str] = None,
     interactive_approval: bool = True,
 ) -> Dict[str, Any]:
+    """Route a question and execute either specialist-only or full improvement mode."""
     entry_trace_id = f"entry_{uuid4().hex[:8]}"
     started_at = utc_now_iso()
 
@@ -118,7 +84,10 @@ async def run_process_improvement_entrypoint(
         )
 
     elif route_decision.route == "specialist_handoff":
-        routed_result = await run_specialist_handoff(question, specialist_type=route_decision.specialist_type)
+        routed_result = await run_specialist_handoff(
+            question,
+            specialist_type=route_decision.specialist_type,
+        )
 
     else:
         routed_result = {
@@ -137,6 +106,15 @@ async def run_process_improvement_entrypoint(
         "routed_result": routed_result,
     }
 
-    log_entrypoint_run(entry_trace_id=entry_trace_id, user_input=question, route_decision=route_decision, routed_result=routed_result, started_at=started_at, route_decided_at=route_decided_at, route_execution_started_at=route_execution_started_at, completed_at=completed_at)
+    log_entrypoint_run(
+        entry_trace_id=entry_trace_id,
+        user_input=question,
+        route_decision=route_decision,
+        routed_result=routed_result,
+        started_at=started_at,
+        route_decided_at=route_decided_at,
+        route_execution_started_at=route_execution_started_at,
+        completed_at=completed_at,
+    )
 
     return entry_point_result
