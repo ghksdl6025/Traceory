@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections import Counter, defaultdict
+from collections import Counter
 from pathlib import Path
 
 import pandas as pd
@@ -8,6 +8,13 @@ import pm4py
 
 
 EVENT_LOG_PATH = Path("logs") / "process_improvement_event_log.csv"
+SECTION_WIDTH = 80
+
+
+def print_section(title: str) -> None:
+    print("\n" + "=" * SECTION_WIDTH)
+    print(title)
+    print("=" * SECTION_WIDTH)
 
 
 def load_process_improvement_event_log(path: Path = EVENT_LOG_PATH) -> pd.DataFrame:
@@ -44,9 +51,7 @@ def load_process_improvement_event_log(path: Path = EVENT_LOG_PATH) -> pd.DataFr
 
 
 def print_basic_summary(df: pd.DataFrame) -> None:
-    print("\n" + "=" * 80)
-    print("BASIC PROCESS IMPROVEMENT EVENT LOG SUMMARY")
-    print("=" * 80)
+    print_section("BASIC PROCESS IMPROVEMENT EVENT LOG SUMMARY")
 
     print(f"Number of events: {len(df)}")
     print(f"Number of traces/runs: {df['case_id'].nunique()}")
@@ -63,9 +68,7 @@ def print_basic_summary(df: pd.DataFrame) -> None:
 
 
 def print_process_improvement_fields(df: pd.DataFrame) -> None:
-    print("\n" + "=" * 80)
-    print("PROCESS IMPROVEMENT FIELD SUMMARY")
-    print("=" * 80)
+    print_section("PROCESS IMPROVEMENT FIELD SUMMARY")
 
     for column in [
         "route",
@@ -92,9 +95,7 @@ def print_process_improvement_fields(df: pd.DataFrame) -> None:
 
 
 def print_variants(df: pd.DataFrame) -> None:
-    print("\n" + "=" * 80)
-    print("VARIANT SUMMARY")
-    print("=" * 80)
+    print_section("VARIANT SUMMARY")
 
     variants = []
 
@@ -110,9 +111,7 @@ def print_variants(df: pd.DataFrame) -> None:
 
 
 def print_directly_follows_summary(df: pd.DataFrame) -> None:
-    print("\n" + "=" * 80)
-    print("DIRECTLY-FOLLOWS SUMMARY")
-    print("=" * 80)
+    print_section("DIRECTLY-FOLLOWS SUMMARY")
 
     dfg_counter = Counter()
 
@@ -127,9 +126,7 @@ def print_directly_follows_summary(df: pd.DataFrame) -> None:
 
 
 def print_pm4py_dfg(df: pd.DataFrame) -> None:
-    print("\n" + "=" * 80)
-    print("PM4PY DFG DISCOVERY")
-    print("=" * 80)
+    print_section("PM4PY DFG DISCOVERY")
 
     try:
         dfg, start_activities, end_activities = pm4py.discover_dfg(df)
@@ -150,9 +147,7 @@ def print_pm4py_dfg(df: pd.DataFrame) -> None:
 
 
 def print_duration_summary(df: pd.DataFrame) -> None:
-    print("\n" + "=" * 80)
-    print("TRACE DURATION SUMMARY")
-    print("=" * 80)
+    print_section("TRACE DURATION SUMMARY")
 
     durations = []
 
@@ -179,9 +174,7 @@ def print_duration_summary(df: pd.DataFrame) -> None:
 
 
 def print_resource_handoffs(df: pd.DataFrame) -> None:
-    print("\n" + "=" * 80)
-    print("RESOURCE / AGENT HANDOFF SUMMARY")
-    print("=" * 80)
+    print_section("RESOURCE / AGENT HANDOFF SUMMARY")
 
     handoffs = Counter()
 
@@ -210,9 +203,7 @@ def main() -> None:
     print_duration_summary(df)
     print_resource_handoffs(df)
 
-    print("\n" + "=" * 80)
-    print("DONE")
-    print("=" * 80)
+    print_section("DONE")
     print("This confirms that the unified process improvement event log can be analyzed with process mining views.")
 
 

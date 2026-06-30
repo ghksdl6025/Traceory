@@ -1,3 +1,5 @@
+"""Agents used by the main process improvement flow and supervisor tools."""
+
 from agents import Agent
 
 from pathlib import Path

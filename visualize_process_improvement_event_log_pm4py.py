@@ -13,9 +13,10 @@ OUTPUT_DIR = Path("logs") / "visualizations"
 
 
 def load_event_log() -> pd.DataFrame:
+    """Load the unified process improvement event log for PM4Py visualizations."""
     if not EVENT_LOG_PATH.exists():
         raise FileNotFoundError(
-            f"{EVENT_LOG_PATH} not found. Run export_process_improvement_event_log.py first."
+            f"{EVENT_LOG_PATH} not found. Run: python export_process_improvement_event_log.py"
         )
 
     df = pd.read_csv(EVENT_LOG_PATH)
@@ -33,6 +34,7 @@ def load_event_log() -> pd.DataFrame:
 
 
 def save_dfg_frequency(df: pd.DataFrame) -> None:
+    """Save the frequency directly-follows graph PNG."""
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
     dfg, start_activities, end_activities = pm4py.discover_dfg(df)
@@ -57,6 +59,7 @@ def save_dfg_frequency(df: pd.DataFrame) -> None:
 
 
 def save_dfg_performance(df: pd.DataFrame) -> None:
+    """Save the performance directly-follows graph PNG."""
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
     dfg, start_activities, end_activities = pm4py.discover_performance_dfg(df)
@@ -81,6 +84,7 @@ def save_dfg_performance(df: pd.DataFrame) -> None:
 
 
 def save_variant_summary_chart(df: pd.DataFrame) -> None:
+    """Save a chart of the most common process improvement execution variants."""
     import matplotlib.pyplot as plt
 
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
@@ -118,6 +122,7 @@ def save_variant_summary_chart(df: pd.DataFrame) -> None:
 
 
 def main() -> None:
+    """Generate PM4Py visualizations for the current unified event log."""
     df = load_event_log()
 
     print("Loaded event log")

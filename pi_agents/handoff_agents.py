@@ -1,3 +1,5 @@
+"""Specialist-only agents plus the legacy SDK handoff comparison triage agent."""
+
 from pathlib import Path
 import sys
 

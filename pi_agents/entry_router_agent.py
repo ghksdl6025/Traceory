@@ -1,3 +1,5 @@
+"""Entry router agent: returns only a RouteDecision for the entrypoint."""
+
 from agents import Agent
 
 from pi_schemas.router import RouteDecision
