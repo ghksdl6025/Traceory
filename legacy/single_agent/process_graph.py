@@ -14,7 +14,7 @@ from orchestration.evidence_policy import EvidencePolicy, format_evidence_policy
 
 from orchestration.tool_planner import ToolPlan, create_tool_plan, format_tool_plan_for_agent
 
-from schemas import ProcessDiagnosisAnswer
+from pi_schemas.common import ProcessDiagnosisAnswer
 
 from legacy.single_agent.execution_logger import append_execution_log
 

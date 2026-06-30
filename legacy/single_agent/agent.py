@@ -1,7 +1,7 @@
 import os
 
 from agents import Agent
-from schemas import ProcessDiagnosisAnswer
+from pi_schemas.common import ProcessDiagnosisAnswer
 
 PROCESS_AGENT_INSTRUCTIONS = """
     You are a process diagnosis answer composer.

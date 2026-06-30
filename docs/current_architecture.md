@@ -2,9 +2,9 @@
 
 ## Current Purpose
 
-This project is a Process Improvement Agent / Process Intelligence prototype. It is a Celonis-style learning project for exploring agentic AI, process mining evidence, policy/documentation retrieval, governance, approval, and process mining of the agent execution itself.
+This project is a Process Improvement Agent / Process Intelligence prototype. It is a Celonis-style learning project for exploring agentic AI, process mining evidence, policy/documentation retrieval, governance, approval, and process mining of the agent execution itself. See `README.md` for the root project guide and `docs/backend_extension_plan.md` for planned backend extension points.
 
-The system proposes and simulates actions only. It does not perform real business execution.
+The system proposes and simulates actions only. It does not perform real business execution. It is backend-oriented, but it is not exposed as an HTTP API yet.
 
 ## Current Runtime Path
 
@@ -92,7 +92,8 @@ That form does not put the repository root on Python's import path, so imports s
 Agent execution is logged by:
 
 - `orchestration.trace_logger`
-- `orchestration.trace_to_event_log`
+- `orchestration.process_improvement_event_log`
+- `orchestration.trace_to_event_log` for legacy/mixed trace conversion compatibility
 
 Important generated artifacts include:
 
@@ -106,9 +107,11 @@ The event log can be exported, visualized, and analyzed with PM4Py-oriented scri
 Current scripts are:
 
 - `scripts/run_entrypoint_demo.py`
-- `export_process_improvement_event_log.py`
-- `visualize_process_improvement_event_log_pm4py.py`
-- `analyze_process_improvement_event_log_pm4py.py`
+- `scripts/export_process_improvement_event_log.py`
+- `scripts/visualize_process_improvement_event_log_pm4py.py`
+- `scripts/analyze_process_improvement_event_log_pm4py.py`
+
+Future backend extensions such as internet search, user-defined agents, dynamic process-analysis tool proposals, and a frontend API layer are planned in `docs/backend_extension_plan.md`; they are not implemented yet.
 
 ## Legacy Single-Agent Path
 
@@ -121,7 +124,9 @@ The earlier single-agent path is preserved only as a legacy baseline and regress
 - `legacy/single_agent/BASELINE.md`
 - Stage 7 regression tests
 
-The old root and `orchestration/` import paths for this code are compatibility shims only. New code should use the current process improvement architecture, not the legacy single-agent path.
+The old root and `orchestration/` compatibility shims for this code have been removed. New code should use the current process improvement architecture, not the legacy single-agent path.
+
+Schemas live under `pi_schemas/`. New and maintained code should import from `pi_schemas.*`, not old root-level schema modules.
 
 ## Handoff Comparison And Examples
 

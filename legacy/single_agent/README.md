@@ -12,4 +12,6 @@ Moved legacy files:
 - `legacy/single_agent/execution_logger.py`
 - `legacy/single_agent/BASELINE.md`
 
-The old root and `orchestration/` paths now contain compatibility shims only. They exist so older imports keep working during cleanup, but new code should import current architecture modules instead.
+The old root and `orchestration/` compatibility shims have been removed. Use `legacy.single_agent.*` imports for this preserved baseline code.
+
+Schemas live under `pi_schemas/`; this legacy package imports those schema models directly.

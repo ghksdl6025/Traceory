@@ -1,6 +1,12 @@
 """Export current entrypoint traces to the unified process improvement event log."""
 
-from orchestration.trace_to_event_log import convert_entrypoint_traces_to_event_log
+from pathlib import Path
+import sys
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PROJECT_ROOT))
+
+from orchestration.process_improvement_event_log import convert_entrypoint_traces_to_event_log
 
 
 if __name__ == "__main__":

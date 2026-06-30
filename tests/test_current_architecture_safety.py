@@ -11,7 +11,7 @@ import sys
 sys.path.insert(0, str(PROJECT_ROOT))
 
 from orchestration.trace_logger import log_entrypoint_run
-from orchestration.trace_to_event_log import convert_entrypoint_traces_to_event_log
+from orchestration.process_improvement_event_log import convert_entrypoint_traces_to_event_log
 from pi_schemas.router import RouteDecision
 
 

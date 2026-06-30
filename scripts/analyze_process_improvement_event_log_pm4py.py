@@ -2,6 +2,10 @@ from __future__ import annotations
 
 from collections import Counter
 from pathlib import Path
+import sys
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PROJECT_ROOT))
 
 import pandas as pd
 import pm4py
@@ -21,7 +25,7 @@ def load_process_improvement_event_log(path: Path = EVENT_LOG_PATH) -> pd.DataFr
     if not path.exists():
         raise FileNotFoundError(
             f"Unified process improvement event log not found: {path}.\n"
-            "Run: python export_process_improvement_event_log.py"
+            "Run: python scripts/export_process_improvement_event_log.py"
         )
 
     df = pd.read_csv(path)

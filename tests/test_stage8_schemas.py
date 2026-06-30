@@ -5,8 +5,8 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
 
 
-from schemas import EvidenceItem
-from schemas_multi_agent import (
+from pi_schemas.common import EvidenceItem
+from pi_schemas.multi_agent import (
     ProcessAnalysisResult,
     PolicyRetrievalResult,
     ActionProposal,

@@ -1,0 +1,104 @@
+# Process Improvement Agent
+
+## Project Purpose
+
+This is a Process Improvement Agent / Process Intelligence backend prototype. It is a Celonis-style Agentic AI learning project for experimenting with process mining evidence, policy retrieval, governance, approval, and event-log analysis of agent runs.
+
+The system proposes and simulates actions only. It does not perform real business execution.
+
+## Current Architecture
+
+- Entrypoint router decides whether a question goes to a specialist, the main process improvement flow, or clarification.
+- Specialist-only routing handles narrow policy, risk, action, or process questions.
+- The main process improvement flow collects evidence, runs specialist agents, supervises the answer, checks governance, requests approval when needed, and simulates execution.
+- MCP separates evidence/tool access from orchestration.
+- Policy/RAG retrieval reads local process documentation.
+- Approval and execution-like behavior are audited and simulation-only.
+- Current traces can be exported to a unified process improvement event log and analyzed with PM4Py scripts.
+
+## Repository Structure
+
+- `orchestration/`: current process improvement flow, routing, tracing, approval, and event-log conversion.
+- `pi_agents/`: current entry router, specialist, and main flow agents.
+- `pi_schemas/`: current Pydantic schemas.
+- `mcp_client/`: thin async MCP client wrapper.
+- `mcp_server/`: stable MCP tool server.
+- `tools/`: local process-mining and RAG implementation logic.
+- `scripts/`: current demos, export, analysis, visualization, and legacy baseline utilities.
+- `legacy/single_agent/`: preserved single-agent baseline/reference path.
+- `examples/`: legacy and manual example scripts.
+- `docs/`: architecture and backend extension notes.
+- `tests/`: unit/offline tests plus opt-in MCP integration tests.
+- `data/`: sample event log and process policy data.
+
+## Setup
+
+```bash
+python -m venv .venv
+.venv\Scripts\activate
+python -m pip install -r requirements.txt
+```
+
+On macOS/Linux, activate with:
+
+```bash
+source .venv/bin/activate
+```
+
+## Running Tests
+
+Default unit/offline tests:
+
+```bash
+python -m pytest
+```
+
+MCP integration tests:
+
+```bash
+RUN_MCP_INTEGRATION=1 python -m pytest
+```
+
+On Windows PowerShell:
+
+```powershell
+$env:RUN_MCP_INTEGRATION="1"; python -m pytest
+```
+
+## Running The MCP Server
+
+Supported:
+
+```bash
+python -m mcp_server.process_mining_server
+```
+
+Unsupported:
+
+```bash
+python mcp_server/process_mining_server.py
+```
+
+Direct file execution does not put the repository root on Python's import path.
+
+## Running The Current Demo
+
+```bash
+python scripts/run_entrypoint_demo.py
+```
+
+## Event Log Export And Analysis
+
+```bash
+python scripts/export_process_improvement_event_log.py
+python scripts/analyze_process_improvement_event_log_pm4py.py
+python scripts/visualize_process_improvement_event_log_pm4py.py
+```
+
+## Generated Artifacts
+
+Generated files live under `logs/` and are ignored by git. They include JSONL traces, CSV event logs, and PNG visualizations.
+
+## Legacy Baseline
+
+The legacy single-agent baseline lives under `legacy/single_agent/`. It is preserved for reference and regression only. New code should use the current process improvement architecture.

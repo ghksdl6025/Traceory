@@ -1,6 +1,6 @@
 import asyncio
 
-from schemas import ProcessDiagnosisAnswer
+from pi_schemas.common import ProcessDiagnosisAnswer
 
 from orchestration.evidence_collector import print_collected_evidence_debug
 from legacy.single_agent.process_graph import process_graph
