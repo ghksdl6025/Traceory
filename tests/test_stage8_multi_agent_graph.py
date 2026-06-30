@@ -1,3 +1,4 @@
+import os
 import pytest
 from pathlib import Path
 import sys
@@ -6,6 +7,12 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
 
 from orchestration.multi_agent_graph import multi_agent_graph
+
+
+pytestmark = pytest.mark.skipif(
+    os.getenv("RUN_MCP_INTEGRATION") != "1",
+    reason="requires local MCP server; run with RUN_MCP_INTEGRATION=1",
+)
 
 
 @pytest.mark.asyncio

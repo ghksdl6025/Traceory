@@ -1,14 +1,18 @@
 import asyncio
 import json
+import os
 
 from pathlib import Path
 import sys
+
+import pytest
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
 
 from mcp_client.process_mining_client import ProcessMiningMCPClient
 from orchestration.evidence_collector import MCP_SERVER_URL
+
 
 async def main():
     async with ProcessMiningMCPClient(MCP_SERVER_URL) as client:
@@ -58,6 +62,15 @@ async def main():
 
         assert execution["status"] == "simulated_completed"
         assert execution["real_execution_performed"] is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(
+    os.getenv("RUN_MCP_INTEGRATION") != "1",
+    reason="manual MCP smoke test; run with RUN_MCP_INTEGRATION=1",
+)
+async def test_mcp_approval_tool_smoke():
+    await main()
 
 
 if __name__ == "__main__":

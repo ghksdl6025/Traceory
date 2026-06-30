@@ -12,7 +12,10 @@ from schemas_multi_agent import (
 from orchestration.action_approval import (
     answer_requires_human_approval,
     create_approval_request,
+    create_approval_request_from_parts,
     record_approval_decision,
+    record_approval_decision_by_id,
+    simulate_action_execution_by_approval_id,
     simulated_action_executions,
 )
 
@@ -124,3 +127,85 @@ def test_rejected_action_is_not_simulated_as_completed(tmp_path):
     assert result.status == "rejected"
     assert result.real_execution_performed is False
     assert execution_path.exists()
+
+
+def test_mcp_friendly_approval_helpers_return_stable_dicts(tmp_path):
+    answer = make_answer()
+    approval_path = tmp_path / "action_approvals.jsonl"
+    execution_path = tmp_path / "simulated_action_executions.jsonl"
+
+    approval = create_approval_request_from_parts(
+        trace_id=answer.execution_trace_id,
+        user_input="The shipment step seems delayed.",
+        proposed_action=answer.proposed_action.model_dump(),
+        risk_assessment=answer.risk_assessment.model_dump(),
+        path=approval_path,
+    )
+
+    assert {
+        "approval_id",
+        "trace_id",
+        "user_input",
+        "action",
+        "risk_assessment",
+        "status",
+        "created_at",
+    } <= set(approval)
+    assert approval["status"] == "pending"
+
+    approved = record_approval_decision_by_id(
+        approval_id=approval["approval_id"],
+        approved=True,
+        reason="Approved for test.",
+        path=approval_path,
+    )
+
+    execution = simulate_action_execution_by_approval_id(
+        approval_id=approval["approval_id"],
+        approval_path=approval_path,
+        execution_path=execution_path,
+    )
+
+    assert approved["status"] == "approved"
+    assert {
+        "execution_id",
+        "approval_id",
+        "trace_id",
+        "action_type",
+        "target_object",
+        "status",
+        "message",
+        "executed_at",
+        "real_execution_performed",
+    } <= set(execution)
+    assert execution["status"] == "simulated_completed"
+    assert execution["real_execution_performed"] is False
+
+
+def test_mcp_friendly_rejected_decision_blocks_simulation(tmp_path):
+    answer = make_answer()
+    approval_path = tmp_path / "action_approvals.jsonl"
+    execution_path = tmp_path / "simulated_action_executions.jsonl"
+
+    approval = create_approval_request_from_parts(
+        trace_id=answer.execution_trace_id,
+        user_input="The shipment step seems delayed.",
+        proposed_action=answer.proposed_action.model_dump(),
+        risk_assessment=answer.risk_assessment.model_dump(),
+        path=approval_path,
+    )
+    rejected = record_approval_decision_by_id(
+        approval_id=approval["approval_id"],
+        approved=False,
+        reason="Rejected for test.",
+        path=approval_path,
+    )
+    execution = simulate_action_execution_by_approval_id(
+        approval_id=approval["approval_id"],
+        approval_path=approval_path,
+        execution_path=execution_path,
+    )
+
+    assert rejected["status"] == "rejected"
+    assert execution["status"] == "rejected"
+    assert execution["real_execution_performed"] is False

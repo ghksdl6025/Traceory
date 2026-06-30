@@ -1,4 +1,5 @@
 import json
+import os
 import pytest
 from pathlib import Path
 import sys
@@ -7,7 +8,13 @@ from dataclasses import asdict, is_dataclass
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
 
-from orchestration.process_graph import process_graph
+from legacy.single_agent.process_graph import process_graph
+
+
+pytestmark = pytest.mark.skipif(
+    os.getenv("RUN_MCP_INTEGRATION") != "1",
+    reason="requires local MCP server; run with RUN_MCP_INTEGRATION=1",
+)
 
 
 def to_dict(obj):

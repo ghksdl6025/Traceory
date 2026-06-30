@@ -8,8 +8,8 @@ from typing import Any
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
 
-from orchestration.process_graph import process_graph
-from orchestration.execution_logger import _to_jsonable
+from legacy.single_agent.process_graph import process_graph
+from legacy.single_agent.execution_logger import _to_jsonable
 
 BASELINE_FILE = PROJECT_ROOT / "tests" / "baseline_questions.json"
 RESULT_FILE = PROJECT_ROOT / "logs"/"baseline_results.jsonl"

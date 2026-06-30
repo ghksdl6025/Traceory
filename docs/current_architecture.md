@@ -73,6 +73,20 @@ The MCP boundary is split across:
 
 The MCP server exposes process mining tools, documentation/RAG tools, approval tools, and simulated execution tools. Tool names are part of the current runtime contract and should not be changed casually.
 
+Start the MCP server from the repository root with:
+
+```bash
+python -m mcp_server.process_mining_server
+```
+
+Direct file execution is not the supported startup path:
+
+```bash
+python mcp_server/process_mining_server.py
+```
+
+That form does not put the repository root on Python's import path, so imports such as `tools.*` may fail.
+
 ## Event Logging And Process Mining Of The Agent
 
 Agent execution is logged by:
@@ -98,16 +112,16 @@ Current scripts are:
 
 ## Legacy Single-Agent Path
 
-The earlier single-agent path is preserved for baseline and regression reference:
+The earlier single-agent path is preserved only as a legacy baseline and regression reference. It now lives under:
 
-- `agent.py`
-- `app.py`
-- `orchestration/process_graph.py`
-- `orchestration/execution_logger.py`
-- `BASELINE.md`
+- `legacy/single_agent/agent.py`
+- `legacy/single_agent/app.py`
+- `legacy/single_agent/process_graph.py`
+- `legacy/single_agent/execution_logger.py`
+- `legacy/single_agent/BASELINE.md`
 - Stage 7 regression tests
 
-This path is legacy, but it remains useful for comparison and should not be deleted without an explicit cleanup decision.
+The old root and `orchestration/` import paths for this code are compatibility shims only. New code should use the current process improvement architecture, not the legacy single-agent path.
 
 ## Handoff Comparison And Examples
 
