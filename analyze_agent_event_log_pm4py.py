@@ -14,7 +14,7 @@ def load_agent_event_log(path: Path = EVENT_LOG_PATH) -> pd.DataFrame:
     if not path.exists():
         raise FileNotFoundError(
             f"Event log not found: {path}. "
-            "Run export_agent_event_log.py first."
+            "Run export_process_improvement_event_log.py first."
         )
 
     df = pd.read_csv(path)

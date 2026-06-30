@@ -15,7 +15,7 @@ OUTPUT_DIR = Path("logs") / "visualizations"
 def load_event_log() -> pd.DataFrame:
     if not EVENT_LOG_PATH.exists():
         raise FileNotFoundError(
-            f"{EVENT_LOG_PATH} not found. Run export_agent_event_log.py first."
+            f"{EVENT_LOG_PATH} not found. Run export_process_improvement_event_log.py first."
         )
 
     df = pd.read_csv(EVENT_LOG_PATH)
