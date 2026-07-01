@@ -16,14 +16,16 @@ from orchestration.action_approval import (
 from tool_registry.process_analysis_registry import build_process_analysis_tool_registry
 
 PROCESS_ANALYSIS_TOOL_REGISTRY = build_process_analysis_tool_registry()
+PROCESS_ANALYSIS_TOOL_CALL_RECORDS: list[dict] = []
 
 def _call_process_analysis_tool(tool_name: str, arguments: dict | None = None) -> dict:
     """Call a controlled process analysis tool through the registry.
     
-    MCP public tool names stay stable. Internally, dispatch goes through the controlled registry so unknown/disabled tools are rejected.
+    MCP public tool names stay stable. The registry call record is stored separately for debug.
     """
     record = PROCESS_ANALYSIS_TOOL_REGISTRY.call_tool(tool_name, arguments or {})
-
+    _record_process_analysis_tool_call(record)
+    
     if record.status != "succeeded":
         return {
             "status": record.status,
@@ -32,6 +34,36 @@ def _call_process_analysis_tool(tool_name: str, arguments: dict | None = None) -
             "result": None,
         }
     return record.result
+
+def _serialize_tool_call_record(record) -> dict:
+    """Serialize a registry tool call record for debug metadata."""
+    if hasattr(record, 'model_dump'):
+        return record.model_dump(mode='json')
+    
+    if hasattr(record, 'dict'):
+        return record.dict()
+    
+    return {
+        "tool_name": getattr(record, 'tool_name', None),
+        "arguments": getattr(record, 'arguments', None),
+        "status": getattr(record, 'status', None),
+        "error": getattr(record, 'error', None),
+        "result": getattr(record, 'result', None),
+    }
+
+def _record_process_analysis_tool_call(record) -> None:
+    """Store a process analysis registry call record.
+    This is intentionally separate from MCP tool return values so that public MCP output schemas remain stable.
+    """
+    PROCESS_ANALYSIS_TOOL_CALL_RECORDS.append(_serialize_tool_call_record(record))
+
+def get_process_analysis_tool_call_records() -> list[dict]:
+    """Return recorded process analysis registry call for debug"""
+    return list(PROCESS_ANALYSIS_TOOL_CALL_RECORDS)
+
+def clear_process_analysis_tool_call_records() -> None:
+    """Clear recorded process analysis registry call for debug"""
+    PROCESS_ANALYSIS_TOOL_CALL_RECORDS.clear()
 
 mcp = FastMCP("Process Mining MCP Server", json_response=True)
 
