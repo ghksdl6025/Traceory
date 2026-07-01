@@ -8,7 +8,7 @@ from mcp.server.fastmcp import FastMCP
 
 from tools.event_log_tools import (
     find_transitions_by_keyword_core,
-    get_average_waiting_time_between_activities_core,
+    get_average_waiting_times_core,
     get_transition_waiting_times_core,
     get_case_durations_core
 )
@@ -36,21 +36,12 @@ def find_transitions(keyword: str) -> list[dict[str, Any]]:
     return find_transitions_by_keyword_core(keyword)
 
 @mcp.tool()
-def get_average_waiting_time_between_activities() -> list[dict[str, Any]]:
+def get_average_waiting_times() -> list[dict[str, Any]]:
     """
     Return average waiting times between directly-following activities.
     Useful for bottleneck questions.
     """
-    return get_average_waiting_time_between_activities_core()
-
-
-@mcp.tool()
-def get_average_waiting_time() -> list[dict[str, Any]]:
-    """
-    Return average waiting times between directly-following activities.
-    Useful for bottleneck questions.
-    """
-    return get_average_waiting_time_between_activities_core()
+    return get_average_waiting_times_core()
 
 @mcp.tool()
 def get_transition_waiting_times(

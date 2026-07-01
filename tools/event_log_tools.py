@@ -48,7 +48,7 @@ def get_case_durations_core() -> List[dict]:
 
     return durations[["case_id", "duration_hours"]].to_dict(orient="records")
 
-def get_average_waiting_time_between_activities_core() -> List[dict]:
+def get_average_waiting_times_core() -> List[dict]:
     df = load_log().sort_values(["case_id", "timestamp"])
 
     rows = []
@@ -197,12 +197,12 @@ def get_case_durations() -> List[dict]:
     return get_case_durations_core()
 
 @function_tool
-def get_average_waiting_time_between_activities() -> List[dict]:
+def get_average_waiting_times() -> List[dict]:
     """
     Return average waiting time between directly-following activities.
     Use this when the user asks about bottlenecks, delays, or where time is spent.
     """
-    return get_average_waiting_time_between_activities_core()
+    return get_average_waiting_times_core()
 
 @function_tool
 def find_transitions_by_keyword(keyword: str) -> List[dict]:

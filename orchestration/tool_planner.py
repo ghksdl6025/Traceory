@@ -52,7 +52,7 @@ def create_tool_plan(user_question: str, policy: EvidencePolicy) -> ToolPlan:
         )
 
     if policy.needs_waiting_time and not policy.needs_clarification_check:
-        plan.recommended_tools.append("get_average_waiting_time_between_activities")
+        plan.recommended_tools.append("get_average_waiting_times")
         plan.planning_notes.append(
             "Use average waiting times to identify the main delay or bottleneck."
         )
@@ -71,7 +71,7 @@ def create_tool_plan(user_question: str, policy: EvidencePolicy) -> ToolPlan:
 
     # Fallback for general bottleneck questions
     if not plan.recommended_tools and policy.needs_waiting_time:
-        plan.recommended_tools.append("get_average_waiting_time_between_activities")
+        plan.recommended_tools.append("get_average_waiting_times")
 
     # Remove duplicates while preserving order
     seen = set()

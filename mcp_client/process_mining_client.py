@@ -92,7 +92,7 @@ class ProcessMiningMCPClient:
     
     async def get_average_waiting_times(self) -> Any:
         return await self._call_tool(
-            "get_average_waiting_time_between_activities", {}
+            "get_average_waiting_times", {}
         )
     
     async def get_transition_waiting_times(self, from_activity: str, to_activity: str) -> Any:
