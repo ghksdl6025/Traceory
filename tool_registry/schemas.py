@@ -1,7 +1,7 @@
 import re
 from enum import Enum
 from typing import Any, Optional
-
+from datetime import UTC, datetime
 from pydantic import BaseModel, Field, field_validator
 
 class EvidenceType(str, Enum):
@@ -93,4 +93,26 @@ class ProposedAnalysisToolSpec(BaseModel):
                 "Tool name must be snake_case and start with a lowercase letter."
             )
         return value
+
+class ProposalReviewDecision(str, Enum):
+    APPROVE = "approve"
+    REJECT = "reject"
+    REQUEST_REVISION = "request_revision"
+
+class ToolProposalReview(BaseModel):
+    """Human review decision for a proposed analysis tool."""
+
+    reviewer: str = Field(min_length=1)
+    decision: ProposalReviewDecision
+    comment: str = Field(min_length=1)
+    reviewed_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+
+class StoredToolProposal(BaseModel):
+    """Stored proposal with validation and review metadata."""
+    proposal_id: str
+    proposal: ProposedAnalysisToolSpec
+    validation_report: dict[str, Any] | None = None
+    reviews: list[ToolProposalReview] = Field(default_factory=list)
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     
