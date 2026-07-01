@@ -110,6 +110,7 @@ Current scripts are:
 - `scripts/export_process_improvement_event_log.py`
 - `scripts/visualize_process_improvement_event_log_pm4py.py`
 - `scripts/analyze_process_improvement_event_log_pm4py.py`
+- `scripts/list_process_analysis_tools.py`
 
 Future backend extensions such as internet search, user-defined agents, dynamic process-analysis tool proposals, and a frontend API layer are planned in `docs/backend_extension_plan.md`; they are not implemented yet.
 
@@ -147,3 +148,32 @@ logs/
 ```
 
 They include JSONL trace logs, CSV event logs, and PNG visualizations. These files are ignored by git.
+
+## Controlled Process-Analysis Tool Registry
+
+The controlled registry describes and dispatches explicitly registered backend process-analysis tools. It is separate from the MCP server runtime; the registered process-analysis handlers reuse the same local implementation functions in `tools/event_log_tools.py`.
+
+The registry is implemented in:
+
+```text
+tool_registry/
+├── schemas.py
+├── registry.py
+└── process_analysis_registry.py
+```
+
+Current registered read-only tools are:
+
+- `find_transitions_by_keyword`
+- `get_average_waiting_times`
+- `get_case_durations`
+- `get_transition_waiting_times`
+
+They require event-log evidence, do not require approval, and are marked read-only. The registry is for controlled backend tool discovery/dispatch, not business action execution.
+
+List the registry contents with:
+
+```bash
+python scripts/list_process_analysis_tools.py
+python scripts/list_process_analysis_tools.py --json
+```

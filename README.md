@@ -24,6 +24,7 @@ The system proposes and simulates actions only. It does not perform real busines
 - `mcp_client/`: thin async MCP client wrapper.
 - `mcp_server/`: stable MCP tool server.
 - `tools/`: local process-mining and RAG implementation logic.
+- `tool_registry/`: controlled registry metadata for backend process-analysis tools.
 - `scripts/`: current demos, export, analysis, visualization, and legacy baseline utilities.
 - `legacy/single_agent/`: preserved single-agent baseline/reference path.
 - `examples/`: legacy and manual example scripts.
@@ -93,6 +94,22 @@ python scripts/run_entrypoint_demo.py
 python scripts/export_process_improvement_event_log.py
 python scripts/analyze_process_improvement_event_log_pm4py.py
 python scripts/visualize_process_improvement_event_log_pm4py.py
+```
+
+## Controlled Process-Analysis Tools
+
+The controlled tool registry is implemented in `tool_registry/`. It currently registers read-only process-analysis tools backed by `tools/event_log_tools.py`:
+
+- `find_transitions_by_keyword`
+- `get_average_waiting_times`
+- `get_case_durations`
+- `get_transition_waiting_times`
+
+List registered tools with:
+
+```bash
+python scripts/list_process_analysis_tools.py
+python scripts/list_process_analysis_tools.py --json
 ```
 
 ## Generated Artifacts

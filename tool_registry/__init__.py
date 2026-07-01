@@ -3,7 +3,10 @@ from tool_registry.registry import ToolRegistry
 from tool_registry.schemas import (
     ApprovalRequirement,
     EvidenceType,
+    ProposedAnalysisToolSpec,
+    ProposedToolTestCase,
     ToolCallRecord,
+    ToolProposalStatus,
     ToolSafetyLevel,
     ToolSpec,
 )
@@ -16,4 +19,7 @@ __all__ = [
     "ToolSafetyLevel",
     "ToolSpec",
     "build_process_analysis_tool_registry",
+    "ProposedAnalysisToolSpec",
+    "ProposedToolTestCase",
+    "ToolProposalStatus",
 ]
