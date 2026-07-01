@@ -6,12 +6,6 @@ from typing import Any
 
 from mcp.server.fastmcp import FastMCP
 
-from tools.event_log_tools import (
-    find_transitions_by_keyword_core,
-    get_average_waiting_times_core,
-    get_transition_waiting_times_core,
-    get_case_durations_core
-)
 from tools.documentation_tools import retrieve_process_documentation_core
 
 from orchestration.action_approval import (
@@ -19,11 +13,30 @@ from orchestration.action_approval import (
     record_approval_decision_by_id,
     simulate_action_execution_by_approval_id
 )
+from tool_registry.process_analysis_registry import build_process_analysis_tool_registry
+
+PROCESS_ANALYSIS_TOOL_REGISTRY = build_process_analysis_tool_registry()
+
+def _call_process_analysis_tool(tool_name: str, arguments: dict | None = None) -> dict:
+    """Call a controlled process analysis tool through the registry.
+    
+    MCP public tool names stay stable. Internally, dispatch goes through the controlled registry so unknown/disabled tools are rejected.
+    """
+    record = PROCESS_ANALYSIS_TOOL_REGISTRY.call_tool(tool_name, arguments or {})
+
+    if record.status != "succeeded":
+        return {
+            "status": record.status,
+            "tool_name": record.tool_name,
+            "error": record.error,
+            "result": None,
+        }
+    return record.result
 
 mcp = FastMCP("Process Mining MCP Server", json_response=True)
 
 @mcp.tool()
-def find_transitions(keyword: str) -> list[dict[str, Any]]:
+def find_transitions(keyword: str) -> dict[str, Any]:
     """
     Find process transitions related to a business keyword.
 
@@ -33,34 +46,34 @@ def find_transitions(keyword: str) -> list[dict[str, Any]]:
     - invoice
     - order
     """
-    return find_transitions_by_keyword_core(keyword)
+    return _call_process_analysis_tool("find_transitions", {"keyword": keyword})
 
 @mcp.tool()
-def get_average_waiting_times() -> list[dict[str, Any]]:
+def get_average_waiting_times() -> dict[str, Any]:
     """
     Return average waiting times between directly-following activities.
     Useful for bottleneck questions.
     """
-    return get_average_waiting_times_core()
+    return _call_process_analysis_tool("get_average_waiting_times", {})
 
 @mcp.tool()
 def get_transition_waiting_times(
     from_activity: str,
     to_activity: str,
-) -> list[dict[str, Any]]:
+) -> dict[str, Any]:
     """
     Return case-level waiting times for a selected transition.
     Useful for checking whether a specific step is delayed.
     """
-    return get_transition_waiting_times_core(from_activity, to_activity)
+    return _call_process_analysis_tool("get_transition_waiting_times", {"from_activity": from_activity, "to_activity": to_activity})
 
 @mcp.tool()
-def get_case_durations() -> list[dict[str, Any]]:
+def get_case_durations() -> dict[str, Any]:
     """
     Return case-level durations.
     Useful for identifying slow cases.
     """
-    return get_case_durations_core()
+    return _call_process_analysis_tool("get_case_durations", {})
 
 @mcp.tool()
 def retrieve_process_policy(query: str, top_k: int = 3) -> list[dict[str, Any]]:
