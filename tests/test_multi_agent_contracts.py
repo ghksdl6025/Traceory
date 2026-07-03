@@ -1,0 +1,103 @@
+from pi_agents.multi_agent_agents import (
+    policy_rag_agent,
+    process_analysis_agent,
+    supervisor_agent,
+)
+from pi_schemas.multi_agent import (
+    MultiAgentDiagnosisAnswer,
+    PolicyRetrievalResult,
+    ProcessAnalysisResult,
+    SpecialistOutputs,
+    SupervisorNextStep,
+    ToolGapAssessment,
+    WebEvidenceRequest,
+)
+from tests.factories import make_process_analysis_tool_proposal_draft
+
+
+def test_process_analysis_result_supports_agent_tool_proposal_draft():
+    result = ProcessAnalysisResult(
+        status="needs_new_tool",
+        relevant_step="shipment approval",
+        tool_gap=ToolGapAssessment(
+            is_tool_gap=True,
+            missing_capability="Detect repeated activity loops.",
+            why_existing_tools_are_insufficient=(
+                "Existing tools can compute waiting times but not repeated loops."
+            ),
+            proposed_tool_draft=make_process_analysis_tool_proposal_draft(),
+        ),
+    )
+
+    assert result.status == "needs_new_tool"
+    assert result.tool_gap.proposed_tool_draft is not None
+    assert result.tool_gap.proposed_tool_draft.name == "detect_rework_loops"
+
+
+def test_policy_retrieval_result_supports_web_evidence_request():
+    result = PolicyRetrievalResult(
+        status="needs_web_evidence",
+        web_evidence_request=WebEvidenceRequest(
+            needs_web_evidence=True,
+            search_objective="Find external shipment delay best practices.",
+            why_internal_evidence_is_insufficient=(
+                "Internal policy only defines the SLA threshold."
+            ),
+            required_source_type="reputable logistics source",
+        ),
+    )
+
+    assert result.status == "needs_web_evidence"
+    assert result.web_evidence_request.needs_web_evidence is True
+    assert "shipment delay" in result.web_evidence_request.search_objective
+
+
+def test_multi_agent_answer_supports_store_tool_proposal_next_step():
+    process_result = ProcessAnalysisResult(
+        status="needs_new_tool",
+        tool_gap=ToolGapAssessment(
+            is_tool_gap=True,
+            proposed_tool_draft=make_process_analysis_tool_proposal_draft(),
+        ),
+    )
+    answer = MultiAgentDiagnosisAnswer(
+        status="needs_tool_proposal",
+        summary="The current registry lacks a rework-loop analysis capability.",
+        confidence="medium",
+        execution_trace_id="trace-123",
+        next_step=SupervisorNextStep.STORE_TOOL_PROPOSAL,
+        final_answer_ready=False,
+        missing_items=["rework-loop analysis capability"],
+        specialist_outputs=SpecialistOutputs(process_analysis=process_result),
+    )
+
+    assert answer.next_step == SupervisorNextStep.STORE_TOOL_PROPOSAL
+    assert answer.specialist_outputs.process_analysis.tool_gap.proposed_tool_draft
+
+
+def test_multi_agent_answer_supports_request_web_evidence_next_step():
+    answer = MultiAgentDiagnosisAnswer(
+        status="needs_web_evidence",
+        summary="External evidence is needed.",
+        confidence="low",
+        execution_trace_id="trace-456",
+        next_step=SupervisorNextStep.REQUEST_WEB_EVIDENCE,
+        final_answer_ready=False,
+        missing_items=["external shipment delay evidence"],
+    )
+
+    assert answer.next_step == SupervisorNextStep.REQUEST_WEB_EVIDENCE
+    assert answer.final_answer_ready is False
+
+
+def test_multi_agent_instructions_cover_follow_up_contracts():
+    process_instructions = process_analysis_agent.instructions.lower()
+    policy_instructions = policy_rag_agent.instructions.lower()
+    supervisor_instructions = supervisor_agent.instructions.lower()
+
+    assert "needs_new_tool" in process_instructions
+    assert "proposed_tool_draft" in process_instructions
+    assert "needs_web_evidence" in policy_instructions
+    assert "web_evidence_request" in policy_instructions
+    assert "store_tool_proposal" in supervisor_instructions
+    assert "request_web_evidence" in supervisor_instructions

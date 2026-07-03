@@ -24,7 +24,7 @@ The system proposes and simulates actions only. It does not perform real busines
 - `mcp_client/`: thin async MCP client wrapper.
 - `mcp_server/`: stable MCP tool server.
 - `tools/`: local process-mining and RAG implementation logic.
-- `tool_registry/`: controlled registry metadata for backend process-analysis tools.
+- `tool_registry/`: controlled registry and safe proposal metadata for backend process-analysis tools.
 - `scripts/`: current demos, export, analysis, visualization, and legacy baseline utilities.
 - `legacy/single_agent/`: preserved single-agent baseline/reference path.
 - `examples/`: legacy and manual example scripts.
@@ -110,6 +110,15 @@ List registered tools with:
 ```bash
 python scripts/list_process_analysis_tools.py
 python scripts/list_process_analysis_tools.py --json
+```
+
+## Tool Proposal Demo
+
+The safe proposal flow validates, stores, reviews, and exports a disabled `ToolSpec` draft. It does not execute proposed code, create a handler, or register the proposed tool automatically.
+
+```bash
+python scripts/demo_tool_proposal_flow.py
+python scripts/demo_tool_proposal_flow.py --json
 ```
 
 ## Generated Artifacts

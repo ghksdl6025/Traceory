@@ -111,8 +111,9 @@ Current scripts are:
 - `scripts/visualize_process_improvement_event_log_pm4py.py`
 - `scripts/analyze_process_improvement_event_log_pm4py.py`
 - `scripts/list_process_analysis_tools.py`
+- `scripts/demo_tool_proposal_flow.py`
 
-Future backend extensions such as internet search, user-defined agents, dynamic process-analysis tool proposals, and a frontend API layer are planned in `docs/backend_extension_plan.md`; they are not implemented yet.
+Future backend extensions such as internet search, user-defined agents, and a frontend API layer are planned in `docs/backend_extension_plan.md`; they are not implemented yet. A safe metadata-only process-analysis tool proposal flow exists, but it does not generate, execute, or auto-register tool code.
 
 ## Legacy Single-Agent Path
 
@@ -159,7 +160,10 @@ The registry is implemented in:
 tool_registry/
 ├── schemas.py
 ├── registry.py
-└── process_analysis_registry.py
+├── process_analysis_registry.py
+├── proposal_validator.py
+├── proposal_store.py
+└── proposal_exporter.py
 ```
 
 Current registered read-only tools are:
@@ -177,3 +181,23 @@ List the registry contents with:
 python scripts/list_process_analysis_tools.py
 python scripts/list_process_analysis_tools.py --json
 ```
+
+## Tool Proposal Flow
+
+The tool proposal flow is metadata-only. It validates a proposed process-analysis tool spec, stores the proposal, records a human review decision, and exports a disabled `ToolSpec` draft for developer review.
+
+It intentionally does not:
+
+- execute proposed code
+- create a Python handler
+- register the proposed tool automatically
+- perform business actions
+
+The demo script is:
+
+```bash
+python scripts/demo_tool_proposal_flow.py
+python scripts/demo_tool_proposal_flow.py --json
+```
+
+The default demo store is `logs/tool_proposal_demo.json`, which is a generated artifact and ignored by git.

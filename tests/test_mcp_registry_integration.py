@@ -18,6 +18,18 @@ def test_registry_helper_records_successful_tool_call():
     assert records[0]["error"] is None
 
 
+def test_mcp_public_find_transitions_routes_to_registered_tool():
+    server.clear_process_analysis_tool_call_records()
+
+    result = server.find_transitions("shipment")
+    records = server.get_process_analysis_tool_call_records()
+
+    assert isinstance(result, list)
+    assert records[0]["tool_name"] == "find_transitions_by_keyword"
+    assert records[0]["arguments"] == {"keyword": "shipment"}
+    assert records[0]["status"] == "succeeded"
+
+
 def test_registry_helper_records_rejected_tool_call():
     server.clear_process_analysis_tool_call_records()
 

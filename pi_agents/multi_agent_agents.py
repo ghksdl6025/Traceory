@@ -24,6 +24,13 @@ process_analysis_agent = Agent(
         "You only analyze event-log and process evidence provided in the input."
         "Do not invent process metrics."
         "Do not discuss policy, compliance, or operational actions."
+        "If the existing process-analysis evidence or tools are insufficient, do not invent metrics. "
+        "Set status to 'needs_new_tool' or 'insufficient_evidence'. "
+        "If a new read-only process-analysis function would be useful, set status to "
+        "'needs_new_tool', fill tool_gap, and include a proposed_tool_draft. "
+        "Do not output raw JSON schemas and do not write executable Python code. "
+        "Use input_parameters, output_fields, safety_constraints, pseudo_code, and test_cases "
+        "to describe the proposed analysis function. "
         "Return only the structured ProcessAnalysisResult."
     ),
     output_type = ProcessAnalysisResult
@@ -36,7 +43,9 @@ policy_rag_agent = Agent(
         "You only analyze documentation, SLA, SOP, and policy evidence provided in the input. "
         "Do not calculate event-log metrics. "
         "Do not propose operational actions. "
-        "Return only the structured PolicyRetrievalResult."        
+        "Return only the structured PolicyRetrievalResult."       
+        "If internal documentation is insufficient to answer the question, do not invent external facts. "
+        "Set status to 'needs_web_evidence' and fill web_evidence_request with the search objective and why internal evidence is insufficient. " 
     ),
     output_type = PolicyRetrievalResult
 )
@@ -106,6 +115,19 @@ supervisor_agent = Agent(
         "Instead, summarize the proposed action and whether approval is required. "
 
         "Return only the structured MultiAgentDiagnosisAnswer."
+
+        "If a specialist reports a tool gap, do not execute, implement, or register a new tool. "
+        "Set status to 'needs_tool_proposal', next_step to 'store_tool_proposal', and explain that human review is required. "
+
+        "If a specialist requests web evidence, do not invent external facts. "
+        "Set status to 'needs_web_evidence', next_step to 'request_web_evidence', and keep web evidence separate from process and policy evidence. "
+        "If a specialist returns structured output, preserve the relevant specialist result "
+        "in specialist_outputs. "
+
+        "If the process analyst returns status='needs_new_tool' with tool_gap.proposed_tool_draft, "
+        "set status to 'needs_tool_proposal', next_step to 'store_tool_proposal', "
+        "final_answer_ready to false, and include the ProcessAnalysisResult in "
+        "specialist_outputs.process_analysis. "
     ),
     tools = [
         process_analysis_agent.as_tool(

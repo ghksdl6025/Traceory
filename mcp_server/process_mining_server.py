@@ -78,7 +78,7 @@ def find_transitions(keyword: str) -> dict[str, Any]:
     - invoice
     - order
     """
-    return _call_process_analysis_tool("find_transitions", {"keyword": keyword})
+    return _call_process_analysis_tool("find_transitions_by_keyword", {"keyword": keyword})
 
 @mcp.tool()
 def get_average_waiting_times() -> dict[str, Any]:

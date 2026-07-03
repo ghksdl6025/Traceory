@@ -1,0 +1,101 @@
+from pathlib import Path
+
+from orchestration.followup_routes import handle_multi_agent_follow_up_route
+from pi_schemas.multi_agent import (
+    MultiAgentDiagnosisAnswer,
+    ProcessAnalysisResult,
+    SupervisorNextStep,
+    ToolGapAssessment,
+)
+from tests.factories import (
+    make_process_result_with_tool_gap,
+    make_supervisor_answer_store_tool_proposal,
+)
+
+
+def test_followup_route_stores_tool_proposal(tmp_path: Path):
+    result = handle_multi_agent_follow_up_route(
+        answer=make_supervisor_answer_store_tool_proposal(
+            make_process_result_with_tool_gap()
+        ),
+        proposal_store_path=tmp_path / "tool_proposals.json",
+    )
+
+    assert result.handled is True
+    assert result.route == "store_tool_proposal"
+    assert result.status == "stored"
+    assert result.metadata["proposal_id"]
+    assert result.metadata["proposed_tool_name"] == "detect_rework_loops"
+    assert result.metadata["validation_report"]["is_valid"] is True
+
+
+def test_followup_route_does_not_store_without_process_result(tmp_path: Path):
+    result = handle_multi_agent_follow_up_route(
+        answer=make_supervisor_answer_store_tool_proposal(None),
+        proposal_store_path=tmp_path / "tool_proposals.json",
+    )
+
+    assert result.handled is False
+    assert result.route == "store_tool_proposal"
+    assert result.status == "failed"
+
+
+def test_followup_route_does_not_store_without_proposal_draft(tmp_path: Path):
+    answer = make_supervisor_answer_store_tool_proposal(
+        ProcessAnalysisResult(
+            status="needs_new_tool",
+            tool_gap=ToolGapAssessment(is_tool_gap=True),
+        )
+    )
+
+    result = handle_multi_agent_follow_up_route(
+        answer=answer,
+        proposal_store_path=tmp_path / "tool_proposals.json",
+    )
+
+    assert result.handled is False
+    assert result.route == "store_tool_proposal"
+    assert result.status == "failed"
+    assert "proposed_tool_draft" in result.message
+
+
+def test_followup_route_reports_web_evidence_pending(tmp_path: Path):
+    answer = MultiAgentDiagnosisAnswer(
+        status="needs_web_evidence",
+        summary="External evidence is needed.",
+        confidence="low",
+        execution_trace_id="trace-456",
+        next_step=SupervisorNextStep.REQUEST_WEB_EVIDENCE,
+        final_answer_ready=False,
+        missing_items=["external shipment delay evidence"],
+    )
+
+    result = handle_multi_agent_follow_up_route(
+        answer=answer,
+        proposal_store_path=tmp_path / "tool_proposals.json",
+    )
+
+    assert result.handled is True
+    assert result.route == "request_web_evidence"
+    assert result.status == "pending"
+    assert "not implemented yet" in result.message
+
+
+def test_followup_route_skips_answer_now(tmp_path: Path):
+    answer = MultiAgentDiagnosisAnswer(
+        status="answered",
+        summary="Answer is ready.",
+        confidence="high",
+        execution_trace_id="trace-789",
+        next_step=SupervisorNextStep.ANSWER_NOW,
+        final_answer_ready=True,
+    )
+
+    result = handle_multi_agent_follow_up_route(
+        answer=answer,
+        proposal_store_path=tmp_path / "tool_proposals.json",
+    )
+
+    assert result.handled is False
+    assert result.route == "none"
+    assert result.status == "skipped"
