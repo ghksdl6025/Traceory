@@ -36,4 +36,4 @@ def test_openai_web_evidence_provider_live_search():
     if result.status == "completed":
         assert result.items
         assert result.items[0].source_type == "external_web"
-        assert result.items[0].provenance
+        assert result.items[0].proof

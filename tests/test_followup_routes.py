@@ -3,9 +3,12 @@ from pathlib import Path
 from orchestration.followup_routes import handle_multi_agent_follow_up_route
 from pi_schemas.multi_agent import (
     MultiAgentDiagnosisAnswer,
+    PolicyRetrievalResult,
     ProcessAnalysisResult,
+    SpecialistOutputs,
     SupervisorNextStep,
     ToolGapAssessment,
+    WebEvidenceRequest,
 )
 from tests.factories import (
     make_process_result_with_tool_gap,
@@ -68,6 +71,15 @@ def test_followup_route_reports_web_evidence_pending(tmp_path: Path):
         next_step=SupervisorNextStep.REQUEST_WEB_EVIDENCE,
         final_answer_ready=False,
         missing_items=["external shipment delay evidence"],
+        specialist_outputs=SpecialistOutputs(
+            policy_retrieval=PolicyRetrievalResult(
+                status="needs_web_evidence",
+                web_evidence_request=WebEvidenceRequest(
+                    needs_web_evidence=True,
+                    search_objective="Find external shipment delay evidence.",
+                ),
+            )
+        ),
     )
 
     result = handle_multi_agent_follow_up_route(
@@ -78,7 +90,7 @@ def test_followup_route_reports_web_evidence_pending(tmp_path: Path):
     assert result.handled is True
     assert result.route == "request_web_evidence"
     assert result.status == "pending"
-    assert "not implemented yet" in result.message
+    assert "no web evidence provider was configured" in result.message
 
 
 def test_followup_route_skips_answer_now(tmp_path: Path):

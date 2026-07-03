@@ -1,0 +1,103 @@
+from pathlib import Path
+import sys
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PROJECT_ROOT))
+
+
+CORE_DIRS = [
+    "orchestration",
+    "pi_agents",
+    "pi_schemas",
+    "tool_registry",
+    "tools",
+    "web_evidence",
+]
+
+
+def iter_python_files(directory: str):
+    root = PROJECT_ROOT / directory
+    if not root.exists():
+        return
+
+    yield from root.rglob("*.py")
+
+
+def test_core_modules_do_not_import_from_scripts():
+    offenders: list[str] = []
+
+    forbidden_patterns = [
+        "from scripts.",
+        "import scripts.",
+        "from scripts import",
+    ]
+
+    for directory in CORE_DIRS:
+        for path in iter_python_files(directory):
+            text = path.read_text(encoding="utf-8")
+
+            for pattern in forbidden_patterns:
+                if pattern in text:
+                    offenders.append(str(path.relative_to(PROJECT_ROOT)))
+
+    assert offenders == []
+
+
+def test_agent_modules_do_not_define_pydantic_schemas():
+    offenders: list[str] = []
+
+    for path in iter_python_files("pi_agents"):
+        text = path.read_text(encoding="utf-8")
+
+        if "BaseModel" in text or "Field(" in text:
+            offenders.append(str(path.relative_to(PROJECT_ROOT)))
+
+    assert offenders == []
+
+
+def test_schema_modules_do_not_import_agents():
+    offenders: list[str] = []
+
+    forbidden_patterns = [
+        "from agents",
+        "from pi_agents",
+        "import pi_agents",
+    ]
+
+    for path in iter_python_files("pi_schemas"):
+        text = path.read_text(encoding="utf-8")
+
+        for pattern in forbidden_patterns:
+            if pattern in text:
+                offenders.append(str(path.relative_to(PROJECT_ROOT)))
+
+    assert offenders == []
+
+
+def test_tool_gap_uses_agent_facing_draft_not_backend_spec():
+    multi_agent_schema = PROJECT_ROOT / "pi_schemas" / "multi_agent.py"
+    text = multi_agent_schema.read_text(encoding="utf-8")
+
+    assert "proposed_tool_draft" in text
+    assert "proposed_tool_spec" not in text
+    assert "from_tool_registry.schemas import ProposedAnalysisToolSpec" not in text
+    assert "proposed_tool_spec" not in text
+
+def test_tool_gap_uses_agent_facing_draft_not_backend_spec():
+    multi_agent_schema = PROJECT_ROOT / "pi_schemas" / "multi_agent.py"
+    text = multi_agent_schema.read_text(encoding="utf-8")
+
+    start = text.index("class ToolGapAssessment")
+    end = text.index("class WebEvidenceRequest")
+    tool_gap_block = text[start:end]
+
+    assert "proposed_tool_draft" in tool_gap_block
+    assert "proposed_tool_spec" not in tool_gap_block
+    assert "ProposedAnalysisToolSpec" not in tool_gap_block
+    
+def test_web_evidence_uses_proof_as_canonical_field():
+    web_schema = PROJECT_ROOT / "web_evidence" / "schemas.py"
+    text = web_schema.read_text(encoding="utf-8")
+
+    assert "proof" in text
+    assert "provenance" not in text

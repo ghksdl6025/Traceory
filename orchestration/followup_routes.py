@@ -117,7 +117,7 @@ def _handle_web_evidence_request(
             route="request_web_evidence",
             status="failed",
             message=(
-                "Supervisor requested web evidence but no policy/RAG result ",
+                "Supervisor requested web evidence but no policy/RAG result "
                 "was provided."
             ),
             metadata={
