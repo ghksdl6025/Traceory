@@ -8,6 +8,8 @@ from pi_schemas.multi_agent import MultiAgentDiagnosisAnswer, SupervisorNextStep
 from tool_registry.proposal_converter import convert_tool_proposal_draft_to_spec
 from tool_registry.process_analysis_registry import build_process_analysis_tool_registry
 from tool_registry.proposal_store import ToolProposalStore
+from web_evidence.provider import WebEvidenceProvider
+from web_evidence.schemas import ExternalWebSearchRequest
 
 class FollowUpRouteResult(BaseModel):
     handled: bool
@@ -18,6 +20,7 @@ class FollowUpRouteResult(BaseModel):
 
 def handle_multi_agent_follow_up_route(
         *, answer: MultiAgentDiagnosisAnswer, proposal_store_path: Path,
+        web_evidence_provider: WebEvidenceProvider | None = None
 ) -> FollowUpRouteResult:
     """Handle safe follow-up routes from a supervisor answer.
     This function may store a proposed tool specification for review. It must not execute proposed code, generate handlers, or register tools."""
@@ -26,18 +29,11 @@ def handle_multi_agent_follow_up_route(
         return _store_tool_proposal_from_answer(answer=answer, proposal_store_path=proposal_store_path)
     
     if answer.next_step == SupervisorNextStep.REQUEST_WEB_EVIDENCE:
-        return FollowUpRouteResult(
-            handled=True,
-            route = "request_web_evidence",
-            status = "pending",
-            message = (
-                "Web evidence was requested, but the web evidence interface "
-                "is not implemented yet."
-            ),
-            metadata={
-                "missing_items": answer.missing_items
-            }
+        return _handle_web_evidence_request(
+            answer=answer,
+            web_evidence_provider=web_evidence_provider
         )
+        
     
     return FollowUpRouteResult(
         handled=False,
@@ -107,3 +103,86 @@ def _store_tool_proposal_from_answer(
             "validation_report": stored_record.validation_report,
         },
     )
+
+def _handle_web_evidence_request(
+        *,
+        answer: MultiAgentDiagnosisAnswer,
+        web_evidence_provider: WebEvidenceProvider | None,
+) -> FollowUpRouteResult:
+    policy_result = answer.specialist_outputs.policy_retrieval
+
+    if policy_result is None:
+        return FollowUpRouteResult(
+            handled=False,
+            route="request_web_evidence",
+            status="failed",
+            message=(
+                "Supervisor requested web evidence but no policy/RAG result ",
+                "was provided."
+            ),
+            metadata={
+                "missing_items": answer.missing_items
+            }
+        )
+
+    web_request = policy_result.web_evidence_request
+
+    if not web_request.needs_web_evidence:
+        return FollowUpRouteResult(
+            handled=False,
+            route="request_web_evidence",
+            status="failed",
+            message=(
+                "Supervisor requested web evidence but the policy result did"
+                "not include an active web evidence request."
+            ),
+            metadata={
+                "missing_items":answer.missing_items
+            }
+        )
+    
+    if web_evidence_provider is None:
+        return FollowUpRouteResult(
+            handled=True,
+            route="request_web_evidence",
+            status="pending",
+            message=(
+                "Web evidence was requested, but no web evidence provider was "
+                "configured."
+            ),
+            metadata={
+                "search_objective": web_request.search_objective,
+                "reason_internal_evidence_is_insufficient": (
+                    web_request.why_internal_evidence_is_insufficient
+                ),
+                "required_source_type": web_request.required_source_type,
+                "missing_items": answer.missing_items,
+            },
+        )
+
+    search_request = ExternalWebSearchRequest(
+        query=web_request.search_objective or answer.summary,
+        objective=web_request.search_objective or answer.summary,
+        reason_internal_evidence_is_insufficient=(
+            web_request.why_internal_evidence_is_insufficient
+            or "Internal evidence was insufficient."
+        ),
+        required_source_type=web_request.required_source_type,
+        max_results=5,
+    )
+
+    result = web_evidence_provider.search(search_request)
+
+    return FollowUpRouteResult(
+        handled=True,
+        route="request_web_evidence",
+        status=result.status,
+        message=(
+            "External web evidence was retrieved through the configured provider. "
+            "Treat this as external_web evidence, not process evidence."
+        ),
+        metadata={
+            "web_evidence_result": result.model_dump(mode="json"),
+            "missing_items": answer.missing_items,
+        },
+    )        

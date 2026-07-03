@@ -58,6 +58,8 @@ class OpenAIWebEvidenceProvider:
             )
 
             response_payload = self._response_to_dict(response)
+            output_text = getattr(response, "output_text", None)
+
             items = self._parse_response_to_evidence_items(response)
             web_search_calls = self._extract_web_search_calls(response_payload)
             web_search_sources = self._extract_web_search_sources(web_search_calls)
@@ -78,6 +80,7 @@ class OpenAIWebEvidenceProvider:
                         for item in response_payload.get("output", [])
                         if isinstance(item, dict)
                     ],
+                    "output_text_preview": output_text[:2000] if output_text else None
                 },
             )
 
@@ -98,31 +101,29 @@ class OpenAIWebEvidenceProvider:
         max_results = request.max_results or self.max_results
 
         return (
-                "Return a compact JSON object only with this schema:\n"
-                "{\n"
-                '  "items": [\n'
-                "    {\n"
-                '      "title": "source title",\n'
-                '      "url": "source url",\n'
-                '      "source_name": "publisher or site name",\n'
-                '      "snippet": "short evidence summary",\n'
-                '      "proof": "why this source supports the evidence claim",\n'
-                '      "citation_label": "short label",\n'
-                '      "source_category": "official_company | regulator | standards_body | industry_association | academic | reputable_news | vendor_or_consulting | documentation | community_forum | wiki_or_encyclopedia | unknown",\n'
-                '      "domain_relevance": "low | medium | high",\n'
-                '      "evidence_strength": "low | medium | high",\n'
-                '      "should_use_as_evidence": true,\n'
-                '      "limitations": ["short limitation if any"]\n'
-                "    }\n"
-                "  ]\n"
-                "}\n\n"
-                "Select sources dynamically based on the query, objective, required source type, "
-                "and the reason internal evidence is insufficient. "
-                "Do not rely on fixed preferred-domain lists. "
-                "Prefer sources that are authoritative for the current business/process domain. "
-                "Community forums and encyclopedias may appear in raw search metadata, but only "
-                "include them as evidence items if they are clearly useful and explicitly marked "
-                "with limitations. "
+            "Search the web for external evidence relevant to the following "
+            "process intelligence question.\n\n"
+            f"Search query: {request.query}\n"
+            f"Evidence objective: {request.objective}\n"
+            "Why internal evidence is insufficient: "
+            f"{request.reason_internal_evidence_is_insufficient}\n"
+            f"Required source type: {request.required_source_type or 'reputable sources'}\n\n"
+            "Return a compact JSON object only with this schema:\n"
+            "{\n"
+            '  "items": [\n'
+            "    {\n"
+            '      "title": "source title",\n'
+            '      "url": "source url",\n'
+            '      "source_name": "publisher or site name",\n'
+            '      "snippet": "short evidence summary",\n'
+            '      "proof": "why this source supports the evidence claim",\n'
+            '      "citation_label": "short label"\n'
+            "    }\n"
+            "  ]\n"
+            "}\n\n"
+            f"Return at most {max_results} items. "
+            "Do not include process-log metrics. "
+            "This is external_web evidence only."
         )
 
     def _parse_response_to_evidence_items(
@@ -152,7 +153,7 @@ class OpenAIWebEvidenceProvider:
 
             proof = (
                 raw_item.get("proof")
-                or raw_item.get("proof")
+                or raw_item.get("provenance")
                 or "OpenAI web search returned this item as relevant exteranal evidence."
             )
 
