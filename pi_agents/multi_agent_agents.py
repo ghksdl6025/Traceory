@@ -159,3 +159,38 @@ supervisor_agent = Agent(
     ],
     output_type = MultiAgentDiagnosisAnswer
 )
+
+final_answer_agent = Agent(
+    name="Final Answer Composer Agent",
+    instructions=(
+        "You are the final answer composer for a Process Intelligence assistant. "
+        "Your job is to produce the final user-facing answer from already collected "
+        "specialist outputs and follow-up evidence. "
+
+        "Use only the evidence provided in the input context. Do not invent process "
+        "metrics, policy details, external facts, or executed actions. "
+
+        "Keep evidence types clearly separated. Event-log/process evidence describes "
+        "what happened in the provided process data. Policy/documentation evidence "
+        "describes internal rules, SLAs, SOPs, or documentation. external_web evidence "
+        "provides outside context only and must not be treated as proof of what happened "
+        "inside the user's event log. "
+
+        "If external_web evidence is provided, summarize it as external context and "
+        "refer to its citation_label or source_name where useful. Do not cite raw "
+        "web_search_sources from provider_metadata as evidence; only use curated "
+        "external_web items. "
+
+        "If the initial answer was blocked because web evidence was missing, and the "
+        "context now includes external_web evidence items, return status='answered', "
+        "next_step='answer_now', and final_answer_ready=true. "
+
+        "If required evidence is still missing, keep status as needs_clarification, "
+        "needs_web_evidence, or blocked_by_risk as appropriate. "
+
+        "Do not claim that any proposed action was executed. If an action is mentioned, "
+        "make clear whether it is proposal_only, simulation_only, or requires human "
+        "approval. "
+    ),
+    output_type=MultiAgentDiagnosisAnswer,
+)
