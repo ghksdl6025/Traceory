@@ -1,0 +1,130 @@
+import argparse
+import asyncio
+import json
+from pathlib import Path
+import sys
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PROJECT_ROOT))
+sys.stdout.reconfigure(encoding="utf-8")
+
+from orchestration.process_intelligence_runtime import run_process_intelligence_runtime
+from orchestration.runtime_event_log import RuntimeEventLogger
+from orchestration.trace_logger import to_jsonable
+
+
+DEFAULT_QUESTION = "is the approval step taking too long?"
+DEFAULT_PROPOSAL_STORE = Path("logs/process_intelligence_tool_proposals.json")
+SCENARIO_QUESTIONS = {
+    "process_only": DEFAULT_QUESTION,
+    "web_followup": "what are common external causes of shipment delays?",
+    "action_approval": "can I trigger a follow-up action for delayed shipments?",
+    "tool_gap": "which cases have repeated approval loops?",
+}
+
+
+def _mcp_evidence_was_collected(result: dict) -> bool:
+    evidence = result.get("deterministic_state", {}).get("collected_evidence", {})
+    return evidence.get("tool_source") == "mcp"
+
+
+async def run_demo(
+    question: str,
+    use_openai_web: bool,
+    scenario: str,
+    export_trace_dir: Path,
+    force_web_followup: bool,
+):
+    provider = None
+    if use_openai_web:
+        from web_evidence.openai_provider import OpenAIWebEvidenceProvider
+
+        provider = OpenAIWebEvidenceProvider()
+
+    logger = RuntimeEventLogger()
+    if scenario == "action_approval":
+        logger.skipped("Action approval scenario skipped", output_summary="not yet integrated")
+    if scenario == "tool_gap":
+        logger.skipped("Tool gap scenario constructed", output_summary="not yet integrated")
+
+    return await run_process_intelligence_runtime(
+        user_input=question,
+        proposal_store_path=DEFAULT_PROPOSAL_STORE,
+        web_evidence_provider=provider,
+        runtime_logger=logger,
+        export_trace_dir=export_trace_dir,
+        force_web_followup=force_web_followup,
+    )
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Unified Process Intelligence runtime demo.")
+    parser.add_argument(
+        "--scenario",
+        choices=["process_only", "web_followup", "action_approval", "tool_gap"],
+        default="process_only",
+    )
+    parser.add_argument("--question")
+    parser.add_argument("--use-openai-web", action="store_true")
+    parser.add_argument("--force-web-followup", action="store_true")
+    parser.add_argument("--export-trace-dir", type=Path, default=Path("logs/runtime_traces"))
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args()
+    question = args.question or SCENARIO_QUESTIONS[args.scenario]
+
+    result = asyncio.run(
+        run_demo(
+            question,
+            args.use_openai_web,
+            args.scenario,
+            args.export_trace_dir,
+            args.force_web_followup,
+        )
+    )
+    payload = result.model_dump(mode="json")
+
+    if args.json:
+        print(json.dumps(to_jsonable(payload), indent=2, ensure_ascii=False, default=str))
+        return
+
+    print("=== Process Intelligence Runtime Demo ===")
+    print(f"Trace ID: {result.trace_id}")
+    print(f"Runtime status: {result.runtime_status}")
+    print(f"Initial answer status: {result.initial_answer.status}")
+    print(f"Initial next_step: {result.initial_answer.next_step}")
+    if result.followup_result:
+        print(f"Follow-up route: {result.followup_result.route}")
+        print(f"Follow-up status: {result.followup_result.status}")
+    else:
+        print("Follow-up route: none")
+        print("Follow-up status: none")
+    print(f"Final answer status: {result.final_answer.status}")
+    print(f"Final answer summary: {result.final_answer.summary}")
+    print(f"Final next_step: {result.final_answer.next_step}")
+    print(f"MCP evidence collected: {_mcp_evidence_was_collected(payload['initial_flow_result'])}")
+    print(f"Web evidence items: {_web_item_count(payload.get('followup_result'))}")
+    print(f"Approval required: {payload['initial_flow_result'].get('approval_required')}")
+    print(f"Proposal ID: {_proposal_id(payload.get('followup_result'))}")
+    print("Exported files:")
+    for name, path in result.exported_files.items():
+        print(f"- {name}: {path}")
+    if result.notes:
+        print("Notes:")
+        for note in result.notes:
+            print(f"- {note}")
+
+def _web_item_count(followup_result: dict | None) -> int:
+    if not followup_result:
+        return 0
+    web_result = followup_result.get("metadata", {}).get("web_evidence_result", {})
+    return len(web_result.get("items", [])) if isinstance(web_result, dict) else 0
+
+
+def _proposal_id(followup_result: dict | None) -> str | None:
+    if not followup_result:
+        return None
+    return followup_result.get("metadata", {}).get("proposal_id")
+
+
+if __name__ == "__main__":
+    main()

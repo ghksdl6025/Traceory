@@ -1,0 +1,256 @@
+from pathlib import Path
+
+import pytest
+
+from orchestration.followup_routes import FollowUpRouteResult
+import orchestration.process_intelligence_runtime as runtime
+from pi_schemas.multi_agent import MultiAgentDiagnosisAnswer, SupervisorNextStep
+
+
+def make_answer(
+    *,
+    next_step: SupervisorNextStep = SupervisorNextStep.ANSWER_NOW,
+    final_answer_ready: bool = True,
+    status: str = "answered",
+) -> MultiAgentDiagnosisAnswer:
+    return MultiAgentDiagnosisAnswer(
+        status=status,
+        summary="Initial answer.",
+        confidence="medium",
+        execution_trace_id="trace-test",
+        next_step=next_step,
+        final_answer_ready=final_answer_ready,
+    )
+
+
+@pytest.mark.asyncio
+async def test_answer_now_returns_without_followup(monkeypatch, tmp_path: Path):
+    answer = make_answer()
+
+    async def fake_flow(**kwargs):
+        return {"agentic_answer": answer}
+
+    monkeypatch.setattr(runtime, "run_full_process_improvement_flow", fake_flow)
+
+    result = await runtime.run_process_intelligence_runtime(
+        user_input="question",
+        proposal_store_path=tmp_path / "proposals.json",
+    )
+
+    assert result.runtime_status == "answered_without_followup"
+    assert result.final_answer == answer
+    assert result.followup_result is None
+    assert result.runtime_events
+    assert "Follow-up route skipped" in [event.activity for event in result.runtime_events]
+
+
+@pytest.mark.asyncio
+async def test_web_evidence_completed_composes_final_answer(monkeypatch, tmp_path: Path):
+    initial = make_answer(
+        next_step=SupervisorNextStep.REQUEST_WEB_EVIDENCE,
+        final_answer_ready=False,
+        status="needs_web_evidence",
+    )
+    final = make_answer()
+
+    async def fake_flow(**kwargs):
+        return {"agentic_answer": initial}
+
+    def fake_followup(**kwargs):
+        return FollowUpRouteResult(
+            handled=True,
+            route="request_web_evidence",
+            status="completed",
+            message="done",
+            metadata={},
+        )
+
+    async def fake_compose(context):
+        assert context.initial_answer == initial
+        return final
+
+    monkeypatch.setattr(runtime, "run_full_process_improvement_flow", fake_flow)
+    monkeypatch.setattr(runtime, "handle_multi_agent_follow_up_route", fake_followup)
+    monkeypatch.setattr(runtime, "compose_final_answer_from_context", fake_compose)
+
+    result = await runtime.run_process_intelligence_runtime(
+        user_input="question",
+        proposal_store_path=tmp_path / "proposals.json",
+        web_evidence_provider=object(),
+    )
+
+    assert result.runtime_status == "answered_after_followup"
+    assert result.final_answer == final
+    assert result.final_answer_context is not None
+    activities = [event.activity for event in result.runtime_events]
+    assert "Follow-up route started" in activities
+    assert "Follow-up route completed" in activities
+    assert "Final answer composer completed" in activities
+
+
+@pytest.mark.asyncio
+async def test_web_evidence_without_provider_returns_pending(monkeypatch, tmp_path: Path):
+    initial = make_answer(
+        next_step=SupervisorNextStep.REQUEST_WEB_EVIDENCE,
+        final_answer_ready=False,
+        status="needs_web_evidence",
+    )
+
+    async def fake_flow(**kwargs):
+        return {"agentic_answer": initial}
+
+    def fake_followup(**kwargs):
+        assert kwargs["web_evidence_provider"] is None
+        return FollowUpRouteResult(
+            handled=True,
+            route="request_web_evidence",
+            status="pending",
+            message="no provider",
+            metadata={},
+        )
+
+    monkeypatch.setattr(runtime, "run_full_process_improvement_flow", fake_flow)
+    monkeypatch.setattr(runtime, "handle_multi_agent_follow_up_route", fake_followup)
+
+    result = await runtime.run_process_intelligence_runtime(
+        user_input="question",
+        proposal_store_path=tmp_path / "proposals.json",
+    )
+
+    assert result.runtime_status == "followup_pending"
+    assert result.final_answer == initial
+
+
+@pytest.mark.asyncio
+async def test_store_tool_proposal_routes_without_execution(monkeypatch, tmp_path: Path):
+    initial = make_answer(
+        next_step=SupervisorNextStep.STORE_TOOL_PROPOSAL,
+        final_answer_ready=False,
+        status="needs_tool_proposal",
+    )
+    route_calls = []
+
+    async def fake_flow(**kwargs):
+        return {"agentic_answer": initial}
+
+    def fake_followup(**kwargs):
+        route_calls.append(kwargs)
+        return FollowUpRouteResult(
+            handled=True,
+            route="store_tool_proposal",
+            status="stored",
+            message="stored",
+            metadata={"proposal_id": "proposal-1"},
+        )
+
+    async def fail_compose(context):
+        raise AssertionError("store_tool_proposal should not compose a new answer")
+
+    monkeypatch.setattr(runtime, "run_full_process_improvement_flow", fake_flow)
+    monkeypatch.setattr(runtime, "handle_multi_agent_follow_up_route", fake_followup)
+    monkeypatch.setattr(runtime, "compose_final_answer_from_context", fail_compose)
+
+    result = await runtime.run_process_intelligence_runtime(
+        user_input="question",
+        proposal_store_path=tmp_path / "proposals.json",
+    )
+
+    assert route_calls
+    assert result.runtime_status == "answered_after_followup"
+    assert result.final_answer == initial
+    assert "no tool was registered or executed" in result.notes[0]
+
+
+@pytest.mark.asyncio
+async def test_missing_initial_answer_returns_failed(monkeypatch, tmp_path: Path):
+    async def fake_flow(**kwargs):
+        return {"status": "missing answer"}
+
+    monkeypatch.setattr(runtime, "run_full_process_improvement_flow", fake_flow)
+
+    result = await runtime.run_process_intelligence_runtime(
+        user_input="question",
+        proposal_store_path=tmp_path / "proposals.json",
+    )
+
+    assert result.runtime_status == "failed"
+    assert "did not contain an agentic answer" in result.notes[0]
+    assert "Runtime failed" in [event.activity for event in result.runtime_events]
+
+
+@pytest.mark.asyncio
+async def test_runtime_exports_trace_files(monkeypatch, tmp_path: Path):
+    answer = make_answer()
+
+    async def fake_flow(**kwargs):
+        return {"agentic_answer": answer}
+
+    monkeypatch.setattr(runtime, "run_full_process_improvement_flow", fake_flow)
+
+    result = await runtime.run_process_intelligence_runtime(
+        user_input="question",
+        proposal_store_path=tmp_path / "proposals.json",
+        export_trace_dir=tmp_path / "traces",
+    )
+
+    assert result.trace_id
+    assert result.exported_files
+    assert all(Path(path).exists() for path in result.exported_files.values())
+
+
+@pytest.mark.asyncio
+async def test_runtime_events_do_not_dump_raw_web_search_sources(monkeypatch, tmp_path: Path):
+    initial = make_answer(
+        next_step=SupervisorNextStep.REQUEST_WEB_EVIDENCE,
+        final_answer_ready=False,
+        status="needs_web_evidence",
+    )
+
+    async def fake_flow(**kwargs):
+        return {"agentic_answer": initial}
+
+    def fake_followup(**kwargs):
+        return FollowUpRouteResult(
+            handled=True,
+            route="request_web_evidence",
+            status="completed",
+            message="done",
+            metadata={
+                "web_evidence_result": {
+                    "request": {
+                        "query": "q",
+                        "objective": "o",
+                        "reason_internal_evidence_is_insufficient": "r",
+                    },
+                    "items": [
+                        {
+                            "title": "A",
+                            "url": "https://example.com",
+                            "snippet": "snippet",
+                            "proof": "proof",
+                        }
+                    ],
+                    "provider_name": "fake",
+                    "status": "completed",
+                    "error": None,
+                    "provider_metadata": {"web_search_sources": [{"url": "secret-ish"}]},
+                }
+            },
+        )
+
+    async def fake_compose(context):
+        return make_answer()
+
+    monkeypatch.setattr(runtime, "run_full_process_improvement_flow", fake_flow)
+    monkeypatch.setattr(runtime, "handle_multi_agent_follow_up_route", fake_followup)
+    monkeypatch.setattr(runtime, "compose_final_answer_from_context", fake_compose)
+
+    result = await runtime.run_process_intelligence_runtime(
+        user_input="question",
+        proposal_store_path=tmp_path / "proposals.json",
+        web_evidence_provider=object(),
+    )
+
+    event_dump = "\n".join(event.model_dump_json() for event in result.runtime_events)
+    assert "web_search_sources" not in event_dump
+    assert "secret-ish" not in event_dump
