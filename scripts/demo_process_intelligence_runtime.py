@@ -17,7 +17,10 @@ DEFAULT_QUESTION = "is the approval step taking too long?"
 DEFAULT_PROPOSAL_STORE = Path("logs/process_intelligence_tool_proposals.json")
 SCENARIO_QUESTIONS = {
     "process_only": DEFAULT_QUESTION,
-    "web_followup": "what are common external causes of shipment delays?",
+    "web_followup": (
+        "Given our internal shipment SLA, what are common external causes of "
+        "shipment delays in logistics or warehouse fulfillment?"
+    ),
     "action_approval": "can I trigger a follow-up action for delayed shipments?",
     "tool_gap": "which cases have repeated approval loops?",
 }
@@ -90,6 +93,7 @@ def main() -> None:
     print("=== Process Intelligence Runtime Demo ===")
     print(f"Trace ID: {result.trace_id}")
     print(f"Runtime status: {result.runtime_status}")
+    print(f"Web follow-up mode: {'forced' if args.force_web_followup else 'natural'}")
     print(f"Initial answer status: {result.initial_answer.status}")
     print(f"Initial next_step: {result.initial_answer.next_step}")
     if result.followup_result:

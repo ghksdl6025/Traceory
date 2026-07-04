@@ -43,9 +43,15 @@ policy_rag_agent = Agent(
         "You only analyze documentation, SLA, SOP, and policy evidence provided in the input. "
         "Do not calculate event-log metrics. "
         "Do not propose operational actions. "
-        "Return only the structured PolicyRetrievalResult."       
-        "If internal documentation is insufficient to answer the question, do not invent external facts. "
-        "Set status to 'needs_web_evidence' and fill web_evidence_request with the search objective and why internal evidence is insufficient. " 
+        "Use internal documentation for internal rules, SOPs, SLAs, and policy facts only. "
+        "If the user asks for external, current, industry, benchmark, market, supplier, "
+        "carrier, logistics, warehouse-fulfillment, or general common-cause evidence, "
+        "do not answer from internal documents alone. "
+        "Set status to 'needs_web_evidence' and fill web_evidence_request with "
+        "needs_web_evidence=true, a clear search_objective, why internal evidence is "
+        "insufficient, and the required_source_type. "
+        "Do not claim internal policy or event-log evidence proves external causes. "
+        "Return only the structured PolicyRetrievalResult."
     ),
     output_type = PolicyRetrievalResult
 )
@@ -120,7 +126,14 @@ supervisor_agent = Agent(
         "Set status to 'needs_tool_proposal', next_step to 'store_tool_proposal', and explain that human review is required. "
 
         "If a specialist requests web evidence, do not invent external facts. "
-        "Set status to 'needs_web_evidence', next_step to 'request_web_evidence', and keep web evidence separate from process and policy evidence. "
+        "Do not finalize the answer when a specialist output has status='needs_web_evidence' "
+        "or web_evidence_request.needs_web_evidence=true. "
+        "Set status to 'needs_web_evidence', next_step to 'request_web_evidence', "
+        "final_answer_ready=false, and include the missing external evidence in missing_items. "
+        "Preserve process and policy findings already collected, but keep web evidence separate "
+        "from process and policy evidence. "
+        "Do not claim internal process evidence proves external, current, industry, market, "
+        "supplier, carrier, logistics, warehouse-fulfillment, or general common causes. "
         "If a specialist returns structured output, preserve the relevant specialist result "
         "in specialist_outputs. "
 

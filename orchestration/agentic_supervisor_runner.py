@@ -46,9 +46,16 @@ async def run_agentic_supervisor(
         "tool_plan": to_jsonable(tool_plan),
         "collected_evidence": to_jsonable(collected_evidence),
         "instruction": (
-            "Use the specialist tools to produce a final structured diagnosis."
+            "Use the specialist tools to produce a final structured diagnosis. "
             "Do not invent evidence. "
-            "Do not claim that any action has been executed."
+            "Do not claim that any action has been executed. "
+            "If the user asks for external, current, industry, benchmark, market, "
+            "supplier, carrier, logistics, warehouse-fulfillment, or general common-cause "
+            "evidence, internal process logs and internal policy documents are not enough "
+            "for a final answer. In that case, preserve the internal findings but return "
+            "status='needs_web_evidence', next_step='request_web_evidence', "
+            "final_answer_ready=false, and include a policy_retrieval.web_evidence_request "
+            "with needs_web_evidence=true. Do not claim internal policy proves external causes."
         ),
     }
 

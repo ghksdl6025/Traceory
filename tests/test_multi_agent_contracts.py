@@ -99,5 +99,13 @@ def test_multi_agent_instructions_cover_follow_up_contracts():
     assert "proposed_tool_draft" in process_instructions
     assert "needs_web_evidence" in policy_instructions
     assert "web_evidence_request" in policy_instructions
+    assert "external" in policy_instructions
+    assert "current" in policy_instructions
+    assert "industry" in policy_instructions
+    assert "common-cause" in policy_instructions
+    assert "required_source_type" in policy_instructions
     assert "store_tool_proposal" in supervisor_instructions
     assert "request_web_evidence" in supervisor_instructions
+    assert "do not finalize" in supervisor_instructions
+    assert "final_answer_ready=false" in supervisor_instructions
+    assert "missing_items" in supervisor_instructions

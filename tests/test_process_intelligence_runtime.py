@@ -4,7 +4,13 @@ import pytest
 
 from orchestration.followup_routes import FollowUpRouteResult
 import orchestration.process_intelligence_runtime as runtime
-from pi_schemas.multi_agent import MultiAgentDiagnosisAnswer, SupervisorNextStep
+from pi_schemas.multi_agent import (
+    MultiAgentDiagnosisAnswer,
+    PolicyRetrievalResult,
+    SpecialistOutputs,
+    SupervisorNextStep,
+    WebEvidenceRequest,
+)
 
 
 def make_answer(
@@ -85,7 +91,107 @@ async def test_web_evidence_completed_composes_final_answer(monkeypatch, tmp_pat
     activities = [event.activity for event in result.runtime_events]
     assert "Follow-up route started" in activities
     assert "Follow-up route completed" in activities
+    assert "Web evidence requested" in activities
+    assert "Web evidence retrieved" in activities
     assert "Final answer composer completed" in activities
+
+
+@pytest.mark.asyncio
+async def test_web_evidence_next_step_routes_even_if_answer_marked_ready(monkeypatch, tmp_path: Path):
+    initial = make_answer(
+        next_step=SupervisorNextStep.REQUEST_WEB_EVIDENCE,
+        final_answer_ready=True,
+        status="needs_web_evidence",
+    )
+    final = make_answer()
+    route_calls = []
+
+    async def fake_flow(**kwargs):
+        return {"agentic_answer": initial}
+
+    def fake_followup(**kwargs):
+        route_calls.append(kwargs)
+        return FollowUpRouteResult(
+            handled=True,
+            route="request_web_evidence",
+            status="completed",
+            message="done",
+            metadata={},
+        )
+
+    async def fake_compose(context):
+        return final
+
+    monkeypatch.setattr(runtime, "run_full_process_improvement_flow", fake_flow)
+    monkeypatch.setattr(runtime, "handle_multi_agent_follow_up_route", fake_followup)
+    monkeypatch.setattr(runtime, "compose_final_answer_from_context", fake_compose)
+
+    result = await runtime.run_process_intelligence_runtime(
+        user_input="question",
+        proposal_store_path=tmp_path / "proposals.json",
+        web_evidence_provider=object(),
+    )
+
+    assert route_calls
+    assert result.runtime_status == "answered_after_followup"
+    assert result.final_answer == final
+
+
+@pytest.mark.asyncio
+async def test_runtime_repairs_declared_web_evidence_contract(monkeypatch, tmp_path: Path):
+    initial = make_answer(
+        next_step=SupervisorNextStep.ANSWER_NOW,
+        final_answer_ready=True,
+        status="needs_web_evidence",
+    ).model_copy(
+        update={
+            "specialist_outputs": SpecialistOutputs(
+                policy_retrieval=PolicyRetrievalResult(
+                    status="needs_web_evidence",
+                    web_evidence_request=WebEvidenceRequest(
+                        needs_web_evidence=True,
+                        search_objective="Find external shipment delay causes.",
+                        why_internal_evidence_is_insufficient="Internal evidence is not external.",
+                        required_source_type="logistics source",
+                    ),
+                )
+            )
+        }
+    )
+    final = make_answer()
+    route_calls = []
+
+    async def fake_flow(**kwargs):
+        return {"agentic_answer": initial}
+
+    def fake_followup(**kwargs):
+        route_calls.append(kwargs)
+        assert kwargs["answer"].next_step == SupervisorNextStep.REQUEST_WEB_EVIDENCE
+        return FollowUpRouteResult(
+            handled=True,
+            route="request_web_evidence",
+            status="completed",
+            message="done",
+            metadata={},
+        )
+
+    async def fake_compose(context):
+        return final
+
+    monkeypatch.setattr(runtime, "run_full_process_improvement_flow", fake_flow)
+    monkeypatch.setattr(runtime, "handle_multi_agent_follow_up_route", fake_followup)
+    monkeypatch.setattr(runtime, "compose_final_answer_from_context", fake_compose)
+
+    result = await runtime.run_process_intelligence_runtime(
+        user_input="question",
+        proposal_store_path=tmp_path / "proposals.json",
+        web_evidence_provider=object(),
+    )
+
+    assert route_calls
+    assert result.initial_answer.next_step == SupervisorNextStep.REQUEST_WEB_EVIDENCE
+    assert result.initial_answer.final_answer_ready is False
+    assert result.runtime_status == "answered_after_followup"
 
 
 @pytest.mark.asyncio

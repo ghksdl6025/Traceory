@@ -70,7 +70,7 @@ async def run_process_intelligence_runtime(
             metadata=_flow_metadata(initial_flow_result),
         )
         _log_mcp_evidence(logger, initial_flow_result, flow_started.event_id)
-        initial_answer = _extract_initial_answer(initial_flow_result)
+        initial_answer = _enforce_followup_contract(_extract_initial_answer(initial_flow_result))
         logger.completed(
             "Initial answer extracted",
             parent_event_id=flow_started.event_id,
@@ -102,7 +102,7 @@ async def run_process_intelligence_runtime(
 
     next_step = _next_step(initial_answer)
 
-    if initial_answer.final_answer_ready or next_step == SupervisorNextStep.ANSWER_NOW:
+    if next_step == SupervisorNextStep.ANSWER_NOW:
         logger.skipped(
             "Follow-up route skipped",
             parent_event_id=runtime_started.event_id,
@@ -144,6 +144,13 @@ async def run_process_intelligence_runtime(
         parent_event_id=runtime_started.event_id,
         route=next_step.value,
     )
+    if next_step == SupervisorNextStep.REQUEST_WEB_EVIDENCE:
+        logger.completed(
+            "Web evidence requested",
+            parent_event_id=followup_started.event_id,
+            route=next_step.value,
+            evidence_type="external_web",
+        )
     followup_result = handle_multi_agent_follow_up_route(
         answer=initial_answer,
         proposal_store_path=proposal_store_path,
@@ -258,6 +265,30 @@ def _next_step(answer: MultiAgentDiagnosisAnswer) -> SupervisorNextStep:
     if isinstance(answer.next_step, SupervisorNextStep):
         return answer.next_step
     return SupervisorNextStep(answer.next_step)
+
+
+def _enforce_followup_contract(answer: MultiAgentDiagnosisAnswer) -> MultiAgentDiagnosisAnswer:
+    policy = answer.specialist_outputs.policy_retrieval
+    needs_web = (
+        answer.status == "needs_web_evidence"
+        or (
+            policy is not None
+            and policy.web_evidence_request.needs_web_evidence
+        )
+    )
+    if needs_web and _next_step(answer) != SupervisorNextStep.REQUEST_WEB_EVIDENCE:
+        missing_items = list(answer.missing_items)
+        if not missing_items:
+            missing_items.append("external web evidence")
+        return answer.model_copy(
+            update={
+                "status": "needs_web_evidence",
+                "next_step": SupervisorNextStep.REQUEST_WEB_EVIDENCE,
+                "final_answer_ready": False,
+                "missing_items": missing_items,
+            }
+        )
+    return answer
 
 
 def _failure_answer(user_input: str, reason: str) -> MultiAgentDiagnosisAnswer:
