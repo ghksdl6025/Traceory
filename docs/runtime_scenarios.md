@@ -1,0 +1,51 @@
+# Runtime Scenarios
+
+## Canonical Demo
+
+Use this script for end-to-end runtime checks:
+
+```bash
+python scripts/demo_process_intelligence_runtime.py --scenario process_only --json --export-trace-dir logs/runtime_traces
+```
+
+Supported scenarios:
+
+- `process_only`: natural MCP-backed process evidence and supervisor answer.
+- `web_followup`: runtime follow-up path; use `--use-openai-web --force-web-followup` for a live forced web-evidence demo.
+- `action_approval`: constructed marker only; approval-loop integration is future work.
+- `tool_gap`: constructed marker only; natural tool-gap triggering is future work.
+
+## Diagnostic Scripts
+
+These scripts are intentionally narrower than the canonical runtime demo:
+
+- `scripts/demo_mcp_evidence_collection.py`: low-level MCP evidence collection diagnostic.
+- `scripts/demo_real_multi_agent_mcp_flow.py`: main flow diagnostic before follow-up runtime orchestration.
+- `scripts/demo_openai_web_evidence.py`: provider-level OpenAI web evidence diagnostic.
+- `scripts/demo_followup_route_openai_web_evidence.py`: follow-up route diagnostic with a constructed answer.
+- `scripts/demo_final_answer_with_openai_web_evidence.py`: final-answer composer diagnostic with constructed web-evidence need.
+- `scripts/demo_agent_generated_tool_proposal.py`: agent-generated proposal storage diagnostic.
+- `scripts/demo_tool_proposal_flow.py`: safe proposal validation/store/review/export diagnostic.
+- `scripts/run_entrypoint_demo.py`: router and specialist-dispatch diagnostic.
+
+None of these scripts should own reusable business logic. Core code should live under `orchestration`, `tool_registry`, `web_evidence`, `pi_agents`, `pi_schemas`, or `tools`.
+
+## Visualization Scripts
+
+These are thin wrappers around `orchestration.event_log_visualization`:
+
+```bash
+python scripts/export_process_improvement_event_log.py
+python scripts/analyze_process_improvement_event_log_pm4py.py
+python scripts/visualize_process_improvement_event_log_pm4py.py
+```
+
+Runtime trace visualization is generated automatically when the runtime demo is run with `--export-trace-dir`.
+
+## Future Work
+
+- natural web follow-up trigger without `--force-web-followup`
+- natural tool-gap trigger through real supervisor output
+- approval-loop integration in the unified runtime
+- possible removal of Mermaid/HTML runtime trace files after PM4Py views are sufficient
+- possible archival of low-level demos after equivalent runtime scenarios exist

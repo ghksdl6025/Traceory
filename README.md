@@ -14,7 +14,7 @@ The system proposes and simulates actions only. It does not perform real busines
 - MCP separates evidence/tool access from orchestration.
 - Policy/RAG retrieval reads local process documentation.
 - Approval and execution-like behavior are audited and simulation-only.
-- Current traces can be exported to a unified process improvement event log and analyzed with PM4Py scripts.
+- The unified runtime can export process-mining-compatible runtime traces and PM4Py visualizations.
 
 ## Repository Structure
 
@@ -28,7 +28,7 @@ The system proposes and simulates actions only. It does not perform real busines
 - `scripts/`: current demos, export, analysis, visualization, and legacy baseline utilities.
 - `legacy/single_agent/`: preserved single-agent baseline/reference path.
 - `examples/`: legacy and manual example scripts.
-- `docs/`: architecture and backend extension notes.
+- `docs/`: architecture, runtime scenarios, and backend extension notes.
 - `tests/`: unit/offline tests plus opt-in MCP integration tests.
 - `data/`: sample event log and process policy data.
 
@@ -82,7 +82,13 @@ python mcp_server/process_mining_server.py
 
 Direct file execution does not put the repository root on Python's import path.
 
-## Running The Current Demo
+## Running The Canonical Runtime Demo
+
+```bash
+python scripts/demo_process_intelligence_runtime.py --scenario process_only --json --export-trace-dir logs/runtime_traces
+```
+
+Router/specialist diagnostics are still available with:
 
 ```bash
 python scripts/run_entrypoint_demo.py
@@ -123,7 +129,12 @@ python scripts/demo_tool_proposal_flow.py --json
 
 ## Generated Artifacts
 
-Generated files live under `logs/` and are ignored by git. They include JSONL traces, CSV event logs, and PNG visualizations.
+Generated files live under `logs/` and are ignored by git. They include JSONL traces, CSV event logs, activity summaries, and PNG visualizations.
+
+## Runtime Docs
+
+- `docs/runtime_architecture.md`
+- `docs/runtime_scenarios.md`
 
 ## Legacy Baseline
 

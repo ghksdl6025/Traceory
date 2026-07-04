@@ -6,18 +6,26 @@ This project is a Process Improvement Agent / Process Intelligence prototype. It
 
 The system proposes and simulates actions only. It does not perform real business execution. It is backend-oriented, but it is not exposed as an HTTP API yet.
 
-## Current Runtime Path
+## Canonical Runtime Path
 
-The main user-facing demo is:
+The canonical Process Intelligence runtime is:
+
+```text
+orchestration.process_intelligence_runtime.run_process_intelligence_runtime
+```
+
+The main product demo is:
+
+```text
+scripts/demo_process_intelligence_runtime.py
+```
+
+It connects MCP-backed evidence collection, multi-agent supervisor reasoning, optional follow-up routing, final-answer composition, runtime event logging, CSV export, and PM4Py/process visualization.
+
+The router/specialist diagnostic demo is still available:
 
 ```text
 scripts/run_entrypoint_demo.py
-```
-
-That script calls:
-
-```text
-orchestration.process_improvement_entrypoint.run_process_improvement_entrypoint
 ```
 
 The entrypoint asks `pi_agents.entry_router_agent` to choose a route. The route is either:
@@ -106,6 +114,7 @@ The event log can be exported, visualized, and analyzed with PM4Py-oriented scri
 
 Current scripts are:
 
+- `scripts/demo_process_intelligence_runtime.py`
 - `scripts/run_entrypoint_demo.py`
 - `scripts/export_process_improvement_event_log.py`
 - `scripts/visualize_process_improvement_event_log_pm4py.py`
@@ -163,7 +172,9 @@ tool_registry/
 ├── process_analysis_registry.py
 ├── proposal_validator.py
 ├── proposal_store.py
-└── proposal_exporter.py
+├── proposal_exporter.py
+├── proposal_converter.py
+└── proposal_submission.py
 ```
 
 Current registered read-only tools are:

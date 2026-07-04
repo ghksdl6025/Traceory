@@ -36,7 +36,7 @@ def main() -> None:
     parser.add_argument(
         "--debug",
         action="store_true",
-        help="Print provider metadata, including web_serch_call source metadata when available."
+        help="Print provider metadata, including web_search_call source metadata when available."
     )
 
     args = parser.parse_args()
