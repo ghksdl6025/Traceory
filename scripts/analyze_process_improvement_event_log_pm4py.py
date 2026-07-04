@@ -10,6 +10,8 @@ sys.path.insert(0, str(PROJECT_ROOT))
 import pandas as pd
 import pm4py
 
+from orchestration.event_log_visualization import load_event_log_csv, prepare_pm4py_event_log
+
 
 EVENT_LOG_PATH = Path("logs") / "process_improvement_event_log.csv"
 SECTION_WIDTH = 80
@@ -28,7 +30,7 @@ def load_process_improvement_event_log(path: Path = EVENT_LOG_PATH) -> pd.DataFr
             "Run: python scripts/export_process_improvement_event_log.py"
         )
 
-    df = pd.read_csv(path)
+    df = load_event_log_csv(path)
 
     required_columns = {"case_id", "activity", "timestamp", "resource"}
     missing = required_columns - set(df.columns)
@@ -36,20 +38,8 @@ def load_process_improvement_event_log(path: Path = EVENT_LOG_PATH) -> pd.DataFr
     if missing:
         raise ValueError(f"Missing required columns: {missing}")
 
-    df["timestamp"] = pd.to_datetime(df["timestamp"], errors="coerce")
-
-    if df["timestamp"].isna().any():
-        raise ValueError("Some timestamps could not be parsed.")
-
-    df = df.sort_values(["case_id", "timestamp", "event_index"])
-
     # PM4Py formatting: case id, activity, timestamp
-    df = pm4py.format_dataframe(
-        df,
-        case_id="case_id",
-        activity_key="activity",
-        timestamp_key="timestamp",
-    )
+    df = prepare_pm4py_event_log(df)
 
     return df
 

@@ -217,7 +217,28 @@ class RuntimeEventLogger:
         self.write_activity_summary_csv(files["activity_summary_csv"])
         self.write_mermaid(files["mermaid"])
         self.write_html(files["html"])
-        return {key: str(path) for key, path in files.items()}
+        exported = {key: str(path) for key, path in files.items()}
+        try:
+            from orchestration.event_log_visualization import write_process_visualization
+
+            exported.update(
+                {
+                    f"pm4py_{key}": value
+                    for key, value in write_process_visualization(
+                        files["csv"],
+                        trace_dir,
+                        prefix="runtime_process_model",
+                    ).items()
+                }
+            )
+        except Exception as exc:
+            diagnostics = trace_dir / "runtime_process_model_diagnostics.txt"
+            diagnostics.write_text(
+                f"PM4Py/process visualization was not generated: {type(exc).__name__}: {exc}",
+                encoding="utf-8",
+            )
+            exported["pm4py_diagnostics"] = str(diagnostics)
+        return exported
 
     def _duration(self, parent_event_id: str | None, explicit: int | None) -> int | None:
         if explicit is not None or parent_event_id not in self._starts:

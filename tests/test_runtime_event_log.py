@@ -45,7 +45,7 @@ def test_runtime_event_logger_write_all(tmp_path):
 
     files = logger.write_all(tmp_path)
 
-    assert set(files) == {"jsonl", "csv", "activity_summary_csv", "mermaid", "html"}
+    assert {"jsonl", "csv", "activity_summary_csv", "mermaid", "html"} <= set(files)
     assert all((tmp_path / "trace-all" / name).exists() for name in [
         "runtime_events.jsonl",
         "runtime_events.csv",
