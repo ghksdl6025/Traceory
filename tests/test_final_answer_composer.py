@@ -88,3 +88,10 @@ def test_final_answer_agent_contract_mentions_evidence_separation():
     assert "policy" in instructions
     assert "do not invent" in instructions
     assert "do not claim that any proposed action was executed" in instructions
+
+def test_final_answer_agent_mentions_external_evidence_attribution():
+    instructions = final_answer_agent.instructions.lower()
+
+    assert "citation_label" in instructions or "source_name" in instructions
+    assert "external_web evidence provides general external context" in instructions
+    assert "does not prove what happened" in instructions

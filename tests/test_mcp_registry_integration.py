@@ -24,10 +24,15 @@ def test_mcp_public_find_transitions_routes_to_registered_tool():
     result = server.find_transitions("shipment")
     records = server.get_process_analysis_tool_call_records()
 
-    assert isinstance(result, list)
+    assert isinstance(result["result"], list)
     assert records[0]["tool_name"] == "find_transitions_by_keyword"
     assert records[0]["arguments"] == {"keyword": "shipment"}
     assert records[0]["status"] == "succeeded"
+
+
+def test_mcp_public_process_tools_return_fastmcp_result_envelope():
+    assert isinstance(server.get_average_waiting_times()["result"], list)
+    assert isinstance(server.get_case_durations()["result"], list)
 
 
 def test_registry_helper_records_rejected_tool_call():

@@ -101,3 +101,17 @@ def test_web_evidence_uses_proof_as_canonical_field():
 
     assert "proof" in text
     assert "provenance" not in text
+
+
+def test_multi_agent_runtime_collects_process_evidence_through_evidence_collector():
+    graph = (PROJECT_ROOT / "orchestration" / "multi_agent_graph.py").read_text(
+        encoding="utf-8"
+    )
+    collector = (PROJECT_ROOT / "orchestration" / "evidence_collector.py").read_text(
+        encoding="utf-8"
+    )
+
+    assert "from orchestration.evidence_collector import collect_evidence" in graph
+    assert "await collect_evidence(" in graph
+    assert "ProcessMiningMCPClient" in collector
+    assert "client.get_average_waiting_times()" in collector

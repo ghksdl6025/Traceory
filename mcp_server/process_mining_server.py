@@ -78,7 +78,11 @@ def find_transitions(keyword: str) -> dict[str, Any]:
     - invoice
     - order
     """
-    return _call_process_analysis_tool("find_transitions_by_keyword", {"keyword": keyword})
+    return {
+        "result": _call_process_analysis_tool(
+            "find_transitions_by_keyword", {"keyword": keyword}
+        )
+    }
 
 @mcp.tool()
 def get_average_waiting_times() -> dict[str, Any]:
@@ -86,7 +90,7 @@ def get_average_waiting_times() -> dict[str, Any]:
     Return average waiting times between directly-following activities.
     Useful for bottleneck questions.
     """
-    return _call_process_analysis_tool("get_average_waiting_times", {})
+    return {"result": _call_process_analysis_tool("get_average_waiting_times", {})}
 
 @mcp.tool()
 def get_transition_waiting_times(
@@ -97,7 +101,12 @@ def get_transition_waiting_times(
     Return case-level waiting times for a selected transition.
     Useful for checking whether a specific step is delayed.
     """
-    return _call_process_analysis_tool("get_transition_waiting_times", {"from_activity": from_activity, "to_activity": to_activity})
+    return {
+        "result": _call_process_analysis_tool(
+            "get_transition_waiting_times",
+            {"from_activity": from_activity, "to_activity": to_activity},
+        )
+    }
 
 @mcp.tool()
 def get_case_durations() -> dict[str, Any]:
@@ -105,14 +114,14 @@ def get_case_durations() -> dict[str, Any]:
     Return case-level durations.
     Useful for identifying slow cases.
     """
-    return _call_process_analysis_tool("get_case_durations", {})
+    return {"result": _call_process_analysis_tool("get_case_durations", {})}
 
 @mcp.tool()
-def retrieve_process_policy(query: str, top_k: int = 3) -> list[dict[str, Any]]:
+def retrieve_process_policy(query: str, top_k: int = 3) -> dict[str, Any]:
     """
     Retrieve relevant process documentation, SLA, or policy evidence.
     """
-    return retrieve_process_documentation_core(query, top_k)
+    return {"result": retrieve_process_documentation_core(query, top_k)}
 
 @mcp.tool()
 def create_approval_request(

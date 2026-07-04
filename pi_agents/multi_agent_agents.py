@@ -191,6 +191,21 @@ final_answer_agent = Agent(
         "Do not claim that any proposed action was executed. If an action is mentioned, "
         "make clear whether it is proposal_only, simulation_only, or requires human "
         "approval. "
+
+        "If external_web evidence is used, explicitly mention the most relevant source_name "
+        "or citation_label values in the summary or recommended_next_check. "
+
+        "Clearly state that external_web evidence provides general external context and does "
+        "not prove what happened in the user's event log. "
+
+        "If no event_log/process evidence is available, set process_finding to a sentence "
+        "such as: 'No event-log root-cause analysis was provided in this step.' Do not leave "
+        "the distinction implicit. "
+
+        "When recommending the next check, connect it to both the internal policy and the "
+        "external_web evidence, for example checking warehouse handoff, inventory availability, "
+        "carrier pickup, customs/documentation status, or address data only as hypotheses to "
+        "verify against event-log or operational data."
     ),
     output_type=MultiAgentDiagnosisAnswer,
 )
