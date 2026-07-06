@@ -22,7 +22,7 @@ SCENARIO_QUESTIONS = {
         "shipment delays in logistics or warehouse fulfillment?"
     ),
     "action_approval": "can I trigger a follow-up action for delayed shipments?",
-    "tool_gap": "which cases have repeated approval loops?",
+    "tool_gap": "Which cases contain rework loops and how often do repeated activities happen before shipment?",
 }
 
 
@@ -47,8 +47,6 @@ async def run_demo(
     logger = RuntimeEventLogger()
     if scenario == "action_approval":
         logger.skipped("Action approval scenario skipped", output_summary="not yet integrated")
-    if scenario == "tool_gap":
-        logger.skipped("Tool gap scenario constructed", output_summary="not yet integrated")
 
     return await run_process_intelligence_runtime(
         user_input=question,
@@ -109,6 +107,11 @@ def main() -> None:
     print(f"Web evidence items: {_web_item_count(payload.get('followup_result'))}")
     print(f"Approval required: {payload['initial_flow_result'].get('approval_required')}")
     print(f"Proposal ID: {_proposal_id(payload.get('followup_result'))}")
+    print(f"Proposed tool: {_proposal_field(payload.get('followup_result'), 'proposed_tool_name')}")
+    print(f"Proposal status: {_proposal_field(payload.get('followup_result'), 'proposal_status')}")
+    print(f"Proposal store: {_proposal_field(payload.get('followup_result'), 'proposal_store_path')}")
+    print(f"Executable code generated: {_proposal_field(payload.get('followup_result'), 'executable_code_generated')}")
+    print(f"Tool registered: {_proposal_field(payload.get('followup_result'), 'tool_registered')}")
     print("Exported files:")
     for name, path in result.exported_files.items():
         print(f"- {name}: {path}")
@@ -128,6 +131,12 @@ def _proposal_id(followup_result: dict | None) -> str | None:
     if not followup_result:
         return None
     return followup_result.get("metadata", {}).get("proposal_id")
+
+
+def _proposal_field(followup_result: dict | None, field: str):
+    if not followup_result:
+        return None
+    return followup_result.get("metadata", {}).get(field)
 
 
 if __name__ == "__main__":

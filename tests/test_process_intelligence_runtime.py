@@ -7,10 +7,13 @@ import orchestration.process_intelligence_runtime as runtime
 from pi_schemas.multi_agent import (
     MultiAgentDiagnosisAnswer,
     PolicyRetrievalResult,
+    ProcessAnalysisResult,
     SpecialistOutputs,
     SupervisorNextStep,
+    ToolGapAssessment,
     WebEvidenceRequest,
 )
+from tests.factories import make_process_analysis_tool_proposal_draft
 
 
 def make_answer(
@@ -265,6 +268,68 @@ async def test_store_tool_proposal_routes_without_execution(monkeypatch, tmp_pat
     assert result.runtime_status == "answered_after_followup"
     assert result.final_answer == initial
     assert "no tool was registered or executed" in result.notes[0]
+
+
+@pytest.mark.asyncio
+async def test_runtime_repairs_declared_tool_gap_contract(monkeypatch, tmp_path: Path):
+    process_result = ProcessAnalysisResult(
+        status="needs_new_tool",
+        tool_gap=ToolGapAssessment(
+            is_tool_gap=True,
+            missing_capability="Detect rework loops.",
+            why_existing_tools_are_insufficient="Existing tools do not count repeated activities.",
+            proposed_tool_draft=make_process_analysis_tool_proposal_draft(),
+        ),
+    )
+    initial = make_answer(
+        next_step=SupervisorNextStep.ANSWER_NOW,
+        final_answer_ready=True,
+        status="answered",
+    ).model_copy(
+        update={"specialist_outputs": SpecialistOutputs(process_analysis=process_result)}
+    )
+    route_calls = []
+
+    async def fake_flow(**kwargs):
+        return {"agentic_answer": initial}
+
+    def fake_followup(**kwargs):
+        route_calls.append(kwargs)
+        assert kwargs["answer"].next_step == SupervisorNextStep.STORE_TOOL_PROPOSAL
+        return FollowUpRouteResult(
+            handled=True,
+            route="store_tool_proposal",
+            status="stored",
+            message="stored",
+            metadata={
+                "proposal_id": "proposal-1",
+                "proposal_status": "proposed",
+                "proposed_tool_name": "detect_rework_loops",
+                "proposal_store_path": str(tmp_path / "proposals.json"),
+                "executable_code_generated": False,
+                "tool_registered": False,
+            },
+        )
+
+    async def fail_compose(context):
+        raise AssertionError("store_tool_proposal should not compose a final answer")
+
+    monkeypatch.setattr(runtime, "run_full_process_improvement_flow", fake_flow)
+    monkeypatch.setattr(runtime, "handle_multi_agent_follow_up_route", fake_followup)
+    monkeypatch.setattr(runtime, "compose_final_answer_from_context", fail_compose)
+
+    result = await runtime.run_process_intelligence_runtime(
+        user_input="Which cases contain rework loops?",
+        proposal_store_path=tmp_path / "proposals.json",
+    )
+
+    activities = [event.activity for event in result.runtime_events]
+    assert route_calls
+    assert result.initial_answer.next_step == SupervisorNextStep.STORE_TOOL_PROPOSAL
+    assert result.initial_answer.final_answer_ready is False
+    assert result.runtime_status == "answered_after_followup"
+    assert "Tool proposal requested" in activities
+    assert "Tool proposal stored" in activities
 
 
 @pytest.mark.asyncio

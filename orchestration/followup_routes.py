@@ -100,6 +100,9 @@ def _store_tool_proposal_from_answer(
             "proposal_id": stored_record.proposal_id,
             "proposal_status": stored_record.proposal.status,
             "proposed_tool_name": stored_record.proposal.name,
+            "proposal_store_path": str(proposal_store_path),
+            "executable_code_generated": False,
+            "tool_registered": False,
             "validation_report": stored_record.validation_report,
         },
     )

@@ -11,9 +11,11 @@ python scripts/demo_process_intelligence_runtime.py --scenario process_only --js
 Supported scenarios:
 
 - `process_only`: natural MCP-backed process evidence and supervisor answer.
-- `web_followup`: runtime follow-up path; use `--use-openai-web --force-web-followup` for a live forced web-evidence demo.
+- `web_followup`: natural web-evidence follow-up for external/current/industry/common-cause questions; use `--use-openai-web --force-web-followup` only as a fallback demo.
 - `action_approval`: constructed marker only; approval-loop integration is future work.
-- `tool_gap`: constructed marker only; natural tool-gap triggering is future work.
+- `tool_gap`: natural tool proposal follow-up when the process analyst declares a missing read-only process-analysis capability.
+
+Tool-gap follow-up is proposal-only: it stores metadata for human/developer review, does not generate executable code, does not execute the proposed tool, and does not auto-register it.
 
 ## Diagnostic Scripts
 
@@ -44,8 +46,6 @@ Runtime trace visualization is generated automatically when the runtime demo is 
 
 ## Future Work
 
-- natural web follow-up trigger without `--force-web-followup`
-- natural tool-gap trigger through real supervisor output
 - approval-loop integration in the unified runtime
 - possible removal of Mermaid/HTML runtime trace files after PM4Py views are sufficient
 - possible archival of low-level demos after equivalent runtime scenarios exist

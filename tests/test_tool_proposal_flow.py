@@ -5,11 +5,13 @@ import sys
 import pytest
 
 from scripts.demo_tool_proposal_flow import run_demo_tool_proposal_flow
+from orchestration.followup_routes import handle_multi_agent_follow_up_route
 from pi_schemas.multi_agent import ProcessAnalysisResult, ToolGapAssessment
 from tests.factories import (
     make_backend_proposed_analysis_tool_spec,
     make_process_analysis_tool_proposal_draft,
     make_process_result_with_tool_gap,
+    make_supervisor_answer_store_tool_proposal,
 )
 from tool_registry.process_analysis_registry import build_process_analysis_tool_registry
 from tool_registry.proposal_converter import convert_tool_proposal_draft_to_spec
@@ -170,6 +172,24 @@ def test_agent_generated_tool_proposal_is_stored(tmp_path):
     assert result["proposal_status"] == "proposed"
     assert result["proposed_tool_name"] == "detect_rework_loops"
     assert result["validation_report"]["is_valid"] is True
+
+
+def test_followup_route_stores_tool_proposal_metadata(tmp_path):
+    store_path = tmp_path / "tool_proposals.json"
+    result = handle_multi_agent_follow_up_route(
+        answer=make_supervisor_answer_store_tool_proposal(
+            make_process_result_with_tool_gap()
+        ),
+        proposal_store_path=store_path,
+    )
+
+    assert result.status == "stored"
+    assert result.metadata["proposal_id"]
+    assert result.metadata["proposed_tool_name"] == "detect_rework_loops"
+    assert result.metadata["proposal_store_path"] == str(store_path)
+    assert result.metadata["executable_code_generated"] is False
+    assert result.metadata["tool_registered"] is False
+    assert ToolProposalStore(store_path).list_proposals()
 
 
 def test_agent_generated_tool_proposal_is_not_stored_without_gap(tmp_path):

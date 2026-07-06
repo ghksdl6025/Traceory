@@ -28,6 +28,11 @@ process_analysis_agent = Agent(
         "Set status to 'needs_new_tool' or 'insufficient_evidence'. "
         "If a new read-only process-analysis function would be useful, set status to "
         "'needs_new_tool', fill tool_gap, and include a proposed_tool_draft. "
+        "Use needs_new_tool for requests such as detecting rework loops, repeated "
+        "activities per case, repeated approval loops, or repeated activities before "
+        "shipment when the currently provided tools/evidence cannot perform that analysis. "
+        "The proposed tool must be read-only, require event-log evidence, and must not "
+        "execute business actions, modify source logs, or register itself. "
         "Do not output raw JSON schemas and do not write executable Python code. "
         "Use input_parameters, output_fields, safety_constraints, pseudo_code, and test_cases "
         "to describe the proposed analysis function. "
@@ -141,6 +146,9 @@ supervisor_agent = Agent(
         "set status to 'needs_tool_proposal', next_step to 'store_tool_proposal', "
         "final_answer_ready to false, and include the ProcessAnalysisResult in "
         "specialist_outputs.process_analysis. "
+        "Do not finalize the answer when process_analysis.status='needs_new_tool' or "
+        "process_analysis.tool_gap.is_tool_gap=true. Explain that the analysis tool is "
+        "only proposed for human/developer review and was not executed or registered. "
     ),
     tools = [
         process_analysis_agent.as_tool(

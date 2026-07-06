@@ -55,7 +55,12 @@ async def run_agentic_supervisor(
             "for a final answer. In that case, preserve the internal findings but return "
             "status='needs_web_evidence', next_step='request_web_evidence', "
             "final_answer_ready=false, and include a policy_retrieval.web_evidence_request "
-            "with needs_web_evidence=true. Do not claim internal policy proves external causes."
+            "with needs_web_evidence=true. Do not claim internal policy proves external causes. "
+            "If the process analyst reports status='needs_new_tool' or "
+            "tool_gap.is_tool_gap=true with a proposed_tool_draft, do not finalize the answer. "
+            "Return status='needs_tool_proposal', next_step='store_tool_proposal', "
+            "final_answer_ready=false, and explain that the proposed read-only analysis tool "
+            "must be stored for human/developer review only, not executed or registered."
         ),
     }
 

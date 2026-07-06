@@ -151,6 +151,13 @@ async def run_process_intelligence_runtime(
             route=next_step.value,
             evidence_type="external_web",
         )
+    if next_step == SupervisorNextStep.STORE_TOOL_PROPOSAL:
+        logger.completed(
+            "Tool proposal requested",
+            parent_event_id=followup_started.event_id,
+            route=next_step.value,
+            proposal_id=None,
+        )
     followup_result = handle_multi_agent_follow_up_route(
         answer=initial_answer,
         proposal_store_path=proposal_store_path,
@@ -269,11 +276,22 @@ def _next_step(answer: MultiAgentDiagnosisAnswer) -> SupervisorNextStep:
 
 def _enforce_followup_contract(answer: MultiAgentDiagnosisAnswer) -> MultiAgentDiagnosisAnswer:
     policy = answer.specialist_outputs.policy_retrieval
+    process = answer.specialist_outputs.process_analysis
     needs_web = (
         answer.status == "needs_web_evidence"
         or (
             policy is not None
             and policy.web_evidence_request.needs_web_evidence
+        )
+    )
+    needs_tool_proposal = (
+        process is not None
+        and (
+            process.status == "needs_new_tool"
+            or (
+                process.tool_gap.is_tool_gap
+                and process.tool_gap.proposed_tool_draft is not None
+            )
         )
     )
     if needs_web and _next_step(answer) != SupervisorNextStep.REQUEST_WEB_EVIDENCE:
@@ -284,6 +302,18 @@ def _enforce_followup_contract(answer: MultiAgentDiagnosisAnswer) -> MultiAgentD
             update={
                 "status": "needs_web_evidence",
                 "next_step": SupervisorNextStep.REQUEST_WEB_EVIDENCE,
+                "final_answer_ready": False,
+                "missing_items": missing_items,
+            }
+        )
+    if needs_tool_proposal and _next_step(answer) != SupervisorNextStep.STORE_TOOL_PROPOSAL:
+        missing_items = list(answer.missing_items)
+        if not missing_items:
+            missing_items.append("missing process-analysis capability")
+        return answer.model_copy(
+            update={
+                "status": "needs_tool_proposal",
+                "next_step": SupervisorNextStep.STORE_TOOL_PROPOSAL,
                 "final_answer_ready": False,
                 "missing_items": missing_items,
             }
@@ -376,6 +406,17 @@ def _log_followup_result(logger: RuntimeEventLogger, followup_result: FollowUpRo
             parent_event_id=parent_event_id,
             route=followup_result.route,
             proposal_id=followup_result.metadata.get("proposal_id"),
+        )
+    if (
+        followup_result.route == "store_tool_proposal"
+        and status == "failed"
+        and "proposed_tool_draft" in followup_result.message
+    ):
+        logger.failed(
+            "Tool proposal missing draft",
+            followup_result.message,
+            parent_event_id=parent_event_id,
+            route=followup_result.route,
         )
 
 

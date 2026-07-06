@@ -97,6 +97,9 @@ def test_multi_agent_instructions_cover_follow_up_contracts():
 
     assert "needs_new_tool" in process_instructions
     assert "proposed_tool_draft" in process_instructions
+    assert "read-only" in process_instructions
+    assert "event-log evidence" in process_instructions
+    assert "modify source logs" in process_instructions
     assert "needs_web_evidence" in policy_instructions
     assert "web_evidence_request" in policy_instructions
     assert "external" in policy_instructions
@@ -109,3 +112,4 @@ def test_multi_agent_instructions_cover_follow_up_contracts():
     assert "do not finalize" in supervisor_instructions
     assert "final_answer_ready=false" in supervisor_instructions
     assert "missing_items" in supervisor_instructions
+    assert "not executed or registered" in supervisor_instructions

@@ -27,6 +27,8 @@ The runtime connects the verified pieces in this order:
 5. Web follow-up evidence is converted into final-answer context with `build_final_answer_evidence_context`.
 6. `compose_final_answer_from_context` produces the final answer when external web evidence is available.
 
+For tool gaps, the runtime stores the proposed read-only process-analysis tool metadata through `tool_registry`. It does not generate executable code, execute the proposed tool, or auto-register it.
+
 ## Event Log Schema
 
 Runtime traces are exported by `orchestration.runtime_event_log`. The CSV is process-mining compatible and includes:
@@ -100,6 +102,7 @@ The Mermaid and HTML trace files are optional lightweight diagnostics:
 - `tool_registry/proposal_submission.py`
 - `tool_registry/proposal_converter.py`
 - `tool_registry/proposal_store.py`
+- `tool_registry/proposal_validator.py`
 
 ## Deterministic MVP Components
 
