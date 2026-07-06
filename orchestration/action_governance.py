@@ -74,7 +74,7 @@ def extract_hour_range(text: str) -> Optional[tuple[float, float]]:
     Extract an SLA range such as 24-48h, 24–48h, or 24-48 hours.
     """
     match = re.search(
-        r"(\d+(?:\.\d+)?)\s*[-–]\s*(\d+(?:\.\d+)?)\s*(?:h|hours)",
+        r"(\d+(?:\.\d+)?)\s*(?:-|–|to)\s*(\d+(?:\.\d+)?)\s*(?:h|hour|hours)",
         text,
         flags=re.IGNORECASE,
     )
@@ -116,6 +116,10 @@ def enforce_basic_sla_wording_consistency(
             "which is above the normal 24–48h shipment window",
             "which exceeds the normal 24-48h shipment window",
             "which exceeds the normal 24–48h shipment window",
+            "which exceeds the documented 24-48 hour shipment target",
+            "which exceeds the documented 24–48 hour shipment target",
+            "so this step is over the expected window",
+            "so this step is outside the expected window",
         ]
 
         replacement = (

@@ -111,10 +111,13 @@ def test_multi_agent_instructions_cover_follow_up_contracts():
     assert "required_source_type" in policy_instructions
     assert "store_tool_proposal" in supervisor_instructions
     assert "request_web_evidence" in supervisor_instructions
+    assert "request_human_approval" in supervisor_instructions
+    assert "approval_required" in supervisor_instructions
     assert "do not finalize" in supervisor_instructions
     assert "final_answer_ready=false" in supervisor_instructions
     assert "missing_items" in supervisor_instructions
     assert "not executed or registered" in supervisor_instructions
+    assert "no real business action" in supervisor_instructions
     assert "read-only" in implementation_instructions
     assert "no file" in implementation_instructions or "read or write files" in implementation_instructions
     assert "no network" in implementation_instructions or "network access" in implementation_instructions

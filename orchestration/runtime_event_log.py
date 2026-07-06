@@ -13,6 +13,14 @@ from uuid import uuid4
 
 from pydantic import BaseModel, Field
 
+
+RUNTIME_EVENT_CSV_FIELDS = [
+    "case_id", "trace_id", "event_id", "parent_event_id", "timestamp",
+    "activity", "lifecycle_transition", "actor", "status", "route",
+    "agent_name", "tool_name", "evidence_type", "approval_id", "proposal_id",
+    "duration_ms", "input_summary", "output_summary", "error", "metadata_json",
+]
+
 class RuntimeEventStatus(str, Enum):
     STARTED = "started"
     COMPLETED = "completed"
@@ -121,19 +129,13 @@ class RuntimeEventLogger:
 
     def write_csv(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
-        fieldnames = [
-            "case_id", "trace_id", "event_id", "parent_event_id", "timestamp",
-            "activity", "lifecycle_transition", "actor", "status", "route",
-            "agent_name", "tool_name", "evidence_type", "approval_id", "proposal_id",
-            "duration_ms", "input_summary", "output_summary", "error", "metadata_json",
-        ]
         with path.open("w", newline="", encoding="utf-8") as f:
-            writer = csv.DictWriter(f, fieldnames=fieldnames)
+            writer = csv.DictWriter(f, fieldnames=RUNTIME_EVENT_CSV_FIELDS)
             writer.writeheader()
             for event in self.events:
                 row = event.model_dump(mode="json")
                 row["metadata_json"] = json.dumps(row.pop("metadata", {}), ensure_ascii=False, separators=(",", ":"))
-                writer.writerow({key: row.get(key) for key in fieldnames})
+                writer.writerow({key: row.get(key) for key in RUNTIME_EVENT_CSV_FIELDS})
 
     def write_activity_summary_csv(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -248,3 +250,22 @@ class RuntimeEventLogger:
 
 def _escape_mermaid(value: str) -> str:
     return value.replace('"', "'").replace("\n", " ")
+
+
+def export_runtime_event_log(
+    traces_dir: Path = Path("logs/runtime_traces"),
+    output_path: Path = Path("logs/runtime_event_log.csv"),
+) -> list[dict[str, str]]:
+    """Merge per-runtime event CSVs into one analysis CSV."""
+    rows: list[dict[str, str]] = []
+    for csv_path in sorted(traces_dir.glob("runtime_*/runtime_events.csv")):
+        with csv_path.open(newline="", encoding="utf-8") as f:
+            rows.extend(csv.DictReader(f))
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    with output_path.open("w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=RUNTIME_EVENT_CSV_FIELDS)
+        writer.writeheader()
+        writer.writerows({key: row.get(key, "") for key in RUNTIME_EVENT_CSV_FIELDS} for row in rows)
+
+    return rows

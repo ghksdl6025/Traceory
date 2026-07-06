@@ -1,7 +1,7 @@
 import csv
 import json
 
-from orchestration.runtime_event_log import RuntimeEventLogger
+from orchestration.runtime_event_log import RuntimeEventLogger, export_runtime_event_log
 
 
 def test_runtime_event_logger_records_events_and_exports(tmp_path):
@@ -53,3 +53,20 @@ def test_runtime_event_logger_write_all(tmp_path):
         "runtime_trace.mmd",
         "runtime_trace.html",
     ])
+
+
+def test_export_runtime_event_log_merges_runtime_csvs(tmp_path):
+    first = RuntimeEventLogger(trace_id="runtime_a")
+    first.completed("Runtime completed")
+    first.write_csv(tmp_path / "runtime_a" / "runtime_events.csv")
+
+    second = RuntimeEventLogger(trace_id="runtime_b")
+    second.completed("Runtime completed")
+    second.write_csv(tmp_path / "runtime_b" / "runtime_events.csv")
+
+    output_path = tmp_path / "runtime_event_log.csv"
+    rows = export_runtime_event_log(tmp_path, output_path)
+
+    assert len(rows) == 2
+    assert output_path.exists()
+    assert {row["case_id"] for row in rows} == {"runtime_a", "runtime_b"}

@@ -5,9 +5,11 @@ import pytest
 from orchestration.followup_routes import FollowUpRouteResult
 import orchestration.process_intelligence_runtime as runtime
 from pi_schemas.multi_agent import (
+    ActionProposal,
     MultiAgentDiagnosisAnswer,
     PolicyRetrievalResult,
     ProcessAnalysisResult,
+    RiskAssessment,
     SpecialistOutputs,
     SupervisorNextStep,
     ToolGapAssessment,
@@ -36,6 +38,38 @@ def make_answer(
     )
 
 
+def make_action_answer(
+    *,
+    next_step: SupervisorNextStep = SupervisorNextStep.ANSWER_NOW,
+    status: str = "answered",
+) -> MultiAgentDiagnosisAnswer:
+    return MultiAgentDiagnosisAnswer(
+        status=status,
+        summary="A follow-up action is recommended for delayed shipments.",
+        confidence="medium",
+        execution_trace_id="trace-action",
+        proposed_action=ActionProposal(
+            action_type="create_follow_up_task",
+            action_description="Create a follow-up task for delayed shipments.",
+            target_object="delayed_shipment_cases",
+            required_inputs=["case_id", "delay_reason"],
+            execution_mode="requires_human_approval",
+            reason="Operational follow-up requires human approval.",
+        ),
+        risk_assessment=RiskAssessment(
+            customer_or_order_data_exposed=True,
+            permission_required=True,
+            human_approval_required=True,
+            audit_log_required=True,
+            risk_level="medium",
+            risk_flags=["human_approval_required"],
+            reason="Shipment/order data may be exposed.",
+        ),
+        next_step=next_step,
+        final_answer_ready=False,
+    )
+
+
 @pytest.mark.asyncio
 async def test_answer_now_returns_without_followup(monkeypatch, tmp_path: Path):
     answer = make_answer()
@@ -55,6 +89,102 @@ async def test_answer_now_returns_without_followup(monkeypatch, tmp_path: Path):
     assert result.followup_result is None
     assert result.runtime_events
     assert "Follow-up route skipped" in [event.activity for event in result.runtime_events]
+
+
+@pytest.mark.asyncio
+async def test_runtime_normalizes_action_answer_to_approval_pending(monkeypatch, tmp_path: Path):
+    answer = make_action_answer()
+
+    async def fake_flow(**kwargs):
+        return {"agentic_answer": answer}
+
+    monkeypatch.setattr(runtime, "run_full_process_improvement_flow", fake_flow)
+
+    result = await runtime.run_process_intelligence_runtime(
+        user_input="please trigger a safe follow-up",
+        proposal_store_path=tmp_path / "proposals.json",
+        approval_decision="skip",
+        approval_log_path=tmp_path / "approvals.jsonl",
+        action_execution_log_path=tmp_path / "executions.jsonl",
+    )
+
+    activities = [event.activity for event in result.runtime_events]
+    assert result.runtime_status == "approval_pending"
+    assert result.approval_required is True
+    assert result.approval_request.status == "pending"
+    assert result.action_execution_result is None
+    assert result.final_answer_context.approval_request.status == "pending"
+    assert result.final_answer_context.action_execution_result is None
+    assert result.final_answer_context.ready_for_final_answer is False
+    assert result.simulation_executed is False
+    assert result.business_action_executed is False
+    assert result.initial_answer.next_step == SupervisorNextStep.REQUEST_HUMAN_APPROVAL
+    assert "Approval requested" in activities
+    assert "Approval pending" in activities
+
+
+@pytest.mark.asyncio
+async def test_runtime_rejected_approval_does_not_execute(monkeypatch, tmp_path: Path):
+    answer = make_action_answer(next_step=SupervisorNextStep.REQUEST_HUMAN_APPROVAL)
+
+    async def fake_flow(**kwargs):
+        return {"agentic_answer": answer}
+
+    monkeypatch.setattr(runtime, "run_full_process_improvement_flow", fake_flow)
+
+    result = await runtime.run_process_intelligence_runtime(
+        user_input="please trigger a safe follow-up",
+        proposal_store_path=tmp_path / "proposals.json",
+        approval_decision="reject",
+        approval_log_path=tmp_path / "approvals.jsonl",
+        action_execution_log_path=tmp_path / "executions.jsonl",
+    )
+
+    activities = [event.activity for event in result.runtime_events]
+    assert result.runtime_status == "approval_rejected"
+    assert result.approval_request.status == "rejected"
+    assert result.action_execution_result is None
+    assert result.final_answer_context.approval_request.status == "rejected"
+    assert result.final_answer_context.action_execution_result is None
+    assert result.final_answer_context.ready_for_final_answer is True
+    assert result.simulation_executed is False
+    assert result.business_action_executed is False
+    assert "Approval decision recorded" in activities
+    assert "Approval rejected" in activities
+
+
+@pytest.mark.asyncio
+async def test_runtime_approved_approval_runs_simulation_only(monkeypatch, tmp_path: Path):
+    answer = make_action_answer(next_step=SupervisorNextStep.REQUEST_HUMAN_APPROVAL)
+
+    async def fake_flow(**kwargs):
+        return {"agentic_answer": answer}
+
+    monkeypatch.setattr(runtime, "run_full_process_improvement_flow", fake_flow)
+
+    result = await runtime.run_process_intelligence_runtime(
+        user_input="please trigger a safe follow-up",
+        proposal_store_path=tmp_path / "proposals.json",
+        approval_decision="approve",
+        approval_log_path=tmp_path / "approvals.jsonl",
+        action_execution_log_path=tmp_path / "executions.jsonl",
+    )
+
+    activities = [event.activity for event in result.runtime_events]
+    assert result.runtime_status == "answered_after_approval"
+    assert result.approval_request.status == "approved"
+    assert result.action_execution_result.status == "simulated_completed"
+    assert result.final_answer_context.approval_request.status == "approved"
+    assert result.final_answer_context.action_execution_result.status == "simulated_completed"
+    assert "simulated_action" in result.final_answer_context.evidence_types_available
+    assert result.action_execution_result.simulation_only is True
+    assert result.action_execution_result.real_execution_performed is False
+    assert result.action_execution_result.business_action_executed is False
+    assert result.simulation_executed is True
+    assert result.business_action_executed is False
+    assert "Simulation action execution started" in activities
+    assert "Simulation action execution completed" in activities
+    assert "No real business action was executed" in result.final_answer.summary
 
 
 @pytest.mark.asyncio
@@ -440,10 +570,112 @@ async def test_runtime_approve_registers_and_executes_custom_function(monkeypatc
     assert result.custom_execution_result.executed_once is True
     assert result.custom_execution_result.production_executed is False
     assert result.custom_execution_result.business_action_executed is False
+    assert result.custom_execution_result.evidence_type == "event_log"
+    assert result.custom_execution_result.validation_status.value == "static_validation_passed"
+    assert result.custom_execution_result.sandbox_status.value == "sandbox_test_passed"
+    assert result.custom_execution_result.registration_status.value == "registered_readonly"
+    assert result.custom_execution_result.registered_readonly is True
     assert result.final_answer == final
     assert "Custom read-only function registered" in activities
     assert "Custom read-only function execution completed" in activities
     assert "Final answer composer completed" in activities
+
+
+@pytest.mark.asyncio
+async def test_runtime_validation_failure_prevents_registration_and_execution(monkeypatch, tmp_path: Path):
+    proposal_store_path = tmp_path / "proposals.json"
+    stored = ToolProposalStore(proposal_store_path).submit_proposal(
+        make_backend_proposed_analysis_tool_spec(),
+        build_process_analysis_tool_registry(),
+    )
+    initial = make_answer(
+        next_step=SupervisorNextStep.STORE_TOOL_PROPOSAL,
+        final_answer_ready=False,
+        status="needs_tool_proposal",
+    )
+
+    async def fake_flow(**kwargs):
+        return {"agentic_answer": initial}
+
+    def fake_followup(**kwargs):
+        return FollowUpRouteResult(
+            handled=True,
+            route="store_tool_proposal",
+            status="stored",
+            message="stored",
+            metadata={"proposal_id": stored.proposal_id},
+        )
+
+    async def fake_generate(request):
+        return make_generated(proposal_id=request.proposal_id, generated_tests=[])
+
+    monkeypatch.setattr(runtime, "run_full_process_improvement_flow", fake_flow)
+    monkeypatch.setattr(runtime, "handle_multi_agent_follow_up_route", fake_followup)
+    monkeypatch.setattr(runtime, "generate_custom_function_implementation", fake_generate)
+
+    result = await runtime.run_process_intelligence_runtime(
+        user_input="question",
+        proposal_store_path=proposal_store_path,
+        allow_custom_function_generation=True,
+        custom_function_generation_decision="approve",
+        custom_function_artifact_root=tmp_path / "custom_functions",
+    )
+
+    activities = [event.activity for event in result.runtime_events]
+    assert result.custom_function_artifact.status.value == "static_validation_failed"
+    assert result.custom_execution_result is None
+    assert "Custom read-only function registered" not in activities
+    assert "Custom read-only function execution completed" not in activities
+
+
+@pytest.mark.asyncio
+async def test_runtime_sandbox_failure_prevents_registration_and_execution(monkeypatch, tmp_path: Path):
+    proposal_store_path = tmp_path / "proposals.json"
+    stored = ToolProposalStore(proposal_store_path).submit_proposal(
+        make_backend_proposed_analysis_tool_spec(),
+        build_process_analysis_tool_registry(),
+    )
+    initial = make_answer(
+        next_step=SupervisorNextStep.STORE_TOOL_PROPOSAL,
+        final_answer_ready=False,
+        status="needs_tool_proposal",
+    )
+
+    async def fake_flow(**kwargs):
+        return {"agentic_answer": initial}
+
+    def fake_followup(**kwargs):
+        return FollowUpRouteResult(
+            handled=True,
+            route="store_tool_proposal",
+            status="stored",
+            message="stored",
+            metadata={"proposal_id": stored.proposal_id},
+        )
+
+    async def fake_generate(request):
+        return make_generated(
+            proposal_id=request.proposal_id,
+            generated_code="def detect_rework_loops(event_log):\n    raise ValueError('sandbox boom')\n",
+        )
+
+    monkeypatch.setattr(runtime, "run_full_process_improvement_flow", fake_flow)
+    monkeypatch.setattr(runtime, "handle_multi_agent_follow_up_route", fake_followup)
+    monkeypatch.setattr(runtime, "generate_custom_function_implementation", fake_generate)
+
+    result = await runtime.run_process_intelligence_runtime(
+        user_input="question",
+        proposal_store_path=proposal_store_path,
+        allow_custom_function_generation=True,
+        custom_function_generation_decision="approve",
+        custom_function_artifact_root=tmp_path / "custom_functions",
+    )
+
+    activities = [event.activity for event in result.runtime_events]
+    assert result.custom_function_artifact.status.value == "sandbox_test_failed"
+    assert result.custom_execution_result is None
+    assert "Custom read-only function registered" not in activities
+    assert "Custom read-only function execution completed" not in activities
 
 
 @pytest.mark.asyncio

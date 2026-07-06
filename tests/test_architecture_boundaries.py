@@ -78,15 +78,6 @@ def test_tool_gap_uses_agent_facing_draft_not_backend_spec():
     multi_agent_schema = PROJECT_ROOT / "pi_schemas" / "multi_agent.py"
     text = multi_agent_schema.read_text(encoding="utf-8")
 
-    assert "proposed_tool_draft" in text
-    assert "proposed_tool_spec" not in text
-    assert "from_tool_registry.schemas import ProposedAnalysisToolSpec" not in text
-    assert "proposed_tool_spec" not in text
-
-def test_tool_gap_uses_agent_facing_draft_not_backend_spec():
-    multi_agent_schema = PROJECT_ROOT / "pi_schemas" / "multi_agent.py"
-    text = multi_agent_schema.read_text(encoding="utf-8")
-
     start = text.index("class ToolGapAssessment")
     end = text.index("class WebEvidenceRequest")
     tool_gap_block = text[start:end]

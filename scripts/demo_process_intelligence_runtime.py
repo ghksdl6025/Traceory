@@ -21,7 +21,10 @@ SCENARIO_QUESTIONS = {
         "Given our internal shipment SLA, what are common external causes of "
         "shipment delays in logistics or warehouse fulfillment?"
     ),
-    "action_approval": "can I trigger a follow-up action for delayed shipments?",
+    "action_approval": (
+        "Based on the shipment delay evidence, recommend a safe remediation action "
+        "and request approval before applying it."
+    ),
     "tool_gap": "Which cases contain rework loops and how often do repeated activities happen before shipment?",
 }
 
@@ -39,6 +42,7 @@ async def run_demo(
     force_web_followup: bool,
     allow_custom_function_generation: bool,
     custom_function_generation_decision: str | None,
+    approval_decision: str | None,
     auto_register_readonly_custom_function: bool,
     execute_custom_function_once: bool,
 ):
@@ -49,8 +53,6 @@ async def run_demo(
         provider = OpenAIWebEvidenceProvider()
 
     logger = RuntimeEventLogger()
-    if scenario == "action_approval":
-        logger.skipped("Action approval scenario skipped", output_summary="not yet integrated")
 
     return await run_process_intelligence_runtime(
         user_input=question,
@@ -61,6 +63,7 @@ async def run_demo(
         force_web_followup=force_web_followup,
         allow_custom_function_generation=allow_custom_function_generation,
         custom_function_generation_decision=custom_function_generation_decision,
+        approval_decision=approval_decision,
         auto_register_readonly_custom_function=auto_register_readonly_custom_function,
         execute_registered_custom_function_once=execute_custom_function_once,
     )
@@ -81,6 +84,8 @@ def main() -> None:
         "--custom-function-generation-decision",
         choices=["approve", "reject", "skip"],
     )
+    parser.add_argument("--approval-decision", choices=["approve", "reject", "skip"])
+    parser.add_argument("--interactive-approval", action="store_true")
     parser.add_argument("--no-auto-register-readonly-custom-function", action="store_true")
     parser.add_argument("--no-execute-custom-function-once", action="store_true")
     parser.add_argument("--export-trace-dir", type=Path, default=Path("logs/runtime_traces"))
@@ -97,6 +102,7 @@ def main() -> None:
             args.force_web_followup,
             args.allow_custom_function_generation,
             args.custom_function_generation_decision,
+            _approval_decision(args.approval_decision, args.interactive_approval),
             not args.no_auto_register_readonly_custom_function,
             not args.no_execute_custom_function_once,
         )
@@ -125,6 +131,13 @@ def main() -> None:
     print(f"MCP evidence collected: {_mcp_evidence_was_collected(payload['initial_flow_result'])}")
     print(f"Web evidence items: {_web_item_count(payload.get('followup_result'))}")
     print(f"Approval required: {payload['initial_flow_result'].get('approval_required')}")
+    print(f"Runtime approval required: {payload.get('approval_required')}")
+    print(f"Approval ID: {_approval_field(payload, 'approval_id')}")
+    print(f"Approval decision: {payload.get('approval_decision')}")
+    print(f"Simulation executed: {payload.get('simulation_executed')}")
+    print(f"Action execution status: {_action_execution_field(payload, 'status')}")
+    print(f"Simulation only: {_action_execution_field(payload, 'simulation_only')}")
+    print(f"Business action executed: {payload.get('business_action_executed')}")
     print(f"Proposal ID: {_proposal_id(payload.get('followup_result'))}")
     print(f"Proposed tool: {_proposal_field(payload.get('followup_result'), 'proposed_tool_name')}")
     print(f"Proposal status: {_proposal_field(payload.get('followup_result'), 'proposal_status')}")
@@ -180,6 +193,23 @@ def _custom_execution_field(payload: dict, field: str):
 def _custom_registered(payload: dict):
     artifact = payload.get("custom_function_artifact")
     return bool(artifact and artifact.get("registration_record_path"))
+
+
+def _approval_decision(decision: str | None, interactive: bool) -> str | None:
+    if not interactive:
+        return decision
+    value = input("Approve simulated action? [approve/reject/skip]: ").strip().lower()
+    return value if value in {"approve", "reject", "skip"} else "skip"
+
+
+def _approval_field(payload: dict, field: str):
+    approval = payload.get("approval_request")
+    return approval.get(field) if approval else None
+
+
+def _action_execution_field(payload: dict, field: str):
+    execution = payload.get("action_execution_result")
+    return execution.get(field) if execution else None
 
 
 if __name__ == "__main__":

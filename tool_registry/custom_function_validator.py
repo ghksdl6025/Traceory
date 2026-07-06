@@ -23,14 +23,18 @@ DISALLOWED_IMPORTS = {
     "importlib",
 }
 DISALLOWED_CALLS = {
+    "dir",
     "eval",
     "exec",
     "compile",
+    "getattr",
     "globals",
     "locals",
     "__import__",
     "open",
+    "vars",
 }
+DISALLOWED_CALL_ROOTS = DISALLOWED_IMPORTS | {"Path", "subprocess", "socket", "requests", "httpx"}
 MUTATING_METHODS = {
     "append",
     "extend",
@@ -44,6 +48,7 @@ MUTATING_METHODS = {
     "reverse",
 }
 MAX_CODE_CHARS = 12_000
+MAX_AST_NODES = 1_500
 
 
 def validate_generated_custom_function(
@@ -68,6 +73,9 @@ def validate_generated_custom_function(
     except SyntaxError as exc:
         return _report([*issues, f"Syntax error: {exc}"])
 
+    if sum(1 for _ in ast.walk(tree)) > MAX_AST_NODES:
+        issues.append("Generated code exceeds max AST node count.")
+
     function_names = [
         node.name for node in tree.body if isinstance(node, ast.FunctionDef)
     ]
@@ -83,6 +91,7 @@ def validate_generated_custom_function(
         break
 
     allowed_imports = set(generated.allowed_imports)
+    readonly_param_names = _entry_event_log_param_names(tree, generated.entry_function_name)
     for node in ast.walk(tree):
         if isinstance(node, (ast.Import, ast.ImportFrom)):
             for name in _import_names(node):
@@ -93,14 +102,24 @@ def validate_generated_custom_function(
             call_name = _call_name(node.func)
             if call_name in DISALLOWED_CALLS:
                 issues.append(f"Call is not allowed: {call_name}")
-            if call_name and call_name.split(".")[-1] in MUTATING_METHODS and call_name.startswith("event_log."):
+            if call_name == "getattr" and _call_has_dunder_string(node):
+                issues.append("Dunder attribute access is not allowed.")
+            if (
+                call_name
+                and call_name.split(".")[-1] in MUTATING_METHODS
+                and call_name.split(".", 1)[0] in readonly_param_names
+            ):
                 issues.append(f"Mutating method is not allowed: {call_name}")
-            if call_name and any(term in call_name for term in DISALLOWED_IMPORTS):
+            if call_name and call_name.split(".", 1)[0] in DISALLOWED_CALL_ROOTS:
                 issues.append(f"Dangerous call target is not allowed: {call_name}")
         if isinstance(node, ast.Attribute) and node.attr.startswith("__"):
             issues.append("Dunder attribute access is not allowed.")
         if isinstance(node, ast.Name) and node.id.startswith("__"):
             issues.append("Dunder name access is not allowed.")
+        if isinstance(node, (ast.Assign, ast.AugAssign, ast.Delete)):
+            for target in _mutation_targets(node):
+                if _targets_readonly_input(target, readonly_param_names):
+                    issues.append("Input event log mutation is not allowed.")
 
     return _report(issues)
 
@@ -142,6 +161,37 @@ def _call_name(node: ast.expr) -> str | None:
         parent = _call_name(node.value)
         return f"{parent}.{node.attr}" if parent else node.attr
     return None
+
+
+def _entry_event_log_param_names(tree: ast.Module, entry_function_name: str) -> set[str]:
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef) and node.name == entry_function_name and node.args.args:
+            return {node.args.args[0].arg}
+    return {"event_log"}
+
+
+def _mutation_targets(node: ast.Assign | ast.AugAssign | ast.Delete) -> list[ast.expr]:
+    if isinstance(node, ast.Assign):
+        return list(node.targets)
+    if isinstance(node, ast.AugAssign):
+        return [node.target]
+    return list(node.targets)
+
+
+def _targets_readonly_input(node: ast.expr, readonly_param_names: set[str]) -> bool:
+    if isinstance(node, ast.Name):
+        return node.id in readonly_param_names
+    if isinstance(node, ast.Subscript):
+        return _targets_readonly_input(node.value, readonly_param_names)
+    if isinstance(node, ast.Attribute):
+        return _targets_readonly_input(node.value, readonly_param_names)
+    if isinstance(node, (ast.Tuple, ast.List)):
+        return any(_targets_readonly_input(item, readonly_param_names) for item in node.elts)
+    return False
+
+
+def _call_has_dunder_string(node: ast.Call) -> bool:
+    return any(isinstance(arg, ast.Constant) and isinstance(arg.value, str) and arg.value.startswith("__") for arg in node.args)
 
 
 def _normalized_name(value: str) -> str:

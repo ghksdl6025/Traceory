@@ -3,7 +3,11 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from orchestration.followup_routes import FollowUpRouteResult
-from pi_schemas.multi_agent import MultiAgentDiagnosisAnswer
+from pi_schemas.multi_agent import (
+    ActionExecutionResult,
+    ApprovalRequest,
+    MultiAgentDiagnosisAnswer,
+)
 from web_evidence.schemas import ExternalWebEvidenceResult
 
 
@@ -12,6 +16,8 @@ class FinalAnswerEvidenceContext(BaseModel):
     followup_result: FollowUpRouteResult | None = None
     external_web_evidence: ExternalWebEvidenceResult | None = None
     event_log_evidence: dict[str, Any] | None = None
+    approval_request: ApprovalRequest | None = None
+    action_execution_result: ActionExecutionResult | None = None
     evidence_types_available: list[str] = Field(default_factory=list)
     ready_for_final_answer: bool = False
     missing_items: list[str] = Field(default_factory=list)

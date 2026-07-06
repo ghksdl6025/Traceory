@@ -25,7 +25,7 @@ The system proposes and simulates actions only. It does not perform real busines
 - `mcp_server/`: stable MCP tool server.
 - `tools/`: local process-mining and RAG implementation logic.
 - `tool_registry/`: controlled registry and safe proposal metadata for backend process-analysis tools.
-- `scripts/`: current demos, export, analysis, visualization, and legacy baseline utilities.
+- `scripts/`: current runtime demos, export, visualization, and registry utilities.
 - `legacy/single_agent/`: preserved single-agent baseline/reference path.
 - `examples/`: legacy and manual example scripts.
 - `docs/`: architecture, runtime scenarios, and backend extension notes.
@@ -84,23 +84,32 @@ Direct file execution does not put the repository root on Python's import path.
 
 ## Running The Canonical Runtime Demo
 
+Deterministic, flag-driven mode:
+
 ```bash
 python scripts/demo_process_intelligence_runtime.py --scenario process_only --json --export-trace-dir logs/runtime_traces
 ```
 
-Router/specialist diagnostics are still available with:
+Interactive mode:
 
 ```bash
-python scripts/run_entrypoint_demo.py
+python -m mcp_server.process_mining_server
+python scripts/interactive_process_intelligence_runtime.py
 ```
 
-## Event Log Export And Analysis
+In interactive mode, type the question in the terminal. The CLI asks before using OpenAI web evidence, before generating read-only custom analysis code, and before simulation-only action execution. Core runtime code remains non-interactive.
+
+Older router/specialist and partial-flow diagnostics live under
+`examples/legacy/diagnostics/`.
+
+## Runtime Event Log Export
 
 ```bash
-python scripts/export_process_improvement_event_log.py
-python scripts/analyze_process_improvement_event_log_pm4py.py
-python scripts/visualize_process_improvement_event_log_pm4py.py
+python scripts/export_runtime_event_log.py
+python scripts/visualize_runtime_event_log_pm4py.py
 ```
+
+This merges `logs/runtime_traces/*/runtime_events.csv` into `logs/runtime_event_log.csv`.
 
 ## Controlled Process-Analysis Tools
 

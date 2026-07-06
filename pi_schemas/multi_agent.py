@@ -220,6 +220,10 @@ class MultiAgentDiagnosisAnswer(BaseModel):
         "blocked_by_risk",
         "needs_web_evidence",
         "needs_tool_proposal",
+        "approval_required",
+        "approval_pending",
+        "approval_rejected",
+        "answered_after_approval",
     ]
     summary: str
     process_finding: Optional[str] = None
@@ -272,3 +276,5 @@ class ActionExecutionResult(BaseModel):
     message: str
     executed_at: str
     real_execution_performed: bool = False
+    simulation_only: bool = True
+    business_action_executed: bool = False

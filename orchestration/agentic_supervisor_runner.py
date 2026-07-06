@@ -60,7 +60,10 @@ async def run_agentic_supervisor(
             "tool_gap.is_tool_gap=true with a proposed_tool_draft, do not finalize the answer. "
             "Return status='needs_tool_proposal', next_step='store_tool_proposal', "
             "final_answer_ready=false, and explain that the proposed read-only analysis tool "
-            "must be stored for human/developer review only, not executed or registered."
+            "must be stored for human/developer review only, not executed or registered. "
+            "If an operational action requires approval, return status='approval_required', "
+            "next_step='request_human_approval', final_answer_ready=false, and clearly state "
+            "that no real business action has occurred."
         ),
     }
 

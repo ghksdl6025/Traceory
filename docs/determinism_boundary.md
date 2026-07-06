@@ -17,6 +17,7 @@ Semantic routing should come from agent structured outputs. Deterministic code i
 - process-isolated generated-code execution
 - runtime event logging and CSV export
 - no business-action execution checks
+- simulation-only action execution gates
 
 These checks are intentionally deterministic and fail closed. They do not decide
 what the user means; they only decide whether generated code is safe enough to
@@ -55,6 +56,19 @@ They must not:
 - register into the built-in static process-analysis registry
 
 High-risk RPA/action tools remain out of scope.
+
+## Phase 6D Action Boundary
+
+Action/RPA proposals are not the same as read-only process-analysis functions.
+They may imply external effects such as email, ERP/database updates, customer or
+vendor notification, RPA bots, or operational state changes. The runtime may
+create approval requests and record approve/reject/skip decisions, but approved
+actions are executed only through the simulation helper. Runtime results and
+events must keep `business_action_executed=false`.
+
+Deterministic approval gates are allowed here because they enforce declared
+structured output and safety constraints. They must not infer user intent with
+new keyword routing.
 
 The platform sandbox may use `multiprocessing` to terminate a child process on
 timeout. That is containment logic, not generated-tool behavior. On Windows,

@@ -2,6 +2,7 @@ import json
 
 from agents import Runner
 
+from orchestration.action_governance import enforce_governance_and_consistency
 from orchestration.final_answer_context import FinalAnswerEvidenceContext
 from pi_agents.multi_agent_agents import final_answer_agent
 from pi_schemas.multi_agent import MultiAgentDiagnosisAnswer
@@ -25,6 +26,7 @@ def build_final_answer_prompt(
         "- Use only the provided context.\n"
         "- Keep event_log, process_documentation, and external_web evidence separate.\n"
         "- Treat custom_execution_result evidence as event_log evidence only.\n"
+        "- If custom_execution_result is present, mention the generated tool name, static validation status, sandbox status, registration status, execution status, and read-only nature.\n"
         "- external_web evidence is contextual support only, not event-log proof.\n"
         "- Do not use raw provider_metadata.web_search_sources as curated evidence.\n"
         "- Do not claim that proposed actions were executed.\n"
@@ -48,6 +50,6 @@ async def compose_final_answer_from_context(
     final_output = result.final_output
 
     if isinstance(final_output, MultiAgentDiagnosisAnswer):
-        return final_output
+        return enforce_governance_and_consistency(final_output)
 
-    return MultiAgentDiagnosisAnswer.model_validate(final_output)
+    return enforce_governance_and_consistency(MultiAgentDiagnosisAnswer.model_validate(final_output))

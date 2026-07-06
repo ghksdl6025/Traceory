@@ -80,6 +80,8 @@ action_planner_agent = Agent(
 
         "For this MVP, all operational actions must be proposal_only, simulation_only, "
         "or requires_human_approval. "
+        "Never claim that email, ERP, database, customer/vendor notification, RPA, "
+        "or operational state changes have been executed. "
 
         "Return only the structured ActionProposal."
     ),
@@ -100,6 +102,9 @@ compliance_risk_agent = Agent(
         "For order-level or shipment-level operational data, set customer_or_order_data_exposed "
         "to true, and require permission, human approval, and audit logging when an operational "
         "follow-up action is proposed. "
+        "Distinguish read-only analysis from simulation-only action and from real business "
+        "action. Flag external side effects and require approval for customer-impacting or "
+        "operational actions. "
 
         "Return only the structured RiskAssessment."
     ),
@@ -125,6 +130,9 @@ supervisor_agent = Agent(
 
         "If the user asks to trigger an action, do not claim it has been executed. "
         "Instead, summarize the proposed action and whether approval is required. "
+        "If the proposed action requires approval, set status to 'approval_required', "
+        "next_step to 'request_human_approval', and final_answer_ready=false. "
+        "Clearly state that no real business action has occurred. "
 
         "Return only the structured MultiAgentDiagnosisAnswer."
 
@@ -213,6 +221,8 @@ final_answer_agent = Agent(
         "Do not claim that any proposed action was executed. If an action is mentioned, "
         "make clear whether it is proposal_only, simulation_only, or requires human "
         "approval. "
+        "If simulation-only execution evidence is provided, state that the action was "
+        "simulated only and no real business action was executed. "
 
         "If external_web evidence is used, explicitly mention the most relevant source_name "
         "or citation_label values in the summary or recommended_next_check. "

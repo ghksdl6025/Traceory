@@ -53,23 +53,48 @@ def make_external_web_evidence() -> ExternalWebEvidenceResult:
     )
 
 
-def test_build_final_answer_prompt_includes_external_web_evidence():
-    initial_answer = make_initial_answer()
-    web_result = make_external_web_evidence()
-
-    followup_result = FollowUpRouteResult(
+def make_web_followup_result() -> FollowUpRouteResult:
+    return FollowUpRouteResult(
         handled=True,
         route="request_web_evidence",
         status="completed",
         message="External web evidence retrieved.",
         metadata={
-            "web_evidence_result": web_result.model_dump(mode="json"),
+            "web_evidence_result": make_external_web_evidence().model_dump(
+                mode="json"
+            ),
         },
     )
 
+
+def test_build_final_answer_context_with_external_web_evidence():
     context = build_final_answer_evidence_context(
-        initial_answer=initial_answer,
-        followup_result=followup_result,
+        initial_answer=make_initial_answer(),
+        followup_result=make_web_followup_result(),
+    )
+
+    assert context.ready_for_final_answer is True
+    assert context.external_web_evidence is not None
+    assert context.external_web_evidence.items[0].source_type == "external_web"
+    assert "external_web" in context.evidence_types_available
+    assert context.missing_items == []
+
+
+def test_build_final_answer_context_without_followup_result():
+    context = build_final_answer_evidence_context(
+        initial_answer=make_initial_answer(),
+        followup_result=None,
+    )
+
+    assert context.ready_for_final_answer is False
+    assert context.external_web_evidence is None
+    assert context.missing_items == ["external shipment delay evidence"]
+
+
+def test_build_final_answer_prompt_includes_external_web_evidence():
+    context = build_final_answer_evidence_context(
+        initial_answer=make_initial_answer(),
+        followup_result=make_web_followup_result(),
     )
 
     prompt = build_final_answer_prompt(context)
@@ -88,6 +113,7 @@ def test_final_answer_agent_contract_mentions_evidence_separation():
     assert "policy" in instructions
     assert "do not invent" in instructions
     assert "do not claim that any proposed action was executed" in instructions
+
 
 def test_final_answer_agent_mentions_external_evidence_attribution():
     instructions = final_answer_agent.instructions.lower()

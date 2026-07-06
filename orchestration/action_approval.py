@@ -125,7 +125,7 @@ def simulated_action_executions(
         action_type=approval.action.action_type,
         target_object=approval.action.target_object,
         status="simulated_completed",
-        message=("Simulated execution completed. No real-world system was changed."
+        message=("Simulated execution completed. No real-world system was changed. "
                  f"Action type: {approval.action.action_type}; "
                  f"Target object: {approval.action.target_object}."),
         executed_at=utc_now_iso(),

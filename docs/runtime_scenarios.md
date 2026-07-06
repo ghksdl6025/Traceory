@@ -2,7 +2,7 @@
 
 ## Canonical Demo
 
-Use this script for end-to-end runtime checks:
+Use this deterministic script for reproducible end-to-end runtime checks:
 
 ```bash
 python scripts/demo_process_intelligence_runtime.py --scenario process_only --json --export-trace-dir logs/runtime_traces
@@ -12,7 +12,7 @@ Supported scenarios:
 
 - `process_only`: natural MCP-backed process evidence and supervisor answer.
 - `web_followup`: natural web-evidence follow-up for external/current/industry/common-cause questions; use `--use-openai-web --force-web-followup` only as a fallback demo.
-- `action_approval`: constructed marker only; approval-loop integration is future work.
+- `action_approval`: natural action proposal, approval request, and simulation-only execution when approved.
 - `tool_gap`: natural tool proposal follow-up when the process analyst declares a missing read-only process-analysis capability.
 
 Tool-gap follow-up is proposal-only by default: it stores metadata for human/developer review, does not generate executable code, does not execute the proposed tool, and does not auto-register it.
@@ -25,35 +25,80 @@ python scripts/demo_process_intelligence_runtime.py --scenario tool_gap --allow-
 
 This approved path generates one read-only analysis function, validates it, sandbox-tests it, registers it only in the custom read-only registry, and executes it once as `event_log` evidence. It does not execute business actions.
 
+Action approval scenarios:
+
+```bash
+python scripts/demo_process_intelligence_runtime.py --scenario action_approval --approval-decision skip --json --export-trace-dir logs/runtime_traces
+python scripts/demo_process_intelligence_runtime.py --scenario action_approval --approval-decision reject --json --export-trace-dir logs/runtime_traces
+python scripts/demo_process_intelligence_runtime.py --scenario action_approval --approval-decision approve --json --export-trace-dir logs/runtime_traces
+```
+
+`skip` leaves approval pending. `reject` records rejection and does not simulate execution. `approve` runs simulation-only execution. All paths keep `business_action_executed=false`; real RPA, email, ERP, database, or customer/vendor side effects remain out of scope.
+
+## Interactive CLI
+
+Start the MCP server:
+
+```bash
+.venv\Scripts\python.exe -m mcp_server.process_mining_server
+```
+
+Run the interactive runtime:
+
+```bash
+.venv\Scripts\python.exe scripts/interactive_process_intelligence_runtime.py
+```
+
+Example:
+
+```text
+Question: Based on the shipment delay evidence, recommend a safe remediation action and ask me before applying it.
+Use OpenAI web evidence when needed? [y/N]: n
+Allow read-only custom function generation if needed? [y/N]: y
+
+Approval required:
+This will only run a simulation. No real email, ERP update, database write, or RPA action will be executed.
+Approve simulation-only action? [approve/reject/skip]: approve
+```
+
+Interactive mode uses runtime decision callbacks. The core runtime does not call `input()` directly.
+
 ## Diagnostic Scripts
 
-These scripts are intentionally narrower than the canonical runtime demo:
+The current diagnostic script kept under `scripts/` is:
 
-- `scripts/demo_mcp_evidence_collection.py`: low-level MCP evidence collection diagnostic.
-- `scripts/demo_real_multi_agent_mcp_flow.py`: main flow diagnostic before follow-up runtime orchestration.
-- `scripts/demo_openai_web_evidence.py`: provider-level OpenAI web evidence diagnostic.
-- `scripts/demo_followup_route_openai_web_evidence.py`: follow-up route diagnostic with a constructed answer.
-- `scripts/demo_final_answer_with_openai_web_evidence.py`: final-answer composer diagnostic with constructed web-evidence need.
-- `scripts/demo_agent_generated_tool_proposal.py`: agent-generated proposal storage diagnostic.
 - `scripts/demo_tool_proposal_flow.py`: safe proposal validation/store/review/export diagnostic.
-- `scripts/run_entrypoint_demo.py`: router and specialist-dispatch diagnostic.
 
-None of these scripts should own reusable business logic. Core code should live under `orchestration`, `tool_registry`, `web_evidence`, `pi_agents`, `pi_schemas`, or `tools`.
+Older partial-flow diagnostics were archived under:
+
+```text
+examples/legacy/diagnostics/
+```
+
+Diagnostics should not own reusable business logic. Core code should live under
+`orchestration`, `tool_registry`, `web_evidence`, `pi_agents`, `pi_schemas`, or
+`tools`.
 
 ## Visualization Scripts
 
 These are thin wrappers around `orchestration.event_log_visualization`:
 
 ```bash
-python scripts/export_process_improvement_event_log.py
-python scripts/analyze_process_improvement_event_log_pm4py.py
-python scripts/visualize_process_improvement_event_log_pm4py.py
+python scripts/export_runtime_event_log.py
+python scripts/visualize_runtime_event_log_pm4py.py
 ```
 
+`export_runtime_event_log.py` merges `logs/runtime_traces/*/runtime_events.csv` into `logs/runtime_event_log.csv`.
+`visualize_runtime_event_log_pm4py.py` writes DFG and variant images under `logs/runtime_event_log_visualizations/`.
 Runtime trace visualization is generated automatically when the runtime demo is run with `--export-trace-dir`.
+
+Legacy entrypoint event-log scripts live under:
+
+```text
+examples/legacy/entrypoint_event_log/
+```
 
 ## Future Work
 
-- approval-loop integration in the unified runtime
 - possible removal of Mermaid/HTML runtime trace files after PM4Py views are sufficient
 - possible archival of low-level demos after equivalent runtime scenarios exist

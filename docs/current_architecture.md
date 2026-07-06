@@ -25,7 +25,7 @@ It connects MCP-backed evidence collection, multi-agent supervisor reasoning, op
 The router/specialist diagnostic demo is still available:
 
 ```text
-scripts/run_entrypoint_demo.py
+examples/legacy/diagnostics/run_entrypoint_demo.py
 ```
 
 The entrypoint asks `pi_agents.entry_router_agent` to choose a route. The route is either:
@@ -100,25 +100,29 @@ That form does not put the repository root on Python's import path, so imports s
 Agent execution is logged by:
 
 - `orchestration.trace_logger`
-- `orchestration.process_improvement_event_log`
+- `orchestration.runtime_event_log`
 - `orchestration.trace_to_event_log` for legacy/mixed trace conversion compatibility
 
 Important generated artifacts include:
 
-- `logs/process_improvement_entrypoint_runs.jsonl`
-- `logs/process_improvement_event_log.csv`
+- `logs/runtime_traces/<runtime_id>/runtime_events.csv`
+- `logs/runtime_event_log.csv`
 
-The event log can be exported, visualized, and analyzed with PM4Py-oriented scripts.
+The current runtime event log is exported with:
+
+```bash
+python scripts/export_runtime_event_log.py
+```
+
+Legacy entrypoint event-log scripts are archived under `examples/legacy/entrypoint_event_log/`.
 
 ## Current User-Facing Scripts
 
 Current scripts are:
 
 - `scripts/demo_process_intelligence_runtime.py`
-- `scripts/run_entrypoint_demo.py`
-- `scripts/export_process_improvement_event_log.py`
-- `scripts/visualize_process_improvement_event_log_pm4py.py`
-- `scripts/analyze_process_improvement_event_log_pm4py.py`
+- `scripts/interactive_process_intelligence_runtime.py`
+- `scripts/export_runtime_event_log.py`
 - `scripts/list_process_analysis_tools.py`
 - `scripts/demo_tool_proposal_flow.py`
 

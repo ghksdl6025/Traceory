@@ -4,7 +4,7 @@ from collections import Counter
 from pathlib import Path
 import sys
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(PROJECT_ROOT))
 
 import pandas as pd
@@ -27,7 +27,7 @@ def load_process_improvement_event_log(path: Path = EVENT_LOG_PATH) -> pd.DataFr
     if not path.exists():
         raise FileNotFoundError(
             f"Unified process improvement event log not found: {path}.\n"
-            "Run: python scripts/export_process_improvement_event_log.py"
+            "Run: python examples/legacy/entrypoint_event_log/export_process_improvement_event_log.py"
         )
 
     df = load_event_log_csv(path)

@@ -27,6 +27,8 @@ The runtime connects the verified pieces in this order:
 5. Web follow-up evidence is converted into final-answer context with `build_final_answer_evidence_context`.
 6. `compose_final_answer_from_context` produces the final answer when external web evidence is available.
 
+If the answer declares `request_human_approval`, the runtime creates or reuses an approval request, records an explicit demo/user decision, and only runs simulation-only execution when the decision is `approve`. `skip` leaves approval pending. `reject` records rejection and runs no simulation. No real business action is executed.
+
 For tool gaps, the runtime stores the proposed read-only process-analysis tool metadata through `tool_registry`. By default it does not generate executable code, execute the proposed tool, or auto-register it.
 
 If custom function generation is explicitly allowed and approved, the runtime may generate one read-only analysis function, validate it with AST checks, sandbox-test it on in-memory event logs in a child process, register it in the separate custom read-only registry, and execute it once as `event_log` evidence in a child process. Timeout terminates the child process. This path does not register into the built-in static registry and does not perform business actions.
@@ -56,6 +58,8 @@ Runtime traces are exported by `orchestration.runtime_event_log`. The CSV is pro
 - `error`
 - `metadata_json`
 
+Approval/action events use the same CSV fields. Approval nodes populate `approval_id`, `route`, `status`, `actor`, and `output_summary`; simulation nodes record that execution was simulation-only and `business_action_executed=false` in metadata.
+
 ## Visualization Path
 
 The canonical visualization core is:
@@ -66,7 +70,6 @@ orchestration.event_log_visualization
 
 It is reused by:
 
-- `scripts/visualize_process_improvement_event_log_pm4py.py`
 - runtime trace export through `RuntimeEventLogger.write_all`
 
 Runtime export writes:
@@ -77,6 +80,12 @@ Runtime export writes:
 - `runtime_process_model_frequency.png`
 - `runtime_process_model_performance.png`
 - `runtime_process_model_variants.png`
+
+All runtime cases can be merged for analysis with:
+
+```bash
+python scripts/export_runtime_event_log.py
+```
 
 The Mermaid and HTML trace files are optional lightweight diagnostics:
 
@@ -126,7 +135,7 @@ They should not be deleted while `run_full_process_improvement_flow` depends on 
 - real business action execution
 - automatic real-world side effects
 
-High-risk action/RPA tools remain out of scope. Low-risk read-only analysis functions require explicit generation approval and pass validation/sandbox checks before custom registry registration.
+High-risk action/RPA tools remain out of scope. Action/RPA proposals can enter the approval loop, but approved actions are simulated only. Low-risk read-only analysis functions are different: after explicit generation approval, they may pass validation/sandbox checks, register into the custom read-only registry, and execute once as `event_log` evidence.
 
 Generated custom functions are not allowed to use network, file IO,
 subprocesses, OpenAI, MCP, `eval`, `exec`, or unsafe imports. Windows memory
