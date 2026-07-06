@@ -37,6 +37,10 @@ async def run_demo(
     scenario: str,
     export_trace_dir: Path,
     force_web_followup: bool,
+    allow_custom_function_generation: bool,
+    custom_function_generation_decision: str | None,
+    auto_register_readonly_custom_function: bool,
+    execute_custom_function_once: bool,
 ):
     provider = None
     if use_openai_web:
@@ -55,6 +59,10 @@ async def run_demo(
         runtime_logger=logger,
         export_trace_dir=export_trace_dir,
         force_web_followup=force_web_followup,
+        allow_custom_function_generation=allow_custom_function_generation,
+        custom_function_generation_decision=custom_function_generation_decision,
+        auto_register_readonly_custom_function=auto_register_readonly_custom_function,
+        execute_registered_custom_function_once=execute_custom_function_once,
     )
 
 
@@ -68,6 +76,13 @@ def main() -> None:
     parser.add_argument("--question")
     parser.add_argument("--use-openai-web", action="store_true")
     parser.add_argument("--force-web-followup", action="store_true")
+    parser.add_argument("--allow-custom-function-generation", action="store_true")
+    parser.add_argument(
+        "--custom-function-generation-decision",
+        choices=["approve", "reject", "skip"],
+    )
+    parser.add_argument("--no-auto-register-readonly-custom-function", action="store_true")
+    parser.add_argument("--no-execute-custom-function-once", action="store_true")
     parser.add_argument("--export-trace-dir", type=Path, default=Path("logs/runtime_traces"))
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
@@ -80,6 +95,10 @@ def main() -> None:
             args.scenario,
             args.export_trace_dir,
             args.force_web_followup,
+            args.allow_custom_function_generation,
+            args.custom_function_generation_decision,
+            not args.no_auto_register_readonly_custom_function,
+            not args.no_execute_custom_function_once,
         )
     )
     payload = result.model_dump(mode="json")
@@ -112,6 +131,15 @@ def main() -> None:
     print(f"Proposal store: {_proposal_field(payload.get('followup_result'), 'proposal_store_path')}")
     print(f"Executable code generated: {_proposal_field(payload.get('followup_result'), 'executable_code_generated')}")
     print(f"Tool registered: {_proposal_field(payload.get('followup_result'), 'tool_registered')}")
+    print(f"Generation decision: {args.custom_function_generation_decision or 'skip'}")
+    print(f"Custom artifact path: {_custom_artifact_field(payload, 'artifact_dir')}")
+    print(f"Static validation status: {_custom_artifact_field(payload, 'validation_report_path')}")
+    print(f"Sandbox status: {_custom_artifact_field(payload, 'sandbox_result_path')}")
+    print(f"Registered readonly: {_custom_registered(payload)}")
+    print(f"Executed once: {_custom_execution_field(payload, 'executed_once')}")
+    print(f"Custom execution status: {_custom_execution_field(payload, 'status')}")
+    print(f"Production executed: {_custom_execution_field(payload, 'production_executed')}")
+    print(f"Business action executed: {_custom_execution_field(payload, 'business_action_executed')}")
     print("Exported files:")
     for name, path in result.exported_files.items():
         print(f"- {name}: {path}")
@@ -137,6 +165,21 @@ def _proposal_field(followup_result: dict | None, field: str):
     if not followup_result:
         return None
     return followup_result.get("metadata", {}).get(field)
+
+
+def _custom_artifact_field(payload: dict, field: str):
+    artifact = payload.get("custom_function_artifact")
+    return artifact.get(field) if artifact else None
+
+
+def _custom_execution_field(payload: dict, field: str):
+    execution = payload.get("custom_execution_result")
+    return execution.get(field) if execution else None
+
+
+def _custom_registered(payload: dict):
+    artifact = payload.get("custom_function_artifact")
+    return bool(artifact and artifact.get("registration_record_path"))
 
 
 if __name__ == "__main__":

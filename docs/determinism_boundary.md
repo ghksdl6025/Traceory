@@ -1,0 +1,48 @@
+# Determinism Boundary
+
+Semantic routing should come from agent structured outputs. Deterministic code is allowed for safety, contracts, protocol wrapping, audit logs, and bounded execution.
+
+## Allowed Determinism
+
+- Pydantic/schema validation
+- enum and status normalization
+- structured-contract correction in the runtime
+- MCP protocol wrapping
+- approval gates
+- proposal validation
+- AST validation for generated read-only functions
+- sandbox restrictions
+- registry allowlists
+- timeout/output limits
+- runtime event logging and CSV export
+- no business-action execution checks
+
+## MVP Deterministic Components Kept
+
+- `orchestration/evidence_policy.py`: keyword-based evidence requirements. Kept because `run_full_process_improvement_flow` still uses it to avoid missing mandatory process/documentation evidence.
+- `orchestration/tool_planner.py`: keyword-based tool planning. Kept because the current MCP-backed flow depends on it.
+- `orchestration/evidence_collector.py`: deterministic MCP tool calls from policy/plan. Kept as protocol/control code.
+- `web_evidence/openai_provider.py`: fixed prompt and provider parsing. Kept as provider adapter behavior, not user-question routing.
+
+## Not Allowed For New Runtime Behavior
+
+- new keyword-based route decisions
+- question-specific if/else follow-up triggers
+- hardcoded tool-gap triggers
+- fake demo answers presented as natural runtime output
+- hardcoded business-action approvals outside explicit approval gates
+- hardcoded activity-specific analysis outside registered tools
+
+## Phase 6C Custom Function Boundary
+
+Read-only custom analysis functions may be generated only after explicit approval. They are validated with AST checks, sandbox-tested on in-memory event logs, registered only in the separate custom read-only registry, and may be executed once as `event_log` evidence.
+
+They must not:
+
+- execute business actions
+- modify source event logs
+- call OpenAI or MCP
+- use network, file writes, subprocesses, `eval`, `exec`, or `compile`
+- register into the built-in static process-analysis registry
+
+High-risk RPA/action tools remain out of scope.

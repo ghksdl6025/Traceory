@@ -15,7 +15,15 @@ Supported scenarios:
 - `action_approval`: constructed marker only; approval-loop integration is future work.
 - `tool_gap`: natural tool proposal follow-up when the process analyst declares a missing read-only process-analysis capability.
 
-Tool-gap follow-up is proposal-only: it stores metadata for human/developer review, does not generate executable code, does not execute the proposed tool, and does not auto-register it.
+Tool-gap follow-up is proposal-only by default: it stores metadata for human/developer review, does not generate executable code, does not execute the proposed tool, and does not auto-register it.
+
+Approved read-only custom function lifecycle:
+
+```bash
+python scripts/demo_process_intelligence_runtime.py --scenario tool_gap --allow-custom-function-generation --custom-function-generation-decision approve --json --export-trace-dir logs/runtime_traces
+```
+
+This approved path generates one read-only analysis function, validates it, sandbox-tests it, registers it only in the custom read-only registry, and executes it once as `event_log` evidence. It does not execute business actions.
 
 ## Diagnostic Scripts
 

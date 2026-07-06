@@ -1,6 +1,7 @@
 from pathlib import Path
 from typing import Any, Literal
 
+from agents import Runner
 from pydantic import BaseModel, Field
 
 from orchestration.final_answer_composer import compose_final_answer_from_context
@@ -11,12 +12,30 @@ from orchestration.final_answer_context import (
 from orchestration.followup_routes import FollowUpRouteResult, handle_multi_agent_follow_up_route
 from orchestration.process_improvement_flow import run_full_process_improvement_flow
 from orchestration.runtime_event_log import RuntimeEventLogger, RuntimeTraceEvent
+from pi_agents.multi_agent_agents import custom_function_implementation_agent
 from pi_schemas.multi_agent import (
     MultiAgentDiagnosisAnswer,
     PolicyRetrievalResult,
     SupervisorNextStep,
     WebEvidenceRequest,
 )
+from tool_registry.custom_analysis_registry import CustomAnalysisRegistry
+from tool_registry.custom_function_sandbox import (
+    load_generated_function,
+    run_generated_function_sandbox,
+)
+from tool_registry.custom_function_schemas import (
+    CustomAnalysisExecutionResult,
+    CustomFunctionGenerationRequest,
+    CustomFunctionLifecycleStatus,
+    GeneratedCustomFunction,
+    RegisteredCustomAnalysisTool,
+    StoredCustomFunctionArtifact,
+)
+from tool_registry.custom_function_store import CustomFunctionArtifactStore
+from tool_registry.custom_function_validator import validate_generated_custom_function
+from tool_registry.proposal_store import ToolProposalStore
+from tools.event_log_tools import load_log
 from web_evidence.provider import WebEvidenceProvider
 
 
@@ -41,6 +60,8 @@ class ProcessIntelligenceRuntimeResult(BaseModel):
     runtime_events: list[RuntimeTraceEvent] = Field(default_factory=list)
     trace_id: str
     exported_files: dict[str, str] = Field(default_factory=dict)
+    custom_function_artifact: StoredCustomFunctionArtifact | None = None
+    custom_execution_result: CustomAnalysisExecutionResult | None = None
 
 
 async def run_process_intelligence_runtime(
@@ -51,6 +72,11 @@ async def run_process_intelligence_runtime(
     runtime_logger: RuntimeEventLogger | None = None,
     export_trace_dir: Path | None = None,
     force_web_followup: bool = False,
+    allow_custom_function_generation: bool = False,
+    custom_function_generation_decision: Literal["approve", "reject", "skip"] | None = None,
+    auto_register_readonly_custom_function: bool = True,
+    execute_registered_custom_function_once: bool = True,
+    custom_function_artifact_root: Path = Path("logs/custom_functions"),
 ) -> ProcessIntelligenceRuntimeResult:
     notes: list[str] = []
     logger = runtime_logger or RuntimeEventLogger()
@@ -232,6 +258,42 @@ async def run_process_intelligence_runtime(
     else:
         final_answer = initial_answer
         notes.append("Tool proposal was stored for review only; no tool was registered or executed.")
+        custom_artifact = None
+        custom_execution_result = None
+        if allow_custom_function_generation:
+            custom_artifact, custom_execution_result = await _handle_custom_function_lifecycle(
+                logger=logger,
+                parent_event_id=followup_started.event_id,
+                followup_result=followup_result,
+                proposal_store_path=proposal_store_path,
+                artifact_root=custom_function_artifact_root,
+                decision=custom_function_generation_decision or "skip",
+                auto_register=auto_register_readonly_custom_function,
+                execute_once=execute_registered_custom_function_once,
+            )
+            if custom_execution_result and custom_execution_result.executed_once:
+                followup_result.metadata["custom_execution_result"] = custom_execution_result.model_dump(mode="json")
+                final_answer_context = build_final_answer_evidence_context(
+                    initial_answer=initial_answer,
+                    followup_result=followup_result,
+                )
+                compose_started = logger.started(
+                    "Final answer composer started",
+                    parent_event_id=followup_started.event_id,
+                    agent_name="final_answer_agent",
+                )
+                final_answer = await compose_final_answer_from_context(final_answer_context)
+                logger.completed(
+                    "Final answer composer completed",
+                    parent_event_id=compose_started.event_id,
+                    agent_name="final_answer_agent",
+                    output_summary=f"status={final_answer.status}",
+                )
+                notes.append("Custom read-only function executed once as event_log evidence.")
+            elif custom_function_generation_decision == "reject":
+                notes.append("Custom function generation was rejected; proposal remained stored only.")
+            else:
+                notes.append("Custom function generation was skipped or failed; proposal remained stored only.")
 
     logger.completed("Runtime completed", parent_event_id=runtime_started.event_id)
     return _result(
@@ -245,7 +307,208 @@ async def run_process_intelligence_runtime(
         final_answer=final_answer,
         runtime_status="answered_after_followup",
         notes=notes,
+        custom_function_artifact=custom_artifact if next_step == SupervisorNextStep.STORE_TOOL_PROPOSAL else None,
+        custom_execution_result=custom_execution_result if next_step == SupervisorNextStep.STORE_TOOL_PROPOSAL else None,
     )
+
+
+async def _handle_custom_function_lifecycle(
+    *,
+    logger: RuntimeEventLogger,
+    parent_event_id: str,
+    followup_result: FollowUpRouteResult,
+    proposal_store_path: Path,
+    artifact_root: Path,
+    decision: Literal["approve", "reject", "skip"],
+    auto_register: bool,
+    execute_once: bool,
+) -> tuple[StoredCustomFunctionArtifact | None, CustomAnalysisExecutionResult | None]:
+    proposal_id = followup_result.metadata.get("proposal_id")
+    if not proposal_id:
+        logger.failed("Custom function generation failed", "Missing proposal_id", parent_event_id=parent_event_id)
+        return None, None
+
+    logger.completed(
+        "Custom function generation approval requested",
+        parent_event_id=parent_event_id,
+        proposal_id=proposal_id,
+    )
+    if decision != "approve":
+        activity = "Custom function generation rejected" if decision == "reject" else "Custom function registration skipped"
+        logger.skipped(activity, parent_event_id=parent_event_id, proposal_id=proposal_id)
+        return None, None
+
+    logger.completed(
+        "Custom function generation approved",
+        parent_event_id=parent_event_id,
+        proposal_id=proposal_id,
+    )
+    stored = ToolProposalStore(proposal_store_path).get_proposal(proposal_id)
+    request = CustomFunctionGenerationRequest(
+        proposal_id=proposal_id,
+        proposed_tool_name=stored.proposal.name,
+        purpose=stored.proposal.description,
+        user_visible_generation_plan=(
+            "Generate one read-only Python event-log analysis function, validate it, "
+            "sandbox-test it, and optionally register it in the custom read-only registry."
+        ),
+        input_schema=stored.proposal.input_schema,
+        output_schema=stored.proposal.output_schema,
+    )
+
+    implementation_started = logger.started(
+        "Custom function implementation started",
+        parent_event_id=parent_event_id,
+        agent_name="custom_function_implementation_agent",
+        proposal_id=proposal_id,
+    )
+    try:
+        generated = await generate_custom_function_implementation(request)
+        logger.completed(
+            "Custom function implementation generated",
+            parent_event_id=implementation_started.event_id,
+            agent_name="custom_function_implementation_agent",
+            proposal_id=proposal_id,
+            tool_name=generated.entry_function_name,
+        )
+
+        validation_started = logger.started(
+            "Custom function static validation started",
+            parent_event_id=parent_event_id,
+            proposal_id=proposal_id,
+        )
+        validation_report = validate_generated_custom_function(generated)
+        logger.completed(
+            "Custom function static validation completed",
+            parent_event_id=validation_started.event_id,
+            proposal_id=proposal_id,
+            output_summary=f"valid={validation_report.is_valid}",
+        )
+        artifact_store = CustomFunctionArtifactStore(artifact_root)
+        if not validation_report.is_valid:
+            artifact = artifact_store.store(
+                proposal_id=proposal_id,
+                metadata=request.model_dump(mode="json"),
+                generated=generated,
+                validation_report=validation_report,
+            )
+            logger.failed("Custom function generation failed", "; ".join(validation_report.issues), parent_event_id=parent_event_id, proposal_id=proposal_id)
+            logger.completed("Custom function artifact stored", parent_event_id=parent_event_id, proposal_id=proposal_id)
+            return artifact, None
+
+        sandbox_started = logger.started(
+            "Custom function sandbox test started",
+            parent_event_id=parent_event_id,
+            proposal_id=proposal_id,
+        )
+        sandbox_result = run_generated_function_sandbox(generated)
+        logger.completed(
+            "Custom function sandbox test completed",
+            parent_event_id=sandbox_started.event_id,
+            proposal_id=proposal_id,
+            output_summary=f"passed={sandbox_result.passed}",
+        )
+        if not sandbox_result.passed:
+            artifact = artifact_store.store(
+                proposal_id=proposal_id,
+                metadata=request.model_dump(mode="json"),
+                generated=generated,
+                validation_report=validation_report,
+                sandbox_result=sandbox_result,
+            )
+            logger.failed("Custom function generation failed", sandbox_result.error or "sandbox failed", parent_event_id=parent_event_id, proposal_id=proposal_id)
+            logger.completed("Custom function artifact stored", parent_event_id=parent_event_id, proposal_id=proposal_id)
+            return artifact, None
+
+        registration = None
+        execution_result = None
+        if auto_register:
+            handler = load_generated_function(generated)
+            registration = RegisteredCustomAnalysisTool(
+                proposal_id=proposal_id,
+                name=generated.proposed_tool_name,
+                description=generated.purpose,
+                entry_function_name=generated.entry_function_name,
+                input_schema=generated.input_schema,
+                output_schema=generated.output_schema,
+            )
+            registry = CustomAnalysisRegistry()
+            registry.register(
+                registration,
+                handler,
+                validation_report=validation_report,
+                sandbox_result=sandbox_result,
+            )
+            logger.completed(
+                "Custom read-only function registered",
+                parent_event_id=parent_event_id,
+                proposal_id=proposal_id,
+                tool_name=registration.name,
+            )
+            if execute_once:
+                execution_started = logger.started(
+                    "Custom read-only function execution started",
+                    parent_event_id=parent_event_id,
+                    proposal_id=proposal_id,
+                    tool_name=registration.name,
+                    evidence_type="event_log",
+                )
+                execution_result = registry.call_tool(registration.name, _current_event_log_records())
+                if execution_result.executed_once:
+                    logger.completed(
+                        "Custom read-only function execution completed",
+                        parent_event_id=execution_started.event_id,
+                        proposal_id=proposal_id,
+                        tool_name=registration.name,
+                        evidence_type="event_log",
+                        output_summary="executed_as_event_log_evidence",
+                    )
+                else:
+                    logger.failed(
+                        "Custom read-only function execution completed",
+                        execution_result.error or "execution failed",
+                        parent_event_id=execution_started.event_id,
+                        proposal_id=proposal_id,
+                        tool_name=registration.name,
+                    )
+        else:
+            logger.skipped("Custom function registration skipped", parent_event_id=parent_event_id, proposal_id=proposal_id)
+
+        artifact = artifact_store.store(
+            proposal_id=proposal_id,
+            metadata=request.model_dump(mode="json"),
+            generated=generated,
+            validation_report=validation_report,
+            sandbox_result=sandbox_result,
+            registration=registration,
+            execution_result=execution_result,
+        )
+        logger.completed("Custom function artifact stored", parent_event_id=parent_event_id, proposal_id=proposal_id)
+        return artifact, execution_result
+    except Exception as exc:
+        logger.failed("Custom function generation failed", str(exc), parent_event_id=parent_event_id, proposal_id=proposal_id)
+        return None, None
+
+
+async def generate_custom_function_implementation(
+    request: CustomFunctionGenerationRequest,
+) -> GeneratedCustomFunction:
+    prompt = (
+        "Generate a safe read-only custom process-analysis function for this "
+        "approved proposal. Return GeneratedCustomFunction only.\n\n"
+        f"{request.model_dump_json(indent=2)}"
+    )
+    result = await Runner.run(custom_function_implementation_agent, prompt)
+    output = result.final_output
+    if isinstance(output, GeneratedCustomFunction):
+        return output
+    return GeneratedCustomFunction.model_validate(output)
+
+
+def _current_event_log_records() -> list[dict[str, Any]]:
+    df = load_log().copy()
+    df["timestamp"] = df["timestamp"].astype(str)
+    return df.to_dict(orient="records")
 
 
 def _extract_initial_answer(flow_result: Any) -> MultiAgentDiagnosisAnswer:
@@ -282,6 +545,10 @@ def _enforce_followup_contract(answer: MultiAgentDiagnosisAnswer) -> MultiAgentD
         or (
             policy is not None
             and policy.web_evidence_request.needs_web_evidence
+        )
+        or (
+            not answer.final_answer_ready
+            and any(_missing_item_requests_external_evidence(item) for item in answer.missing_items)
         )
     )
     needs_tool_proposal = (
@@ -331,6 +598,11 @@ def _failure_answer(user_input: str, reason: str) -> MultiAgentDiagnosisAnswer:
         next_step=SupervisorNextStep.ANSWER_NOW,
         final_answer_ready=True,
     )
+
+
+def _missing_item_requests_external_evidence(item: str) -> bool:
+    item_lower = item.lower()
+    return "external" in item_lower or "web evidence" in item_lower
 
 
 def _result(

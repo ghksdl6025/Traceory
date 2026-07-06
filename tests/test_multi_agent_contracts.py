@@ -1,4 +1,5 @@
 from pi_agents.multi_agent_agents import (
+    custom_function_implementation_agent,
     policy_rag_agent,
     process_analysis_agent,
     supervisor_agent,
@@ -94,6 +95,7 @@ def test_multi_agent_instructions_cover_follow_up_contracts():
     process_instructions = process_analysis_agent.instructions.lower()
     policy_instructions = policy_rag_agent.instructions.lower()
     supervisor_instructions = supervisor_agent.instructions.lower()
+    implementation_instructions = custom_function_implementation_agent.instructions.lower()
 
     assert "needs_new_tool" in process_instructions
     assert "proposed_tool_draft" in process_instructions
@@ -113,3 +115,7 @@ def test_multi_agent_instructions_cover_follow_up_contracts():
     assert "final_answer_ready=false" in supervisor_instructions
     assert "missing_items" in supervisor_instructions
     assert "not executed or registered" in supervisor_instructions
+    assert "read-only" in implementation_instructions
+    assert "no file" in implementation_instructions or "read or write files" in implementation_instructions
+    assert "no network" in implementation_instructions or "network access" in implementation_instructions
+    assert "do not claim registration or execution" in implementation_instructions

@@ -1,6 +1,6 @@
 """Agents used by the main process improvement flow and supervisor tools."""
 
-from agents import Agent
+from agents import Agent, AgentOutputSchema
 
 from pathlib import Path
 import sys
@@ -16,6 +16,7 @@ from pi_schemas.multi_agent import (
     ProcessAnalysisResult,
     RiskAssessment
 )
+from tool_registry.custom_function_schemas import GeneratedCustomFunction
 
 process_analysis_agent = Agent(
     name = "process Analyst Agent",
@@ -229,4 +230,25 @@ final_answer_agent = Agent(
         "verify against event-log or operational data."
     ),
     output_type=MultiAgentDiagnosisAnswer,
+)
+
+custom_function_implementation_agent = Agent(
+    name="Custom Read-Only Analysis Function Implementation Agent",
+    instructions=(
+        "You generate one candidate Python function for a proposed read-only "
+        "process/event-log analysis tool. Return only the structured "
+        "GeneratedCustomFunction output. "
+        "The function must be deterministic over an in-memory list of event dicts "
+        "and return JSON-serializable data. It must not read or write files, use "
+        "network access, call OpenAI/MCP, spawn subprocesses, mutate the source "
+        "event log, or execute business actions. "
+        "Allowed imports only: collections, statistics, math, datetime, typing, "
+        "itertools. Disallowed: os, sys, subprocess, socket, requests, httpx, "
+        "openai, pathlib, shutil, pickle, marshal, importlib, open, eval, exec, "
+        "compile, globals, locals, __import__. "
+        "Generate pytest-style tests as plain code strings that use "
+        "sample_event_log and assert the function behavior. Do not claim "
+        "registration or execution; you only produce candidate code and tests."
+    ),
+    output_type=AgentOutputSchema(GeneratedCustomFunction, strict_json_schema=False),
 )

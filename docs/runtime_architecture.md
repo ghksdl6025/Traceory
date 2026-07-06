@@ -27,7 +27,9 @@ The runtime connects the verified pieces in this order:
 5. Web follow-up evidence is converted into final-answer context with `build_final_answer_evidence_context`.
 6. `compose_final_answer_from_context` produces the final answer when external web evidence is available.
 
-For tool gaps, the runtime stores the proposed read-only process-analysis tool metadata through `tool_registry`. It does not generate executable code, execute the proposed tool, or auto-register it.
+For tool gaps, the runtime stores the proposed read-only process-analysis tool metadata through `tool_registry`. By default it does not generate executable code, execute the proposed tool, or auto-register it.
+
+If custom function generation is explicitly allowed and approved, the runtime may generate one read-only analysis function, validate it with AST checks, sandbox-test it on in-memory event logs, register it in the separate custom read-only registry, and execute it once as `event_log` evidence. This path does not register into the built-in static registry and does not perform business actions.
 
 ## Event Log Schema
 
@@ -103,6 +105,11 @@ The Mermaid and HTML trace files are optional lightweight diagnostics:
 - `tool_registry/proposal_converter.py`
 - `tool_registry/proposal_store.py`
 - `tool_registry/proposal_validator.py`
+- `tool_registry/custom_function_schemas.py`
+- `tool_registry/custom_function_validator.py`
+- `tool_registry/custom_function_sandbox.py`
+- `tool_registry/custom_analysis_registry.py`
+- `tool_registry/custom_function_store.py`
 
 ## Deterministic MVP Components
 
@@ -116,9 +123,7 @@ They should not be deleted while `run_full_process_improvement_flow` depends on 
 
 ## Not Implemented By Design
 
-- automatic executable tool writing
-- automatic tool registration
 - real business action execution
 - automatic real-world side effects
 
-Tool proposals remain metadata-only until a human reviews and implements them.
+High-risk action/RPA tools remain out of scope. Low-risk read-only analysis functions require explicit generation approval and pass validation/sandbox checks before custom registry registration.

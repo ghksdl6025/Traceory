@@ -14,6 +14,10 @@ from pi_schemas.multi_agent import (
     WebEvidenceRequest,
 )
 from tests.factories import make_process_analysis_tool_proposal_draft
+from tests.test_custom_function_validator import make_generated
+from tool_registry.process_analysis_registry import build_process_analysis_tool_registry
+from tool_registry.proposal_store import ToolProposalStore
+from tests.factories import make_backend_proposed_analysis_tool_spec
 
 
 def make_answer(
@@ -198,6 +202,45 @@ async def test_runtime_repairs_declared_web_evidence_contract(monkeypatch, tmp_p
 
 
 @pytest.mark.asyncio
+async def test_runtime_repairs_missing_external_evidence_contract(monkeypatch, tmp_path: Path):
+    initial = make_answer(
+        next_step=SupervisorNextStep.ANSWER_NOW,
+        final_answer_ready=False,
+        status="answered",
+    ).model_copy(update={"missing_items": ["External logistics evidence"]})
+    final = make_answer()
+
+    async def fake_flow(**kwargs):
+        return {"agentic_answer": initial}
+
+    def fake_followup(**kwargs):
+        assert kwargs["answer"].next_step == SupervisorNextStep.REQUEST_WEB_EVIDENCE
+        return FollowUpRouteResult(
+            handled=True,
+            route="request_web_evidence",
+            status="completed",
+            message="done",
+            metadata={},
+        )
+
+    async def fake_compose(context):
+        return final
+
+    monkeypatch.setattr(runtime, "run_full_process_improvement_flow", fake_flow)
+    monkeypatch.setattr(runtime, "handle_multi_agent_follow_up_route", fake_followup)
+    monkeypatch.setattr(runtime, "compose_final_answer_from_context", fake_compose)
+
+    result = await runtime.run_process_intelligence_runtime(
+        user_input="question",
+        proposal_store_path=tmp_path / "proposals.json",
+        web_evidence_provider=object(),
+    )
+
+    assert result.initial_answer.next_step == SupervisorNextStep.REQUEST_WEB_EVIDENCE
+    assert result.runtime_status == "answered_after_followup"
+
+
+@pytest.mark.asyncio
 async def test_web_evidence_without_provider_returns_pending(monkeypatch, tmp_path: Path):
     initial = make_answer(
         next_step=SupervisorNextStep.REQUEST_WEB_EVIDENCE,
@@ -268,6 +311,139 @@ async def test_store_tool_proposal_routes_without_execution(monkeypatch, tmp_pat
     assert result.runtime_status == "answered_after_followup"
     assert result.final_answer == initial
     assert "no tool was registered or executed" in result.notes[0]
+    assert result.custom_function_artifact is None
+    assert result.custom_execution_result is None
+
+
+@pytest.mark.asyncio
+async def test_runtime_default_does_not_generate_custom_function(monkeypatch, tmp_path: Path):
+    initial = make_answer(
+        next_step=SupervisorNextStep.STORE_TOOL_PROPOSAL,
+        final_answer_ready=False,
+        status="needs_tool_proposal",
+    )
+
+    async def fake_flow(**kwargs):
+        return {"agentic_answer": initial}
+
+    def fake_followup(**kwargs):
+        return FollowUpRouteResult(
+            handled=True,
+            route="store_tool_proposal",
+            status="stored",
+            message="stored",
+            metadata={"proposal_id": "proposal-1"},
+        )
+
+    async def fail_generate(request):
+        raise AssertionError("custom generation should be opt-in")
+
+    monkeypatch.setattr(runtime, "run_full_process_improvement_flow", fake_flow)
+    monkeypatch.setattr(runtime, "handle_multi_agent_follow_up_route", fake_followup)
+    monkeypatch.setattr(runtime, "generate_custom_function_implementation", fail_generate)
+
+    result = await runtime.run_process_intelligence_runtime(
+        user_input="question",
+        proposal_store_path=tmp_path / "proposals.json",
+    )
+
+    assert result.custom_function_artifact is None
+    assert result.custom_execution_result is None
+
+
+@pytest.mark.asyncio
+async def test_runtime_reject_path_generates_no_custom_code(monkeypatch, tmp_path: Path):
+    initial = make_answer(
+        next_step=SupervisorNextStep.STORE_TOOL_PROPOSAL,
+        final_answer_ready=False,
+        status="needs_tool_proposal",
+    )
+
+    async def fake_flow(**kwargs):
+        return {"agentic_answer": initial}
+
+    def fake_followup(**kwargs):
+        return FollowUpRouteResult(
+            handled=True,
+            route="store_tool_proposal",
+            status="stored",
+            message="stored",
+            metadata={"proposal_id": "proposal-1"},
+        )
+
+    async def fail_generate(request):
+        raise AssertionError("rejected custom generation should not call generator")
+
+    monkeypatch.setattr(runtime, "run_full_process_improvement_flow", fake_flow)
+    monkeypatch.setattr(runtime, "handle_multi_agent_follow_up_route", fake_followup)
+    monkeypatch.setattr(runtime, "generate_custom_function_implementation", fail_generate)
+
+    result = await runtime.run_process_intelligence_runtime(
+        user_input="question",
+        proposal_store_path=tmp_path / "proposals.json",
+        allow_custom_function_generation=True,
+        custom_function_generation_decision="reject",
+    )
+
+    assert result.custom_function_artifact is None
+    assert "rejected" in " ".join(result.notes)
+
+
+@pytest.mark.asyncio
+async def test_runtime_approve_registers_and_executes_custom_function(monkeypatch, tmp_path: Path):
+    proposal_store_path = tmp_path / "proposals.json"
+    stored = ToolProposalStore(proposal_store_path).submit_proposal(
+        make_backend_proposed_analysis_tool_spec(),
+        build_process_analysis_tool_registry(),
+    )
+    initial = make_answer(
+        next_step=SupervisorNextStep.STORE_TOOL_PROPOSAL,
+        final_answer_ready=False,
+        status="needs_tool_proposal",
+    )
+    final = make_answer(status="answered")
+
+    async def fake_flow(**kwargs):
+        return {"agentic_answer": initial}
+
+    def fake_followup(**kwargs):
+        return FollowUpRouteResult(
+            handled=True,
+            route="store_tool_proposal",
+            status="stored",
+            message="stored",
+            metadata={"proposal_id": stored.proposal_id},
+        )
+
+    async def fake_generate(request):
+        return make_generated(proposal_id=request.proposal_id)
+
+    async def fake_compose(context):
+        assert context.event_log_evidence["evidence_type"] == "event_log"
+        return final
+
+    monkeypatch.setattr(runtime, "run_full_process_improvement_flow", fake_flow)
+    monkeypatch.setattr(runtime, "handle_multi_agent_follow_up_route", fake_followup)
+    monkeypatch.setattr(runtime, "generate_custom_function_implementation", fake_generate)
+    monkeypatch.setattr(runtime, "compose_final_answer_from_context", fake_compose)
+
+    result = await runtime.run_process_intelligence_runtime(
+        user_input="question",
+        proposal_store_path=proposal_store_path,
+        allow_custom_function_generation=True,
+        custom_function_generation_decision="approve",
+        custom_function_artifact_root=tmp_path / "custom_functions",
+    )
+
+    activities = [event.activity for event in result.runtime_events]
+    assert result.custom_function_artifact is not None
+    assert result.custom_execution_result.executed_once is True
+    assert result.custom_execution_result.production_executed is False
+    assert result.custom_execution_result.business_action_executed is False
+    assert result.final_answer == final
+    assert "Custom read-only function registered" in activities
+    assert "Custom read-only function execution completed" in activities
+    assert "Final answer composer completed" in activities
 
 
 @pytest.mark.asyncio

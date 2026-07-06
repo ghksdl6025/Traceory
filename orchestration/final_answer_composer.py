@@ -24,6 +24,7 @@ def build_final_answer_prompt(
         "Rules:\n"
         "- Use only the provided context.\n"
         "- Keep event_log, process_documentation, and external_web evidence separate.\n"
+        "- Treat custom_execution_result evidence as event_log evidence only.\n"
         "- external_web evidence is contextual support only, not event-log proof.\n"
         "- Do not use raw provider_metadata.web_search_sources as curated evidence.\n"
         "- Do not claim that proposed actions were executed.\n"

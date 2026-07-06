@@ -131,6 +131,44 @@ def _handle_web_evidence_request(
     web_request = policy_result.web_evidence_request
 
     if not web_request.needs_web_evidence:
+        external_missing_items = [
+            item for item in answer.missing_items if "external" in item.lower()
+        ]
+        if external_missing_items:
+            search_request = ExternalWebSearchRequest(
+                query=external_missing_items[0],
+                objective=external_missing_items[0],
+                reason_internal_evidence_is_insufficient=(
+                    "The supervisor marked external evidence as missing."
+                ),
+                required_source_type="reputable external web source",
+                max_results=5,
+            )
+            if web_evidence_provider is None:
+                return FollowUpRouteResult(
+                    handled=True,
+                    route="request_web_evidence",
+                    status="pending",
+                    message="Web evidence was requested, but no web evidence provider was configured.",
+                    metadata={
+                        "search_objective": search_request.objective,
+                        "missing_items": answer.missing_items,
+                    },
+                )
+            result = web_evidence_provider.search(search_request)
+            return FollowUpRouteResult(
+                handled=True,
+                route="request_web_evidence",
+                status=result.status,
+                message=(
+                    "External web evidence was retrieved through the configured provider. "
+                    "Treat this as external_web evidence, not process evidence."
+                ),
+                metadata={
+                    "web_evidence_result": result.model_dump(mode="json"),
+                    "missing_items": answer.missing_items,
+                },
+            )
         return FollowUpRouteResult(
             handled=False,
             route="request_web_evidence",

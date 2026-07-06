@@ -14,6 +14,7 @@ from tests.factories import (
     make_process_result_with_tool_gap,
     make_supervisor_answer_store_tool_proposal,
 )
+from web_evidence.schemas import ExternalWebEvidenceItem, ExternalWebEvidenceResult
 
 
 def test_followup_route_stores_tool_proposal(tmp_path: Path):
@@ -91,6 +92,46 @@ def test_followup_route_reports_web_evidence_pending(tmp_path: Path):
     assert result.route == "request_web_evidence"
     assert result.status == "pending"
     assert "no web evidence provider was configured" in result.message
+
+
+def test_followup_route_uses_missing_external_item_as_web_request(tmp_path: Path):
+    class FakeProvider:
+        def search(self, request):
+            return ExternalWebEvidenceResult(
+                request=request,
+                items=[
+                    ExternalWebEvidenceItem(
+                        title="source",
+                        url="https://example.com",
+                        snippet="evidence",
+                        proof="supports external cause search",
+                    )
+                ],
+                provider_name="fake",
+                status="completed",
+            )
+
+    answer = MultiAgentDiagnosisAnswer(
+        status="needs_web_evidence",
+        summary="Need external evidence.",
+        confidence="medium",
+        execution_trace_id="trace-1",
+        next_step=SupervisorNextStep.REQUEST_WEB_EVIDENCE,
+        final_answer_ready=False,
+        missing_items=["External logistics delay evidence"],
+        specialist_outputs=SpecialistOutputs(
+            policy_retrieval=PolicyRetrievalResult(status="needs_clarification")
+        ),
+    )
+
+    result = handle_multi_agent_follow_up_route(
+        answer=answer,
+        proposal_store_path=tmp_path / "proposals.json",
+        web_evidence_provider=FakeProvider(),
+    )
+
+    assert result.status == "completed"
+    assert result.metadata["web_evidence_result"]["items"]
 
 
 def test_followup_route_skips_answer_now(tmp_path: Path):
