@@ -29,7 +29,7 @@ The runtime connects the verified pieces in this order:
 
 For tool gaps, the runtime stores the proposed read-only process-analysis tool metadata through `tool_registry`. By default it does not generate executable code, execute the proposed tool, or auto-register it.
 
-If custom function generation is explicitly allowed and approved, the runtime may generate one read-only analysis function, validate it with AST checks, sandbox-test it on in-memory event logs, register it in the separate custom read-only registry, and execute it once as `event_log` evidence. This path does not register into the built-in static registry and does not perform business actions.
+If custom function generation is explicitly allowed and approved, the runtime may generate one read-only analysis function, validate it with AST checks, sandbox-test it on in-memory event logs in a child process, register it in the separate custom read-only registry, and execute it once as `event_log` evidence in a child process. Timeout terminates the child process. This path does not register into the built-in static registry and does not perform business actions.
 
 ## Event Log Schema
 
@@ -127,3 +127,9 @@ They should not be deleted while `run_full_process_improvement_flow` depends on 
 - automatic real-world side effects
 
 High-risk action/RPA tools remain out of scope. Low-risk read-only analysis functions require explicit generation approval and pass validation/sandbox checks before custom registry registration.
+
+Generated custom functions are not allowed to use network, file IO,
+subprocesses, OpenAI, MCP, `eval`, `exec`, or unsafe imports. Windows memory
+quotas are not fully enforced by the local process sandbox; production should
+use a containerized or dedicated worker with OS-level resource and network
+controls.

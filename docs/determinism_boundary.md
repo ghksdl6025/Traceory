@@ -14,8 +14,14 @@ Semantic routing should come from agent structured outputs. Deterministic code i
 - sandbox restrictions
 - registry allowlists
 - timeout/output limits
+- process-isolated generated-code execution
 - runtime event logging and CSV export
 - no business-action execution checks
+
+These checks are intentionally deterministic and fail closed. They do not decide
+what the user means; they only decide whether generated code is safe enough to
+store, test, register in the custom read-only registry, or execute once as
+`event_log` evidence.
 
 ## MVP Deterministic Components Kept
 
@@ -33,9 +39,12 @@ Semantic routing should come from agent structured outputs. Deterministic code i
 - hardcoded business-action approvals outside explicit approval gates
 - hardcoded activity-specific analysis outside registered tools
 
+If a future feature needs to infer intent, it should be represented as agent
+structured output first, then enforced by deterministic contract/safety code.
+
 ## Phase 6C Custom Function Boundary
 
-Read-only custom analysis functions may be generated only after explicit approval. They are validated with AST checks, sandbox-tested on in-memory event logs, registered only in the separate custom read-only registry, and may be executed once as `event_log` evidence.
+Read-only custom analysis functions may be generated only after explicit approval. They are validated with AST checks, sandbox-tested on in-memory event logs in a child process, registered only in the separate custom read-only registry, and may be executed once as `event_log` evidence in a child process.
 
 They must not:
 
@@ -46,3 +55,10 @@ They must not:
 - register into the built-in static process-analysis registry
 
 High-risk RPA/action tools remain out of scope.
+
+The platform sandbox may use `multiprocessing` to terminate a child process on
+timeout. That is containment logic, not generated-tool behavior. On Windows,
+portable memory quotas are not fully enforced here; production hardening should
+move generated execution into a container or worker with network disabled,
+isolated filesystem namespace, and OS-level limits such as seccomp/AppArmor or
+the platform equivalent.

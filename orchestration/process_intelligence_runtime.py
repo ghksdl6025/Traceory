@@ -407,6 +407,12 @@ async def _handle_custom_function_lifecycle(
             parent_event_id=sandbox_started.event_id,
             proposal_id=proposal_id,
             output_summary=f"passed={sandbox_result.passed}",
+            metadata={
+                "timeout": sandbox_result.timed_out,
+                "duration_ms": sandbox_result.duration_ms,
+                "output_size_chars": sandbox_result.output_size_chars,
+                "error_summary": sandbox_result.error,
+            },
         )
         if not sandbox_result.passed:
             artifact = artifact_store.store(
@@ -433,12 +439,24 @@ async def _handle_custom_function_lifecycle(
                 output_schema=generated.output_schema,
             )
             registry = CustomAnalysisRegistry()
-            registry.register(
-                registration,
-                handler,
-                validation_report=validation_report,
-                sandbox_result=sandbox_result,
-            )
+            try:
+                registry.register(
+                    registration,
+                    handler,
+                    validation_report=validation_report,
+                    sandbox_result=sandbox_result,
+                )
+            except Exception as exc:
+                artifact = artifact_store.store(
+                    proposal_id=proposal_id,
+                    metadata=request.model_dump(mode="json"),
+                    generated=generated,
+                    validation_report=validation_report,
+                    sandbox_result=sandbox_result,
+                )
+                logger.failed("Custom read-only function registration failed", str(exc), parent_event_id=parent_event_id, proposal_id=proposal_id)
+                logger.completed("Custom function artifact stored", parent_event_id=parent_event_id, proposal_id=proposal_id)
+                return artifact, None
             logger.completed(
                 "Custom read-only function registered",
                 parent_event_id=parent_event_id,
@@ -454,6 +472,14 @@ async def _handle_custom_function_lifecycle(
                     evidence_type="event_log",
                 )
                 execution_result = registry.call_tool(registration.name, _current_event_log_records())
+                execution_result = execution_result.model_copy(
+                    update={
+                        "validation_status": validation_report.status,
+                        "sandbox_status": sandbox_result.status,
+                        "registration_status": registration.registration_status,
+                        "registered_readonly": registration.registered_readonly,
+                    }
+                )
                 if execution_result.executed_once:
                     logger.completed(
                         "Custom read-only function execution completed",
@@ -462,6 +488,12 @@ async def _handle_custom_function_lifecycle(
                         tool_name=registration.name,
                         evidence_type="event_log",
                         output_summary="executed_as_event_log_evidence",
+                        metadata={
+                            "timeout": execution_result.timed_out,
+                            "duration_ms": execution_result.duration_ms,
+                            "output_size_chars": execution_result.output_size_chars,
+                            "output_summary": execution_result.output_summary,
+                        },
                     )
                 else:
                     logger.failed(
@@ -470,6 +502,12 @@ async def _handle_custom_function_lifecycle(
                         parent_event_id=execution_started.event_id,
                         proposal_id=proposal_id,
                         tool_name=registration.name,
+                        metadata={
+                            "timeout": execution_result.timed_out,
+                            "duration_ms": execution_result.duration_ms,
+                            "output_size_chars": execution_result.output_size_chars,
+                            "error_summary": execution_result.error,
+                        },
                     )
         else:
             logger.skipped("Custom function registration skipped", parent_event_id=parent_event_id, proposal_id=proposal_id)

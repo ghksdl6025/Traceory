@@ -83,9 +83,13 @@ class CustomFunctionSandboxResult(BaseModel):
     status: CustomFunctionLifecycleStatus
     passed: bool
     test_results: list[dict[str, Any]] = Field(default_factory=list)
+    failed_tests: list[str] = Field(default_factory=list)
     output_preview: Any | None = None
+    output_summary: str | None = None
+    output_size_chars: int | None = None
     error: str | None = None
     duration_ms: int | None = None
+    timed_out: bool = False
 
 
 class RegisteredCustomAnalysisTool(BaseModel):
@@ -115,8 +119,16 @@ class CustomAnalysisExecutionResult(BaseModel):
     status: CustomFunctionLifecycleStatus
     execution_result: Any | None = None
     error: str | None = None
+    duration_ms: int | None = None
+    timed_out: bool = False
+    output_summary: str | None = None
+    output_size_chars: int | None = None
     executed_once: bool = False
     evidence_type: str = "event_log"
+    validation_status: CustomFunctionLifecycleStatus | None = None
+    sandbox_status: CustomFunctionLifecycleStatus | None = None
+    registration_status: CustomFunctionLifecycleStatus | None = None
+    registered_readonly: bool = True
     production_executed: bool = False
     business_action_executed: bool = False
 
@@ -131,4 +143,6 @@ class StoredCustomFunctionArtifact(BaseModel):
     sandbox_result_path: str | None = None
     registration_record_path: str | None = None
     execution_result_path: str | None = None
+    implementation_sha256: str | None = None
+    tests_sha256: str | None = None
     status: CustomFunctionLifecycleStatus

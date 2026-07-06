@@ -1,5 +1,6 @@
 from typing import Any, Callable
 
+from tool_registry.custom_function_sandbox import run_generated_function_isolated
 from tool_registry.custom_function_schemas import (
     CustomAnalysisExecutionResult,
     CustomFunctionLifecycleStatus,
@@ -35,6 +36,8 @@ class CustomAnalysisRegistry:
             raise ValueError("Custom tools must not mutate logs, use network, or write files.")
         if tool.name in self._tools:
             raise ValueError(f"Custom tool already registered: {tool.name}")
+        if not hasattr(handler, "generated"):
+            raise ValueError("Custom tools must be registered from generated function metadata.")
 
         self._tools[tool.name] = tool
         self._handlers[tool.name] = handler
@@ -52,6 +55,9 @@ class CustomAnalysisRegistry:
         self,
         name: str,
         event_log: list[dict[str, Any]],
+        *,
+        timeout_seconds: float = 10.0,
+        max_output_chars: int = 20_000,
     ) -> CustomAnalysisExecutionResult:
         if name not in self._tools or not self._tools[name].is_enabled:
             return CustomAnalysisExecutionResult(
@@ -60,23 +66,46 @@ class CustomAnalysisRegistry:
                 status=CustomFunctionLifecycleStatus.EXECUTION_FAILED,
                 error=f"Custom tool is not registered or is disabled: {name}",
             )
-        try:
-            result = self._handlers[name](event_log)
+        isolated_result = run_generated_function_isolated(
+            self._handlers[name].generated,
+            event_log=event_log,
+            run_tests=False,
+            timeout_seconds=timeout_seconds,
+            max_output_chars=max_output_chars,
+        )
+        if isolated_result["passed"]:
             self.audit_events.append({"activity": "executed_once", "tool_name": name})
             return CustomAnalysisExecutionResult(
                 proposal_id=self._tools[name].proposal_id,
                 tool_name=name,
                 status=CustomFunctionLifecycleStatus.EXECUTED_AS_EVENT_LOG_EVIDENCE,
-                execution_result=result,
+                execution_result=isolated_result["output"],
+                duration_ms=isolated_result["duration_ms"],
+                output_summary=isolated_result["output_summary"],
+                output_size_chars=isolated_result["output_size_chars"],
                 executed_once=True,
             )
-        except Exception as exc:
-            return CustomAnalysisExecutionResult(
-                proposal_id=self._tools[name].proposal_id,
-                tool_name=name,
-                status=CustomFunctionLifecycleStatus.EXECUTION_FAILED,
-                error=str(exc),
-            )
+        self.audit_events.append(
+            {
+                "activity": "execution_failed",
+                "tool_name": name,
+                "status": "failed",
+                "duration_ms": isolated_result["duration_ms"],
+                "timed_out": isolated_result["timed_out"],
+                "error": isolated_result["error"],
+                "output_summary": isolated_result["output_summary"],
+            }
+        )
+        return CustomAnalysisExecutionResult(
+            proposal_id=self._tools[name].proposal_id,
+            tool_name=name,
+            status=CustomFunctionLifecycleStatus.EXECUTION_FAILED,
+            error=isolated_result["error"],
+            duration_ms=isolated_result["duration_ms"],
+            timed_out=isolated_result["timed_out"],
+            output_summary=isolated_result["output_summary"],
+            output_size_chars=isolated_result["output_size_chars"],
+        )
 
     def disable(self, name: str) -> None:
         tool = self.get_spec(name)
