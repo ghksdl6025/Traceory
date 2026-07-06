@@ -116,6 +116,22 @@ python scripts/export_runtime_event_log.py
 
 Legacy entrypoint event-log scripts are archived under `examples/legacy/entrypoint_event_log/`.
 
+## Golden Runtime Evaluation
+
+Release-stabilization scenarios are defined in:
+
+```text
+evals/runtime_golden_scenarios.json
+```
+
+Run them with:
+
+```bash
+.venv\Scripts\python.exe scripts/run_runtime_golden_eval.py --export-dir logs/evals
+```
+
+OpenAI web evidence scenarios are skipped unless `--include-openai-web` is set.
+
 ## Current User-Facing Scripts
 
 Current scripts are:
@@ -123,6 +139,8 @@ Current scripts are:
 - `scripts/demo_process_intelligence_runtime.py`
 - `scripts/interactive_process_intelligence_runtime.py`
 - `scripts/export_runtime_event_log.py`
+- `scripts/visualize_runtime_event_log_pm4py.py`
+- `scripts/run_runtime_golden_eval.py`
 - `scripts/list_process_analysis_tools.py`
 - `scripts/demo_tool_proposal_flow.py`
 

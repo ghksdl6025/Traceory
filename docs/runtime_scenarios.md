@@ -92,6 +92,31 @@ python scripts/visualize_runtime_event_log_pm4py.py
 `visualize_runtime_event_log_pm4py.py` writes DFG and variant images under `logs/runtime_event_log_visualizations/`.
 Runtime trace visualization is generated automatically when the runtime demo is run with `--export-trace-dir`.
 
+## Golden Evaluation
+
+Golden scenario definitions live in:
+
+```text
+evals/runtime_golden_scenarios.json
+```
+
+Run the release-stabilization eval without OpenAI web:
+
+```bash
+.venv\Scripts\python.exe scripts/run_runtime_golden_eval.py --export-dir logs/evals
+```
+
+Run OpenAI web scenarios explicitly:
+
+```bash
+.venv\Scripts\python.exe scripts/run_runtime_golden_eval.py --include-openai-web --export-dir logs/evals
+```
+
+Live LLM custom-function generation scenarios are opt-in with
+`--include-live-llm`.
+
+See `docs/evaluation_guide.md` for output files and one-scenario runs.
+
 Legacy entrypoint event-log scripts live under:
 
 ```text

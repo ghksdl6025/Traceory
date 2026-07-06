@@ -111,6 +111,28 @@ python scripts/visualize_runtime_event_log_pm4py.py
 
 This merges `logs/runtime_traces/*/runtime_events.csv` into `logs/runtime_event_log.csv`.
 
+## Golden Runtime Evaluation
+
+Start the MCP server, then run the release-stabilization scenarios:
+
+```bash
+.venv\Scripts\python.exe -m mcp_server.process_mining_server
+.venv\Scripts\python.exe scripts/run_runtime_golden_eval.py --export-dir logs/evals
+```
+
+OpenAI web evidence scenarios are opt-in:
+
+```bash
+.venv\Scripts\python.exe scripts/run_runtime_golden_eval.py --include-openai-web --export-dir logs/evals
+```
+
+Live LLM custom-function generation scenarios are also opt-in with
+`--include-live-llm`.
+
+Outputs include `eval_summary.json`, `eval_summary.csv`, per-scenario
+`result.json`, runtime event CSVs, and PM4Py visualization files. See
+`docs/evaluation_guide.md`.
+
 ## Controlled Process-Analysis Tools
 
 The controlled tool registry is implemented in `tool_registry/`. It currently registers read-only process-analysis tools backed by `tools/event_log_tools.py`:
@@ -144,6 +166,7 @@ Generated files live under `logs/` and are ignored by git. They include JSONL tr
 
 - `docs/runtime_architecture.md`
 - `docs/runtime_scenarios.md`
+- `docs/evaluation_guide.md`
 
 ## Legacy Baseline
 
