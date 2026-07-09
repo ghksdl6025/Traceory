@@ -1,10 +1,13 @@
 from pathlib import Path
 import inspect
+import sys
 
 import pytest
 
 import orchestration.process_intelligence_runtime as runtime
+import scripts.export_runtime_event_log as export_cli
 import scripts.interactive_process_intelligence_runtime as cli
+import scripts.visualize_runtime_event_log_pm4py as visualize_cli
 from orchestration.process_intelligence_runtime import (
     ApprovalDecisionPrompt,
     CustomFunctionGenerationDecisionPrompt,
@@ -122,3 +125,35 @@ def test_invalid_interactive_decision_defaults_to_skip():
 
 def test_core_runtime_does_not_call_input():
     assert "input(" not in inspect.getsource(runtime.run_process_intelligence_runtime)
+
+
+def test_interactive_cli_help_exits_without_prompt(monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["interactive_process_intelligence_runtime.py", "--help"])
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+
+    assert exc.value.code == 0
+    assert "Interactive Process Intelligence runtime CLI" in capsys.readouterr().out
+
+
+def test_export_runtime_event_log_help_exits_without_export(monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["export_runtime_event_log.py", "--help"])
+    monkeypatch.setattr(export_cli, "export_runtime_event_log", lambda: pytest.fail("export ran"))
+
+    with pytest.raises(SystemExit) as exc:
+        export_cli.main()
+
+    assert exc.value.code == 0
+    assert "Merge runtime trace CSV files" in capsys.readouterr().out
+
+
+def test_visualize_runtime_event_log_help_exits_without_visualization(monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["visualize_runtime_event_log_pm4py.py", "--help"])
+    monkeypatch.setattr(visualize_cli, "analyze_event_log_summary", lambda _path: pytest.fail("visualization ran"))
+
+    with pytest.raises(SystemExit) as exc:
+        visualize_cli.main()
+
+    assert exc.value.code == 0
+    assert "Create PM4Py runtime event-log visualizations" in capsys.readouterr().out

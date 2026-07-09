@@ -55,6 +55,16 @@ def test_agent_draft_converts_to_backend_proposal_spec():
     assert spec.test_cases[0].input == {"activity": "Approve Order"}
 
 
+def test_agent_draft_title_name_converts_to_backend_snake_case():
+    draft = make_process_analysis_tool_proposal_draft().model_copy(
+        update={"name": "Case Loop and Pre-Milestone Rework Analyzer"}
+    )
+
+    spec = convert_tool_proposal_draft_to_spec(draft)
+
+    assert spec.name == "case_loop_and_pre_milestone_rework_analyzer"
+
+
 @pytest.mark.parametrize(
     ("update", "field"),
     [
@@ -210,4 +220,3 @@ def test_agent_generated_tool_proposal_is_not_stored_without_draft(tmp_path):
 
     assert result["stored"] is False
     assert "proposed_tool_draft" in result["reason"]
-

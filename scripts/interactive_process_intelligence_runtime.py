@@ -1,3 +1,4 @@
+import argparse
 import asyncio
 import json
 from pathlib import Path
@@ -166,6 +167,9 @@ def _web_item_count(metadata: dict) -> int:
 
 
 def main() -> None:
+    argparse.ArgumentParser(
+        description="Interactive Process Intelligence runtime CLI."
+    ).parse_args()
     asyncio.run(run_interactive())
 
 

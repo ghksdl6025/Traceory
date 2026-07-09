@@ -1,3 +1,4 @@
+import argparse
 from pathlib import Path
 import sys
 
@@ -14,7 +15,11 @@ EVENT_LOG_PATH = Path("logs/runtime_event_log.csv")
 OUTPUT_DIR = Path("logs/runtime_event_log_visualizations")
 
 
-if __name__ == "__main__":
+def main() -> None:
+    argparse.ArgumentParser(
+        description="Create PM4Py runtime event-log visualizations."
+    ).parse_args()
+
     if not EVENT_LOG_PATH.exists():
         raise SystemExit("Run first: python scripts/export_runtime_event_log.py")
 
@@ -30,3 +35,7 @@ if __name__ == "__main__":
     )
     for path in files.values():
         print(f"Saved visualization to: {path}")
+
+
+if __name__ == "__main__":
+    main()

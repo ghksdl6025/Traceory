@@ -1,3 +1,4 @@
+import re
 from typing import Any
 
 from pi_schemas.multi_agent import ProcessAnalysisToolProposalDraft
@@ -34,6 +35,12 @@ def _deduplicate_strings(values: list[str]) -> list[str]:
         result.append(value)
 
     return result
+
+
+def _snake_case_tool_name(value: str) -> str:
+    name = re.sub(r"[^a-zA-Z0-9]+", "_", value).strip("_").lower()
+    name = re.sub(r"_+", "_", name)
+    return name or "proposed_process_analysis_tool"
 
 
 def convert_tool_proposal_draft_to_spec(
@@ -83,7 +90,7 @@ def convert_tool_proposal_draft_to_spec(
     ]
 
     return ProposedAnalysisToolSpec(
-        name=draft.name,
+        name=_snake_case_tool_name(draft.name),
         description=draft.description,
         rationale=draft.rationale,
         input_schema={

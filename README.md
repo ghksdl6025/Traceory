@@ -6,6 +6,22 @@ This is a Process Improvement Agent / Process Intelligence backend prototype. It
 
 The system proposes and simulates actions only. It does not perform real business execution.
 
+## Project At A Glance
+
+- What it is: an MCP-backed, multi-agent Process Intelligence runtime for evidence-grounded process improvement.
+- Canonical commands: run the MCP server, run `scripts/demo_process_intelligence_runtime.py`, run `scripts/run_runtime_golden_eval.py`, export/visualize runtime event logs.
+- Supported scenarios: `process_only`, `web_followup`, `tool_gap`, approved read-only custom function generation, and `action_approval`.
+- Safety boundary: no real business execution; approvals gate simulation; custom functions are read-only, validated, sandboxed, and separated from built-in tools.
+- Current validation: `123 passed, 1 skipped`; default non-live golden eval passes.
+
+Portfolio/interview docs:
+
+- `docs/portfolio_narrative.md`
+- `docs/demo_script.md`
+- `docs/architecture_overview.md`
+- `docs/evaluation_guide.md`
+- `docs/production_readiness_backlog.md`
+
 ## Current Architecture
 
 - The canonical runtime collects MCP-backed process evidence, runs specialist agents, supervises the answer, handles follow-up routes, checks governance, requests approval when needed, and simulates execution.
@@ -25,7 +41,7 @@ The system proposes and simulates actions only. It does not perform real busines
 - `tool_registry/`: controlled registry and safe proposal metadata for backend process-analysis tools.
 - `scripts/`: current runtime demos, export, visualization, and registry utilities.
 - `docs/`: architecture, runtime scenarios, determinism boundary, and evaluation notes.
-- `tests/`: unit/offline tests plus opt-in MCP integration tests.
+- `tests/`: unit/offline tests for runtime, registry, safety, and visualization behavior.
 - `data/`: sample event log and process policy data.
 
 ## Setup
@@ -44,23 +60,11 @@ source .venv/bin/activate
 
 ## Running Tests
 
-Default unit/offline tests:
-
 ```bash
 python -m pytest
 ```
 
-MCP integration tests:
-
-```bash
-RUN_MCP_INTEGRATION=1 python -m pytest
-```
-
-On Windows PowerShell:
-
-```powershell
-$env:RUN_MCP_INTEGRATION="1"; python -m pytest
-```
+Live MCP behavior is covered by the runtime demo and golden evaluation commands below.
 
 ## Running The MCP Server
 
@@ -148,6 +152,10 @@ Generated files live under `logs/` and are ignored by git. They include JSONL tr
 
 ## Runtime Docs
 
+- `docs/portfolio_narrative.md`
+- `docs/demo_script.md`
+- `docs/architecture_overview.md`
 - `docs/runtime_architecture.md`
 - `docs/runtime_scenarios.md`
 - `docs/evaluation_guide.md`
+- `docs/production_readiness_backlog.md`
