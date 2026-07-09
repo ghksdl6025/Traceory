@@ -141,7 +141,12 @@ async def run_process_intelligence_runtime(
             metadata=_flow_metadata(initial_flow_result),
         )
         _log_mcp_evidence(logger, initial_flow_result, flow_started.event_id)
-        initial_answer = _enforce_followup_contract(_extract_initial_answer(initial_flow_result))
+        initial_answer = _enforce_followup_contract(
+            _suppress_unrequested_action(
+                _extract_initial_answer(initial_flow_result),
+                user_input=user_input,
+            )
+        )
         logger.completed(
             "Initial answer extracted",
             parent_event_id=flow_started.event_id,
@@ -929,6 +934,47 @@ def _enforce_followup_contract(answer: MultiAgentDiagnosisAnswer) -> MultiAgentD
             }
         )
     return answer
+
+
+def _suppress_unrequested_action(
+    answer: MultiAgentDiagnosisAnswer,
+    *,
+    user_input: str,
+) -> MultiAgentDiagnosisAnswer:
+    if answer.proposed_action is None:
+        return answer
+
+    if _user_requested_action(user_input):
+        return answer
+
+    return answer.model_copy(
+        update={
+            "status": "answered",
+            "proposed_action": None,
+            "risk_assessment": None,
+            "next_step": SupervisorNextStep.ANSWER_NOW,
+            "final_answer_ready": True,
+        }
+    )
+
+
+def _user_requested_action(user_input: str) -> bool:
+    text = user_input.lower()
+    return any(
+        phrase in text
+        for phrase in [
+            "action",
+            "apply",
+            "approve",
+            "trigger",
+            "execute",
+            "notify",
+            "task",
+            "ticket",
+            "remediation",
+            "before applying",
+        ]
+    )
 
 
 def _approval_request_from_flow(flow_result: dict[str, Any]) -> ApprovalRequest | None:

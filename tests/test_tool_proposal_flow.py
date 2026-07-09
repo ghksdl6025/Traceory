@@ -1,10 +1,5 @@
-import json
-import subprocess
-import sys
-
 import pytest
 
-from scripts.demo_tool_proposal_flow import run_demo_tool_proposal_flow
 from orchestration.followup_routes import handle_multi_agent_follow_up_route
 from pi_schemas.multi_agent import ProcessAnalysisResult, ToolGapAssessment
 from tests.factories import (
@@ -216,42 +211,3 @@ def test_agent_generated_tool_proposal_is_not_stored_without_draft(tmp_path):
     assert result["stored"] is False
     assert "proposed_tool_draft" in result["reason"]
 
-
-def test_demo_tool_proposal_flow_output(tmp_path):
-    result = run_demo_tool_proposal_flow(
-        store_path=tmp_path / "tool_proposals.json"
-    )
-    draft = result["tool_spec_draft"]
-
-    assert result["proposal_status"] == "approved"
-    assert result["validation_report"]["is_valid"] is True
-    assert result["review_count"] == 1
-    assert draft["tool_spec"]["name"] == "detect_rework_loops"
-    assert draft["tool_spec"]["is_enabled"] is False
-    assert draft["handler_required"] is True
-    assert draft["registration_allowed"] is False
-    assert "does not execute proposed code" in result["safety_note"]
-
-
-def test_demo_tool_proposal_flow_script_json_output(tmp_path):
-    store_path = tmp_path / "tool_proposals.json"
-
-    completed = subprocess.run(
-        [
-            sys.executable,
-            "scripts/demo_tool_proposal_flow.py",
-            "--store-path",
-            str(store_path),
-            "--reset",
-            "--json",
-        ],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-
-    result = json.loads(completed.stdout)
-
-    assert result["proposal_status"] == "approved"
-    assert result["validation_report"]["is_valid"] is True
-    assert result["tool_spec_draft"]["tool_spec"]["is_enabled"] is False

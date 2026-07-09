@@ -271,7 +271,7 @@ async def process_analyst_node(state: MultiAgentState) -> Dict[str, Any]:
             status="completed",
             input_summary=state["user_input"],
             output_summary=result.waiting_time_summary,
-            tools_used=["average_waiting_times_from_stage7_evidence"]
+            tools_used=["average_waiting_times_from_collected_evidence"]
         )
     }
 
@@ -326,7 +326,7 @@ async def policy_rag_node(state: MultiAgentState) -> Dict[str, Any]:
             status="completed",
             input_summary=state["user_input"],
             output_summary=result.relevant_policy or result.status,
-            tools_used=["documentation_evidence_from_stage7_evidence"]
+            tools_used=["documentation_evidence_from_collected_evidence"]
         )
     }
 

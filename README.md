@@ -8,9 +8,7 @@ The system proposes and simulates actions only. It does not perform real busines
 
 ## Current Architecture
 
-- Entrypoint router decides whether a question goes to a specialist, the main process improvement flow, or clarification.
-- Specialist-only routing handles narrow policy, risk, action, or process questions.
-- The main process improvement flow collects evidence, runs specialist agents, supervises the answer, checks governance, requests approval when needed, and simulates execution.
+- The canonical runtime collects MCP-backed process evidence, runs specialist agents, supervises the answer, handles follow-up routes, checks governance, requests approval when needed, and simulates execution.
 - MCP separates evidence/tool access from orchestration.
 - Policy/RAG retrieval reads local process documentation.
 - Approval and execution-like behavior are audited and simulation-only.
@@ -18,17 +16,15 @@ The system proposes and simulates actions only. It does not perform real busines
 
 ## Repository Structure
 
-- `orchestration/`: current process improvement flow, routing, tracing, approval, and event-log conversion.
-- `pi_agents/`: current entry router, specialist, and main flow agents.
+- `orchestration/`: current runtime, process improvement flow, tracing, approval, follow-up, and visualization.
+- `pi_agents/`: current main flow agents.
 - `pi_schemas/`: current Pydantic schemas.
 - `mcp_client/`: thin async MCP client wrapper.
 - `mcp_server/`: stable MCP tool server.
 - `tools/`: local process-mining and RAG implementation logic.
 - `tool_registry/`: controlled registry and safe proposal metadata for backend process-analysis tools.
 - `scripts/`: current runtime demos, export, visualization, and registry utilities.
-- `legacy/single_agent/`: preserved single-agent baseline/reference path.
-- `examples/`: legacy and manual example scripts.
-- `docs/`: architecture, runtime scenarios, and backend extension notes.
+- `docs/`: architecture, runtime scenarios, determinism boundary, and evaluation notes.
 - `tests/`: unit/offline tests plus opt-in MCP integration tests.
 - `data/`: sample event log and process policy data.
 
@@ -99,9 +95,6 @@ python scripts/interactive_process_intelligence_runtime.py
 
 In interactive mode, type the question in the terminal. The CLI asks before using OpenAI web evidence, before generating read-only custom analysis code, and before simulation-only action execution. Core runtime code remains non-interactive.
 
-Older router/specialist and partial-flow diagnostics live under
-`examples/legacy/diagnostics/`.
-
 ## Runtime Event Log Export
 
 ```bash
@@ -149,15 +142,6 @@ python scripts/list_process_analysis_tools.py
 python scripts/list_process_analysis_tools.py --json
 ```
 
-## Tool Proposal Demo
-
-The safe proposal flow validates, stores, reviews, and exports a disabled `ToolSpec` draft. It does not execute proposed code, create a handler, or register the proposed tool automatically.
-
-```bash
-python scripts/demo_tool_proposal_flow.py
-python scripts/demo_tool_proposal_flow.py --json
-```
-
 ## Generated Artifacts
 
 Generated files live under `logs/` and are ignored by git. They include JSONL traces, CSV event logs, activity summaries, and PNG visualizations.
@@ -167,7 +151,3 @@ Generated files live under `logs/` and are ignored by git. They include JSONL tr
 - `docs/runtime_architecture.md`
 - `docs/runtime_scenarios.md`
 - `docs/evaluation_guide.md`
-
-## Legacy Baseline
-
-The legacy single-agent baseline lives under `legacy/single_agent/`. It is preserved for reference and regression only. New code should use the current process improvement architecture.

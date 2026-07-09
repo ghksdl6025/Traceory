@@ -1,4 +1,4 @@
-from typing import List, Literal, Optional
+from typing import Literal
 
 from pydantic import BaseModel
 
@@ -14,12 +14,3 @@ class EvidenceItem(BaseModel):
     value: str
     interpretation: str
 
-
-class ProcessDiagnosisAnswer(BaseModel):
-    status: Literal["answered", "needs_clarification"]
-    summary: str
-    main_finding: str
-    evidence: List[EvidenceItem]
-    recommended_next_check: str
-    clarification_question: Optional[str] = None
-    confidence: Literal["low", "medium", "high"]

@@ -3,6 +3,7 @@ from pathlib import Path
 import pytest
 
 from orchestration.followup_routes import FollowUpRouteResult
+from orchestration.action_governance import enforce_governance_and_consistency
 import orchestration.process_intelligence_runtime as runtime
 from pi_schemas.multi_agent import (
     ActionProposal,
@@ -70,6 +71,29 @@ def make_action_answer(
     )
 
 
+def test_governance_corrects_approval_sla_overstatement():
+    answer = make_answer().model_copy(
+        update={
+            "summary": (
+                "Yes, the approval-related flow looks slow. "
+                "This is above the documented 24-hour approval SLA, but the event-log "
+                "evidence shows 19.0 hours into approval."
+            ),
+            "process_finding": (
+                "Bottleneck transition: Create Order -> Approve Order at 19.0h. "
+                "Approve Order -> Ship Goods is 39.0h."
+            ),
+            "policy_finding": "Orders should normally be approved within 24 hours after creation.",
+        }
+    )
+
+    corrected = enforce_governance_and_consistency(answer)
+
+    assert corrected.summary.startswith("No, the approval step itself does not exceed")
+    assert "19.0h" in corrected.summary
+    assert "24h approval target" in corrected.summary
+
+
 @pytest.mark.asyncio
 async def test_answer_now_returns_without_followup(monkeypatch, tmp_path: Path):
     answer = make_answer()
@@ -121,6 +145,29 @@ async def test_runtime_normalizes_action_answer_to_approval_pending(monkeypatch,
     assert result.initial_answer.next_step == SupervisorNextStep.REQUEST_HUMAN_APPROVAL
     assert "Approval requested" in activities
     assert "Approval pending" in activities
+
+
+@pytest.mark.asyncio
+async def test_runtime_suppresses_unrequested_action_proposal(monkeypatch, tmp_path: Path):
+    answer = make_action_answer()
+
+    async def fake_flow(**kwargs):
+        return {"agentic_answer": answer}
+
+    monkeypatch.setattr(runtime, "run_full_process_improvement_flow", fake_flow)
+
+    result = await runtime.run_process_intelligence_runtime(
+        user_input="is the approval step taking too long?",
+        proposal_store_path=tmp_path / "proposals.json",
+        approval_log_path=tmp_path / "approvals.jsonl",
+        action_execution_log_path=tmp_path / "executions.jsonl",
+    )
+
+    assert result.runtime_status == "answered_without_followup"
+    assert result.initial_answer.proposed_action is None
+    assert result.initial_answer.risk_assessment is None
+    assert result.approval_required is False
+    assert result.business_action_executed is False
 
 
 @pytest.mark.asyncio

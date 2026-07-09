@@ -135,6 +135,66 @@ def enforce_basic_sla_wording_consistency(
     return answer
 
 
+def extract_approval_waiting_hours(text: str) -> Optional[float]:
+    patterns = [
+        r"create order\s*->\s*approve order[^\d]*(\d+(?:\.\d+)?)\s*h",
+        r"(\d+(?:\.\d+)?)\s*hours?\s+before approval",
+        r"(\d+(?:\.\d+)?)\s*hours?\s+waiting into approval",
+        r"(\d+(?:\.\d+)?)\s*hours?\s+into approval",
+        r"pre-approval waiting[^\d]*(\d+(?:\.\d+)?)\s*hours?",
+    ]
+    for pattern in patterns:
+        match = re.search(pattern, text, flags=re.IGNORECASE)
+        if match:
+            return float(match.group(1))
+    return None
+
+
+def extract_approval_sla_hours(text: str) -> Optional[float]:
+    patterns = [
+        r"(?:approved within|approval should happen within)\s+(\d+(?:\.\d+)?)\s*hours?",
+        r"(\d+(?:\.\d+)?)\s*-\s*hour approval sla",
+    ]
+    for pattern in patterns:
+        match = re.search(pattern, text, flags=re.IGNORECASE)
+        if match:
+            return float(match.group(1))
+    return None
+
+
+def enforce_approval_sla_consistency(
+    answer: MultiAgentDiagnosisAnswer,
+) -> MultiAgentDiagnosisAnswer:
+    summary = answer.summary or ""
+    combined = " ".join(
+        [
+            summary,
+            answer.process_finding or "",
+            answer.policy_finding or "",
+        ]
+    )
+
+    approval_wait = extract_approval_waiting_hours(combined)
+    approval_sla = extract_approval_sla_hours(combined)
+
+    if approval_wait is None or approval_sla is None or approval_wait > approval_sla:
+        return answer
+
+    summary_lower = summary.lower()
+    if "approval" not in summary_lower or not (
+        "too long" in summary_lower or "slow" in summary_lower
+    ):
+        return answer
+
+    corrected_summary = (
+        f"No, the approval step itself does not exceed the documented SLA: "
+        f"Create Order -> Approve Order averages {approval_wait:.1f}h, "
+        f"which is within the {approval_sla:.0f}h approval target. "
+        "The larger bottleneck is after approval, in the Approve Order -> Ship Goods transition."
+    )
+    return _model_copy(answer, {"summary": corrected_summary})
+
+
 def enforce_governance_and_consistency(
     answer: MultiAgentDiagnosisAnswer,
 ) -> MultiAgentDiagnosisAnswer:
@@ -144,5 +204,6 @@ def enforce_governance_and_consistency(
 
     answer = enforce_action_approval_consistency(answer)
     answer = enforce_basic_sla_wording_consistency(answer)
+    answer = enforce_approval_sla_consistency(answer)
 
     return answer

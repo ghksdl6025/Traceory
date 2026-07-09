@@ -153,7 +153,6 @@ class OpenAIWebEvidenceProvider:
 
             proof = (
                 raw_item.get("proof")
-                or raw_item.get("provenance")
                 or "OpenAI web search returned this item as relevant exteranal evidence."
             )
 

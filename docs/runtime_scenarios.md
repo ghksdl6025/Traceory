@@ -63,22 +63,6 @@ Approve simulation-only action? [approve/reject/skip]: approve
 
 Interactive mode uses runtime decision callbacks. The core runtime does not call `input()` directly.
 
-## Diagnostic Scripts
-
-The current diagnostic script kept under `scripts/` is:
-
-- `scripts/demo_tool_proposal_flow.py`: safe proposal validation/store/review/export diagnostic.
-
-Older partial-flow diagnostics were archived under:
-
-```text
-examples/legacy/diagnostics/
-```
-
-Diagnostics should not own reusable business logic. Core code should live under
-`orchestration`, `tool_registry`, `web_evidence`, `pi_agents`, `pi_schemas`, or
-`tools`.
-
 ## Visualization Scripts
 
 These are thin wrappers around `orchestration.event_log_visualization`:
@@ -117,13 +101,6 @@ Live LLM custom-function generation scenarios are opt-in with
 
 See `docs/evaluation_guide.md` for output files and one-scenario runs.
 
-Legacy entrypoint event-log scripts live under:
-
-```text
-examples/legacy/entrypoint_event_log/
-```
-
 ## Future Work
 
 - possible removal of Mermaid/HTML runtime trace files after PM4Py views are sufficient
-- possible archival of low-level demos after equivalent runtime scenarios exist

@@ -14,8 +14,6 @@ The canonical product demo is:
 python scripts/demo_process_intelligence_runtime.py --scenario process_only --export-trace-dir logs/runtime_traces
 ```
 
-The older entrypoint demo remains useful for router/specialist diagnostics, but it is no longer the top-level runtime demo.
-
 ## Runtime Path
 
 The runtime connects the verified pieces in this order:

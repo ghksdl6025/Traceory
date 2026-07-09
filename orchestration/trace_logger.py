@@ -8,7 +8,6 @@ from typing import Any, Dict, List, Optional
 
 TRACE_DIR = Path("logs")
 TRACE_PATH = TRACE_DIR / "multi_agent_traces.jsonl"
-ENTRYPOINT_TRACE_PATH = TRACE_DIR / "process_improvement_entrypoint_runs.jsonl"
 
 def to_jsonable(obj: Any) -> Any:
     """Convert Pydantic models and agent SDK objects into JSON-friendly data."""
@@ -87,29 +86,3 @@ def log_multi_agent_run(
 
     append_jsonl(record, path=path)
 
-def log_entrypoint_run(
-    entry_trace_id: str,
-    user_input: str,
-    route_decision: Any,
-    routed_result: Dict[str, Any],
-    started_at: str,
-    route_decided_at: str,
-    route_execution_started_at: str,
-    completed_at: str,
-    path: Path = ENTRYPOINT_TRACE_PATH,
-) -> None:
-    """Log one top-level entrypoint run, including route and routed result."""
-    record = {
-        "timestamp": utc_now_iso(),
-        "event_type": "process_improvement_entrypoint_run",
-        "entry_trace_id": entry_trace_id,
-        "user_input": user_input,
-        "started_at": started_at,
-        "route_decided_at": route_decided_at,
-        "route_execution_started_at": route_execution_started_at,
-        "completed_at": completed_at,
-        "route_decision": to_jsonable(route_decision),
-        "routed_result": to_jsonable(routed_result),
-    }
-
-    append_jsonl(record, path=path)
