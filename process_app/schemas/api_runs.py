@@ -1,6 +1,20 @@
 from typing import Any
+from typing import Literal
 
 from pydantic import BaseModel, Field
+
+
+RunLifecycleStatus = Literal["queued", "running", "completed", "failed"]
+
+
+class RunArtifact(BaseModel):
+    name: str
+    path: str
+
+
+class RunError(BaseModel):
+    error_type: str | None = None
+    message: str
 
 
 class RunRecord(BaseModel):
@@ -8,11 +22,23 @@ class RunRecord(BaseModel):
     log_id: str
     question: str
     options: dict[str, Any] = Field(default_factory=dict)
-    status: str
+    lifecycle_status: RunLifecycleStatus
     created_at: str
+    started_at: str | None = None
+    completed_at: str | None = None
     updated_at: str
-    result: dict[str, Any] | None = None
-    error: str | None = None
+    duration_ms: int | None = None
+    error: RunError | None = None
+
+
+class RunResultResponse(RunRecord):
+    runtime_status: str | None = None
+    answer: str | None = None
+    requires_approval: bool = False
+    has_tool_proposal: bool = False
+    approval_id: str | None = None
+    tool_proposal_id: str | None = None
+    artifacts: list[RunArtifact] = Field(default_factory=list)
 
 
 class RunEventsResponse(BaseModel):
@@ -24,4 +50,4 @@ class RunEventsResponse(BaseModel):
 class RunArtifactsResponse(BaseModel):
     run_id: str
     status: str
-    artifacts: dict[str, str] = Field(default_factory=dict)
+    artifacts: list[RunArtifact] = Field(default_factory=list)

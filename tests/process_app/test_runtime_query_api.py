@@ -56,13 +56,15 @@ def test_runtime_query_api_uses_runtime_service(tmp_path, monkeypatch):
     assert response.status_code == 200
     payload = response.json()
     assert payload["run_id"]
-    assert payload["status"] == "answered_without_followup"
+    assert payload["lifecycle_status"] == "completed"
+    assert payload["runtime_status"] == "answered_without_followup"
     assert payload["answer"] == "Approval is within SLA."
     assert runtime_calls["event_log_path"] == tmp_path / "uploads" / Path(upload["stored_path"]).name
 
     run_response = client.get(f"/api/runs/{payload['run_id']}")
     assert run_response.status_code == 200
-    assert run_response.json()["status"] == "answered_without_followup"
+    assert run_response.json()["lifecycle_status"] == "completed"
+    assert run_response.json()["answer"] == "Approval is within SLA."
 
     events_response = client.get(f"/api/runs/{payload['run_id']}/events")
     assert events_response.status_code == 200
@@ -70,4 +72,4 @@ def test_runtime_query_api_uses_runtime_service(tmp_path, monkeypatch):
 
     artifacts_response = client.get(f"/api/runs/{payload['run_id']}/artifacts")
     assert artifacts_response.status_code == 200
-    assert "csv" in artifacts_response.json()["artifacts"]
+    assert artifacts_response.json()["artifacts"][0]["name"] == "csv"
