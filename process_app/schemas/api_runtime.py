@@ -1,11 +1,14 @@
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
+
+from process_app.schemas.api_runs import RunArtifact
 
 
 class RuntimeQueryRequest(BaseModel):
     log_id: str
     question: str = Field(min_length=1)
+    execution_mode: Literal["sync", "background"] = "sync"
     options: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -25,6 +28,8 @@ class RuntimeQueryResponse(BaseModel):
     has_tool_proposal: bool = False
     approval_id: str | None = None
     tool_proposal_id: str | None = None
-    artifacts: list[dict[str, str]] = Field(default_factory=list)
+    artifacts: list[RunArtifact] = Field(default_factory=list)
     error: dict[str, Any] | None = None
+    polling_url: str | None = None
+    run_url: str | None = None
     raw: dict[str, Any] = Field(default_factory=dict)

@@ -1,5 +1,5 @@
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable, Awaitable
 
 from process_app.config import settings
 from process_app.schemas.api_runtime import RuntimeQueryRequest, RuntimeQueryResponse
@@ -21,6 +21,13 @@ class RuntimeService:
         self.log_service = log_service or LogService()
 
     async def run_query(self, request: RuntimeQueryRequest) -> RuntimeQueryResponse:
+        return await self.submit_runtime_query(request)
+
+    async def submit_runtime_query(
+        self,
+        request: RuntimeQueryRequest,
+        background_scheduler: Callable[[Callable[..., Awaitable[None]], str, RuntimeQueryRequest], None] | None = None,
+    ) -> RuntimeQueryResponse:
         uploaded_log = self.log_service.get_log(request.log_id)
         if uploaded_log is None:
             raise ValueError("Log not found")
@@ -30,8 +37,31 @@ class RuntimeService:
             question=request.question,
             options=request.options,
         )
-        run = self.run_service.mark_run_running(run.run_id)
         run_id = run.run_id
+
+        if request.execution_mode == "background":
+            if background_scheduler is None:
+                raise ValueError("Background scheduler is required for background execution.")
+            background_scheduler(self.execute_runtime_run, run_id, request)
+            return _response(
+                self.run_service.get_run_result(run_id),
+                polling_url=f"/api/runs/{run_id}",
+            )
+
+        await self.execute_runtime_run(run_id, request)
+        return _response(self.run_service.get_run_result(run_id))
+
+    async def execute_runtime_run(
+        self,
+        run_id: str,
+        request: RuntimeQueryRequest,
+    ) -> None:
+        uploaded_log = self.log_service.get_log(request.log_id)
+        if uploaded_log is None:
+            self.run_service.fail_run(run_id, "Log not found", error_type="ValueError")
+            return
+
+        self.run_service.mark_run_running(run_id)
         try:
             result = await run_process_intelligence_runtime(
                 user_input=request.question,
@@ -48,18 +78,20 @@ class RuntimeService:
                 approval_decision=request.options.get("approval_decision"),
             )
             payload = result.model_dump(mode="json")
-            normalized = self.run_service.complete_run(run_id, payload)
-            return _response(normalized)
+            self.run_service.complete_run(run_id, payload)
         except Exception as exc:
-            failed = self.run_service.fail_run(
+            self.run_service.fail_run(
                 run_id,
                 str(exc),
                 error_type=type(exc).__name__,
             )
-            return _response(failed, runtime_status="failed")
 
 
-def _response(result: RunResultResponse, runtime_status: str | None = None) -> RuntimeQueryResponse:
+def _response(
+    result: RunResultResponse,
+    runtime_status: str | None = None,
+    polling_url: str | None = None,
+) -> RuntimeQueryResponse:
     payload = result.model_dump(mode="json")
     return RuntimeQueryResponse(
         run_id=result.run_id,
@@ -79,6 +111,8 @@ def _response(result: RunResultResponse, runtime_status: str | None = None) -> R
         tool_proposal_id=result.tool_proposal_id,
         artifacts=[artifact.model_dump(mode="json") for artifact in result.artifacts],
         error=result.error.model_dump(mode="json") if result.error else None,
+        polling_url=polling_url,
+        run_url=polling_url,
         raw={
             "run": payload,
         },

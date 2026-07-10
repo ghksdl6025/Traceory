@@ -7,6 +7,7 @@ from uuid import uuid4
 from fastapi import UploadFile
 
 from process_app.config import settings
+from process_app.schemas.api_log_profile import LogColumnMapping
 from process_app.schemas.api_logs import LogUploadResponse
 from process_app.storage.file_store import JsonFileStore
 from process_app.storage.paths import ensure_app_dirs
@@ -39,6 +40,14 @@ class LogService:
     def get_log(self, log_id: str) -> LogUploadResponse | None:
         payload = self.store.get(log_id)
         return LogUploadResponse(**payload) if payload else None
+
+    def save_column_mapping(self, log_id: str, mapping: LogColumnMapping) -> LogUploadResponse | None:
+        payload = self.store.get(log_id)
+        if payload is None:
+            return None
+        payload["column_mapping"] = mapping.model_dump(mode="json")
+        self.store.set(log_id, payload)
+        return LogUploadResponse(**payload)
 
 
 def _detect_metadata(path: Path) -> dict:

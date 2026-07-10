@@ -5,11 +5,26 @@ from pydantic import BaseModel, Field
 
 
 RunLifecycleStatus = Literal["queued", "running", "completed", "failed"]
+RunArtifactKind = Literal[
+    "trace_jsonl",
+    "trace_csv",
+    "summary_csv",
+    "visualization_png",
+    "result_json",
+    "other",
+]
 
 
 class RunArtifact(BaseModel):
-    name: str
-    path: str
+    artifact_id: str
+    run_id: str
+    kind: RunArtifactKind
+    filename: str
+    relative_path: str
+    content_type: str
+    size_bytes: int
+    created_at: str
+    description: str | None = None
 
 
 class RunError(BaseModel):
@@ -51,3 +66,13 @@ class RunArtifactsResponse(BaseModel):
     run_id: str
     status: str
     artifacts: list[RunArtifact] = Field(default_factory=list)
+
+
+class RunArtifactListResponse(BaseModel):
+    run_id: str
+    artifacts: list[RunArtifact] = Field(default_factory=list)
+
+
+class RunEventListResponse(BaseModel):
+    run_id: str
+    events: list[dict[str, Any]] = Field(default_factory=list)

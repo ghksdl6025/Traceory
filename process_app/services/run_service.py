@@ -1,6 +1,8 @@
 import json
 from datetime import UTC, datetime
+from pathlib import Path
 from time import perf_counter
+from typing import Any
 from uuid import uuid4
 
 from process_app.config import settings
@@ -91,6 +93,15 @@ class RunService:
         run = self.get_run(run_id)
         return self._result_from_run(run) if run else None
 
+    def list_runs(self, limit: int = 50) -> list[RunResultResponse]:
+        runs = [
+            result
+            for run_json in settings.runs_dir.glob("*/run.json")
+            if (result := self.get_run_result(run_json.parent.name)) is not None
+        ]
+        runs.sort(key=lambda run: run.created_at, reverse=True)
+        return runs[:limit]
+
     def list_run_events(self, run_id: str) -> RunEventsResponse:
         path = self._run_dir(run_id) / "events.jsonl"
         events = []
@@ -124,6 +135,18 @@ class RunService:
     def get_artifacts(self, run_id: str) -> RunArtifactsResponse:
         return self.list_run_artifacts(run_id)
 
+    def add_continuation_event(self, *, key: str, value: str, event: dict[str, Any]) -> None:
+        for run_json in settings.runs_dir.glob("*/run.json"):
+            run_id = run_json.parent.name
+            result = self.get_run_result(run_id)
+            if result is None or getattr(result, key, None) != value:
+                continue
+
+            path = self._run_dir(run_id) / "continuation_events.jsonl"
+            with path.open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps(event) + "\n")
+            return
+
     def _run_dir(self, run_id: str):
         return settings.runs_dir / run_id
 
@@ -139,7 +162,9 @@ class RunService:
     def _write_json(self, run_id: str, filename: str, payload: dict | list) -> None:
         path = self._run_dir(run_id) / filename
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        tmp_path = path.with_suffix(path.suffix + ".tmp")
+        tmp_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        tmp_path.replace(path)
 
     def _read_json(self, run_id: str, filename: str):
         path = self._run_dir(run_id) / filename
@@ -166,7 +191,7 @@ def normalize_runtime_result(run: RunRecord, payload: dict) -> RunResultResponse
     approval = payload.get("approval_request") or {}
     followup = payload.get("followup_result") or {}
     metadata = followup.get("metadata") or {}
-    artifacts = _artifacts(payload.get("exported_files") or {})
+    artifacts = _artifacts(run.run_id, payload.get("exported_files") or {})
     completed_at = _now()
 
     data = run.model_dump(mode="json")
@@ -188,8 +213,20 @@ def normalize_runtime_result(run: RunRecord, payload: dict) -> RunResultResponse
     return RunResultResponse(**data)
 
 
-def _artifacts(files: dict[str, str]) -> list[RunArtifact]:
-    return [RunArtifact(name=name, path=path) for name, path in files.items()]
+def _artifacts(run_id: str, files: dict[str, str]) -> list[RunArtifact]:
+    return [
+        RunArtifact(
+            artifact_id=name,
+            run_id=run_id,
+            kind="other",
+            filename=Path(path).name,
+            relative_path=path,
+            content_type="application/octet-stream",
+            size_bytes=0,
+            created_at=_now(),
+        )
+        for name, path in files.items()
+    ]
 
 
 def _now() -> str:

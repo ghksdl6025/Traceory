@@ -125,9 +125,8 @@ def test_get_run_artifacts_returns_list(tmp_path, monkeypatch):
     payload = client.get(f"/api/runs/{run_id}/artifacts").json()
 
     assert payload["status"] == "available"
-    assert payload["artifacts"] == [
-        {"name": "csv", "path": "data/artifacts/run/runtime_events.csv"}
-    ]
+    filenames = {artifact["filename"] for artifact in payload["artifacts"]}
+    assert {"run.json", "result.json", "events.jsonl", "artifacts.json"}.issubset(filenames)
 
 
 def test_runtime_failure_is_persisted_as_failed_run(tmp_path, monkeypatch):

@@ -72,4 +72,5 @@ def test_runtime_query_api_uses_runtime_service(tmp_path, monkeypatch):
 
     artifacts_response = client.get(f"/api/runs/{payload['run_id']}/artifacts")
     assert artifacts_response.status_code == 200
-    assert artifacts_response.json()["artifacts"][0]["name"] == "csv"
+    filenames = {artifact["filename"] for artifact in artifacts_response.json()["artifacts"]}
+    assert {"run.json", "result.json", "events.jsonl", "artifacts.json"}.issubset(filenames)
