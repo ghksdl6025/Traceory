@@ -99,6 +99,32 @@ python scripts/interactive_process_intelligence_runtime.py
 
 In interactive mode, type the question in the terminal. The CLI asks before using OpenAI web evidence, before generating read-only custom analysis code, and before simulation-only action execution. Core runtime code remains non-interactive.
 
+## FastAPI App Backend
+
+Run the local API:
+
+```bash
+python -m uvicorn process_app.main:app --reload
+```
+
+OpenAPI docs are available at:
+
+```text
+http://localhost:8000/docs
+```
+
+Minimal flow:
+
+```bash
+curl -F "file=@data/sample_log.csv" http://localhost:8000/api/logs/upload
+curl http://localhost:8000/api/logs/{log_id}/profile
+curl -X POST http://localhost:8000/api/runtime/query -H "Content-Type: application/json" -d "{\"log_id\":\"{log_id}\",\"question\":\"is the approval step taking too long?\"}"
+curl http://localhost:8000/api/runs/{run_id}
+curl http://localhost:8000/api/runs/{run_id}/artifacts
+```
+
+The frontend is not implemented yet. The backend remains local-first and simulation-only: approvals can trigger simulated execution, never real business actions.
+
 ## Runtime Event Log Export
 
 ```bash

@@ -1,4 +1,5 @@
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 from process_app.api.health import router as health_router
 from process_app.api.approvals import router as approvals_router
@@ -6,12 +7,20 @@ from process_app.api.logs import router as logs_router
 from process_app.api.runtime import router as runtime_router
 from process_app.api.runs import router as runs_router
 from process_app.api.tool_proposals import router as tool_proposals_router
+from process_app.config import settings
 from process_app.storage.paths import ensure_app_dirs
 
 
 def create_app() -> FastAPI:
     ensure_app_dirs()
-    app = FastAPI(title="Process Intelligence API")
+    app = FastAPI(title=settings.app_name)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_allow_origins,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
     app.include_router(health_router)
     app.include_router(logs_router, prefix="/api/logs", tags=["logs"])
     app.include_router(runtime_router, prefix="/api/runtime", tags=["runtime"])

@@ -2,6 +2,7 @@ from pathlib import Path
 from typing import Any
 
 import pandas as pd
+from pandas.errors import EmptyDataError, ParserError
 
 from process_app.schemas.api_log_profile import (
     LogColumnMapping,
@@ -65,7 +66,13 @@ class LogProfileService:
 
 def _read_csv(path: Path) -> pd.DataFrame:
     try:
-        return pd.read_csv(path)
+        return pd.read_csv(path, on_bad_lines="error")
+    except UnicodeDecodeError as exc:
+        raise ValueError("Could not decode CSV as UTF-8.") from exc
+    except EmptyDataError as exc:
+        raise ValueError("CSV file is empty or has no columns.") from exc
+    except ParserError as exc:
+        raise ValueError(f"Malformed CSV: {exc}") from exc
     except Exception as exc:
         raise ValueError(f"Could not parse CSV: {exc}") from exc
 

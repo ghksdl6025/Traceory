@@ -1,5 +1,4 @@
-from typing import Any
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -72,7 +71,3 @@ class RunArtifactListResponse(BaseModel):
     run_id: str
     artifacts: list[RunArtifact] = Field(default_factory=list)
 
-
-class RunEventListResponse(BaseModel):
-    run_id: str
-    events: list[dict[str, Any]] = Field(default_factory=list)

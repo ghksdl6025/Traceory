@@ -1,6 +1,7 @@
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 
+from process_app.api.errors import error_detail
 from process_app.schemas.api_runs import (
     RunArtifactListResponse,
     RunArtifactsResponse,
@@ -23,7 +24,7 @@ def list_runs() -> list[RunResultResponse]:
 def get_run(run_id: str) -> RunResultResponse:
     result = RunService().get_run_result(run_id)
     if result is None:
-        raise HTTPException(status_code=404, detail="Run not found")
+        raise HTTPException(status_code=404, detail=error_detail("run_not_found", "Run not found"))
     return result
 
 
@@ -31,7 +32,7 @@ def get_run(run_id: str) -> RunResultResponse:
 def get_run_events(run_id: str) -> RunEventsResponse:
     run = RunService().get_run(run_id)
     if run is None:
-        raise HTTPException(status_code=404, detail="Run not found")
+        raise HTTPException(status_code=404, detail=error_detail("run_not_found", "Run not found"))
     return RunService().get_events(run_id)
 
 
@@ -39,7 +40,7 @@ def get_run_events(run_id: str) -> RunEventsResponse:
 def get_run_artifacts(run_id: str) -> RunArtifactsResponse:
     listing = ArtifactService().list_artifacts(run_id)
     if listing is None:
-        raise HTTPException(status_code=404, detail="Run not found")
+        raise HTTPException(status_code=404, detail=error_detail("run_not_found", "Run not found"))
     return RunArtifactsResponse(
         run_id=run_id,
         status="available" if listing.artifacts else "empty",
@@ -51,7 +52,7 @@ def get_run_artifacts(run_id: str) -> RunArtifactsResponse:
 def download_run_artifact(run_id: str, artifact_id: str) -> FileResponse:
     resolved = ArtifactService().resolve_artifact(run_id, artifact_id)
     if resolved is None:
-        raise HTTPException(status_code=404, detail="Artifact not found")
+        raise HTTPException(status_code=404, detail=error_detail("artifact_not_found", "Artifact not found"))
     path, artifact = resolved
     return FileResponse(path, media_type=artifact.content_type, filename=artifact.filename)
 
@@ -60,7 +61,7 @@ def download_run_artifact(run_id: str, artifact_id: str) -> FileResponse:
 def get_run_visualizations(run_id: str) -> RunArtifactListResponse:
     listing = ArtifactService().list_visualizations(run_id)
     if listing is None:
-        raise HTTPException(status_code=404, detail="Run not found")
+        raise HTTPException(status_code=404, detail=error_detail("run_not_found", "Run not found"))
     return listing
 
 
@@ -68,6 +69,6 @@ def get_run_visualizations(run_id: str) -> RunArtifactListResponse:
 def download_run_visualization(run_id: str, visualization_id: str) -> FileResponse:
     resolved = ArtifactService().resolve_artifact(run_id, visualization_id)
     if resolved is None or resolved[1].kind != "visualization_png":
-        raise HTTPException(status_code=404, detail="Visualization not found")
+        raise HTTPException(status_code=404, detail=error_detail("visualization_not_found", "Visualization not found"))
     path, artifact = resolved
     return FileResponse(path, media_type="image/png", filename=artifact.filename)

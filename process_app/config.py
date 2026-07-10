@@ -1,14 +1,36 @@
 from pathlib import Path
+import os
+from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+
+
+def _csv_env(name: str, default: list[str]) -> list[str]:
+    value = os.getenv(name)
+    if not value:
+        return default
+    return [item.strip() for item in value.split(",") if item.strip()]
 
 
 class AppSettings(BaseModel):
+    app_name: str = os.getenv("PROCESS_APP_NAME", "Process Intelligence API")
+    environment: Literal["local", "test", "production"] = os.getenv("PROCESS_APP_ENV", "local")
     data_dir: Path = Path("data")
     uploads_dir: Path = Path("data/uploads")
     runs_dir: Path = Path("data/runs")
     artifacts_dir: Path = Path("data/artifacts")
     proposal_store_path: Path = Path("data/runs/process_intelligence_tool_proposals.json")
+    max_upload_size_mb: int = int(os.getenv("PROCESS_APP_MAX_UPLOAD_SIZE_MB", "50"))
+    allowed_upload_extensions: list[str] = Field(
+        default_factory=lambda: _csv_env("PROCESS_APP_ALLOWED_UPLOAD_EXTENSIONS", [".csv"])
+    )
+    cors_allow_origins: list[str] = Field(
+        default_factory=lambda: _csv_env(
+            "PROCESS_APP_CORS_ALLOW_ORIGINS",
+            ["http://localhost:5173", "http://localhost:3000"],
+        )
+    )
+    openai_api_key: str | None = os.getenv("OPENAI_API_KEY")
 
 
 settings = AppSettings()
