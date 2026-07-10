@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { API_BASE_URL } from "./api/client";
-import { getLogPreview, getLogProfile } from "./api/logs";
+import { getLogPreview, getLogProfile, getProcessMap } from "./api/logs";
 import { submitRuntimeQuery } from "./api/runtime";
 import { getRun, getRunArtifacts } from "./api/runs";
 import AgentQuestionBox from "./components/AgentQuestionBox";
@@ -15,6 +15,7 @@ import type {
   LogPreviewResponse,
   LogProfileResponse,
   LogUploadResponse,
+  ProcessMapResponse,
   RunArtifact,
   RunResultResponse,
 } from "./types/api";
@@ -26,6 +27,7 @@ export default function App() {
   const [logId, setLogId] = useState(() => localStorage.getItem(STORAGE_KEY) ?? "");
   const [profile, setProfile] = useState<LogProfileResponse | null>(null);
   const [preview, setPreview] = useState<LogPreviewResponse | null>(null);
+  const [processMap, setProcessMap] = useState<ProcessMapResponse | null>(null);
   const [run, setRun] = useState<RunResultResponse | null>(null);
   const [artifacts, setArtifacts] = useState<RunArtifact[]>([]);
   const [activeTab, setActiveTab] = useState<Tab>("Map");
@@ -40,10 +42,11 @@ export default function App() {
   useEffect(() => {
     if (!logId) return;
     setError(null);
-    Promise.all([getLogProfile(logId), getLogPreview(logId)])
-      .then(([nextProfile, nextPreview]) => {
+    Promise.all([getLogProfile(logId), getLogPreview(logId), getProcessMap(logId)])
+      .then(([nextProfile, nextPreview, nextProcessMap]) => {
         setProfile(nextProfile);
         setPreview(nextPreview);
+        setProcessMap(nextProcessMap);
       })
       .catch(setError);
   }, [logId]);
@@ -69,6 +72,9 @@ export default function App() {
   function onUploaded(log: LogUploadResponse) {
     localStorage.setItem(STORAGE_KEY, log.log_id);
     setLogId(log.log_id);
+    setProfile(null);
+    setPreview(null);
+    setProcessMap(null);
     setRun(null);
     setArtifacts([]);
   }
@@ -93,6 +99,7 @@ export default function App() {
     setLogId("");
     setProfile(null);
     setPreview(null);
+    setProcessMap(null);
     setRun(null);
     setArtifacts([]);
     setError(null);
@@ -103,7 +110,7 @@ export default function App() {
       <header className="app-header">
         <div>
           <h1>Agentic Process Analyst</h1>
-          <p>{profile ? `Log ${profile.log_id.slice(0, 8)} · ${profile.event_count} events` : "Process mining workbench"}</p>
+          <p>{profile ? `Log ${profile.log_id.slice(0, 8)} - ${profile.event_count} events` : "Process mining workbench"}</p>
         </div>
         <div className="header-actions">
           <span className={`health ${health}`}>Backend {health}</span>
@@ -115,6 +122,7 @@ export default function App() {
       <ErrorMessage error={error} />
 
       {!logId && <UploadPage onUploaded={onUploaded} />}
+      {logId && !profile && <section className="import-card"><p className="muted">Loading log profile...</p></section>}
       {logId && profile && (
         <div className="workbench">
           <aside className="sidebar left-sidebar">
@@ -129,7 +137,7 @@ export default function App() {
               ))}
             </nav>
             <div className="workspace-body">
-              {activeTab === "Map" && <MapTab profile={profile} />}
+              {activeTab === "Map" && <MapTab processMap={processMap} />}
               {activeTab === "Statistics" && <StatisticsTab profile={profile} />}
               {activeTab === "Cases" && <CasesTab preview={preview} />}
               {activeTab === "Agent" && <AgentTab run={run} artifacts={artifacts} onAsk={ask} busy={busy} />}
@@ -138,8 +146,8 @@ export default function App() {
           <aside className="sidebar right-sidebar">
             <AgentQuestionBox onSubmit={ask} busy={busy} compact />
             <LatestRun run={run} />
-            {run && (run.requires_approval || run.approval_id) && <ApprovalCard approvalId={run.approval_id} />}
-            {run && (run.has_tool_proposal || run.tool_proposal_id) && <ToolProposalCard proposalId={run.tool_proposal_id} />}
+            {run?.approval_id && <ApprovalCard approvalId={run.approval_id} />}
+            {run?.tool_proposal_id && <ToolProposalCard proposalId={run.tool_proposal_id} />}
           </aside>
         </div>
       )}
@@ -172,35 +180,37 @@ function ProfilePanel({ profile }: { profile: LogProfileResponse }) {
   );
 }
 
-function MapTab({ profile }: { profile: LogProfileResponse }) {
-  const nodes = unique([
-    ...profile.top_start_activities.map((item) => item.name),
-    ...profile.simple_bottleneck_candidates.flatMap((item) => item.transition.split(" -> ")),
-    ...profile.top_end_activities.map((item) => item.name),
-  ]).slice(0, 8);
-
+function MapTab({ processMap }: { processMap: ProcessMapResponse | null }) {
   return (
     <div>
       <div className="map-toolbar">
         <div className="segmented"><button>Frequency</button><button className="secondary">Performance</button></div>
         <div className="segmented"><button>Activities</button><button className="secondary">Paths</button></div>
       </div>
+      {!processMap && <p className="muted">Loading process map...</p>}
+      {processMap?.warnings.length ? <p className="muted">Warnings: {processMap.warnings.join(", ")}</p> : null}
       <div className="process-canvas">
-        {nodes.length ? nodes.map((node, index) => (
-          <div className="process-node-wrap" key={node}>
+        {processMap?.nodes.length ? processMap.nodes.slice(0, 10).map((node, index) => (
+          <div className="process-node-wrap" key={node.id}>
             <div className="process-node">
-              <span>{node}</span>
-              <small>{index === 0 ? "start" : index === nodes.length - 1 ? "end" : "activity"}</small>
+              <span>{node.label}</span>
+              <small>{node.count} events / {node.case_count} cases</small>
             </div>
-            {index < nodes.length - 1 && <div className="edge">→</div>}
+            {index < Math.min(processMap.nodes.length, 10) - 1 && <div className="edge">&gt;</div>}
           </div>
         )) : <p className="muted">No process map data available.</p>}
       </div>
-      <ThreeColumns
-        left={profile.top_start_activities.map((item) => `${item.name}: ${item.count}`)}
-        middle={profile.simple_bottleneck_candidates.map((item) => `${item.transition}: ${Math.round(item.average_waiting_seconds / 3600)}h`)}
-        right={profile.top_end_activities.map((item) => `${item.name}: ${item.count}`)}
-      />
+      {processMap && (
+        <DataList
+          title="Transition edges"
+          rows={processMap.edges.map((edge) => [
+            `${edge.source} -> ${edge.target}`,
+            edge.avg_waiting_seconds == null
+              ? `${edge.count}x`
+              : `${edge.count}x / ${Math.round(edge.avg_waiting_seconds / 3600)}h avg`,
+          ])}
+        />
+      )}
     </div>
   );
 }
@@ -285,25 +295,6 @@ function DataList({ title, rows }: { title: string; rows: Array<[string, string 
       <table><tbody>{rows.slice(0, 8).map(([name, value]) => <tr key={name}><td>{name}</td><td>{value}</td></tr>)}</tbody></table>
     </section>
   );
-}
-
-function ThreeColumns({ left, middle, right }: { left: string[]; middle: string[]; right: string[] }) {
-  return (
-    <div className="map-lists">
-      <DataList title="Start activities" rows={left.map((item) => splitLabel(item))} />
-      <DataList title="Slow paths" rows={middle.map((item) => splitLabel(item))} />
-      <DataList title="End activities" rows={right.map((item) => splitLabel(item))} />
-    </div>
-  );
-}
-
-function splitLabel(value: string): [string, string] {
-  const index = value.lastIndexOf(": ");
-  return index > -1 ? [value.slice(0, index), value.slice(index + 2)] : [value, ""];
-}
-
-function unique(values: string[]): string[] {
-  return Array.from(new Set(values.filter(Boolean)));
 }
 
 function hours(seconds?: number | null): number | null {

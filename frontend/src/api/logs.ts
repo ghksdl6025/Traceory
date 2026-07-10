@@ -1,5 +1,10 @@
 import { apiFetch } from "./client";
-import type { LogPreviewResponse, LogProfileResponse, LogUploadResponse } from "../types/api";
+import type {
+  LogPreviewResponse,
+  LogProfileResponse,
+  LogUploadResponse,
+  ProcessMapResponse,
+} from "../types/api";
 
 export function uploadLog(file: File): Promise<LogUploadResponse> {
   const form = new FormData();
@@ -16,4 +21,8 @@ export function getLogProfile(logId: string): Promise<LogProfileResponse> {
 
 export function getLogPreview(logId: string): Promise<LogPreviewResponse> {
   return apiFetch<LogPreviewResponse>(`/api/logs/${logId}/preview?limit=20`);
+}
+
+export function getProcessMap(logId: string): Promise<ProcessMapResponse> {
+  return apiFetch<ProcessMapResponse>(`/api/logs/${logId}/process-map?metric=performance`);
 }

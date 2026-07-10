@@ -7,7 +7,14 @@ type Props = {
 };
 
 export default function ArtifactList({ runId, artifacts }: Props) {
-  if (!artifacts.length) return null;
+  if (!artifacts.length) {
+    return (
+      <section className="panel">
+        <h2>Artifacts</h2>
+        <p className="muted">No artifacts available yet.</p>
+      </section>
+    );
+  }
   return (
     <section className="panel">
       <h2>Artifacts</h2>

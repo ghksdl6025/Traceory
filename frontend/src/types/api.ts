@@ -57,6 +57,40 @@ export type LogPreviewResponse = {
   preview_limit: number;
 };
 
+export type ProcessMapNode = {
+  id: string;
+  label: string;
+  count: number;
+  case_count: number;
+  is_start: boolean;
+  is_end: boolean;
+};
+
+export type ProcessMapEdge = {
+  source: string;
+  target: string;
+  count: number;
+  case_count: number;
+  avg_waiting_seconds: number | null;
+  median_waiting_seconds: number | null;
+};
+
+export type ProcessMapResponse = {
+  log_id: string;
+  metric: "frequency" | "performance";
+  nodes: ProcessMapNode[];
+  edges: ProcessMapEdge[];
+  summary: {
+    case_count: number;
+    event_count: number;
+    activity_count: number;
+    edge_count: number;
+    start_activity_count: number;
+    end_activity_count: number;
+  };
+  warnings: string[];
+};
+
 export type RunArtifact = {
   artifact_id: string;
   run_id: string;
