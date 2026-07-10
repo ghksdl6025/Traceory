@@ -87,24 +87,37 @@ class ProcessMiningMCPClient:
         tools = await self.session.list_tools()
         return [tool.name for tool in tools.tools]
     
-    async def find_transitions(self, keyword: str) -> Any:
-        return await self._call_tool("find_transitions", {"keyword": keyword})
+    async def find_transitions(self, keyword: str, event_log_path: str | None = None) -> Any:
+        arguments = {"keyword": keyword}
+        if event_log_path is not None:
+            arguments["event_log_path"] = event_log_path
+        return await self._call_tool("find_transitions", arguments)
     
-    async def get_average_waiting_times(self) -> Any:
-        return await self._call_tool(
-            "get_average_waiting_times", {}
-        )
+    async def get_average_waiting_times(self, event_log_path: str | None = None) -> Any:
+        arguments = {}
+        if event_log_path is not None:
+            arguments["event_log_path"] = event_log_path
+        return await self._call_tool("get_average_waiting_times", arguments)
     
-    async def get_transition_waiting_times(self, from_activity: str, to_activity: str) -> Any:
+    async def get_transition_waiting_times(
+        self,
+        from_activity: str,
+        to_activity: str,
+        event_log_path: str | None = None,
+    ) -> Any:
+        arguments = {"from_activity": from_activity, "to_activity": to_activity}
+        if event_log_path is not None:
+            arguments["event_log_path"] = event_log_path
         return await self._call_tool(
             "get_transition_waiting_times",
-            {"from_activity": from_activity, "to_activity": to_activity},
+            arguments,
         )
     
-    async def get_case_durations(self) -> Any:
-        return await self._call_tool(
-            "get_case_durations", {}
-        )
+    async def get_case_durations(self, event_log_path: str | None = None) -> Any:
+        arguments = {}
+        if event_log_path is not None:
+            arguments["event_log_path"] = event_log_path
+        return await self._call_tool("get_case_durations", arguments)
     
     async def retrieve_process_policy(
         self,

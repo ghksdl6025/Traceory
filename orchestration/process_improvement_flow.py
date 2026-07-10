@@ -57,6 +57,7 @@ async def run_full_process_improvement_flow(
     approval_decision: Optional[bool] = None,
     approval_reason: Optional[str] = None,
     interactive_approval: bool = True,
+    event_log_path: str | None = None,
 ) -> Dict[str, Any]:
     """
     Runs the full Process Improvement Agent flow.
@@ -76,6 +77,7 @@ async def run_full_process_improvement_flow(
         {
             "user_input": question,
             "conversation": [],
+            "event_log_path": event_log_path,
         }
     )
 

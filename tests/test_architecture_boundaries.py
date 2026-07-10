@@ -104,5 +104,7 @@ def test_multi_agent_runtime_collects_process_evidence_through_evidence_collecto
 
     assert "from orchestration.evidence_collector import collect_evidence" in graph
     assert "await collect_evidence(" in graph
+    assert "event_log_path=event_log_path" in graph
     assert "ProcessMiningMCPClient" in collector
-    assert "client.get_average_waiting_times()" in collector
+    assert "client.get_average_waiting_times(" in collector
+    assert "event_log_path=event_log_path" in collector

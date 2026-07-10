@@ -121,6 +121,7 @@ async def run_process_intelligence_runtime(
     custom_function_artifact_root: Path = Path("logs/custom_functions"),
     approval_log_path: Path = APPROVAL_LOG_PATH,
     action_execution_log_path: Path = EXECUTION_LOG_PATH,
+    event_log_path: str | Path | None = None,
 ) -> ProcessIntelligenceRuntimeResult:
     _ = interactive_approval
     notes: list[str] = []
@@ -130,10 +131,13 @@ async def run_process_intelligence_runtime(
 
     try:
         flow_started = logger.started("Full MCP-backed flow started", parent_event_id=runtime_started.event_id)
-        initial_flow_result = await run_full_process_improvement_flow(
-            question=user_input,
-            interactive_approval=False,
-        )
+        flow_kwargs: dict[str, Any] = {
+            "question": user_input,
+            "interactive_approval": False,
+        }
+        if event_log_path is not None:
+            flow_kwargs["event_log_path"] = str(event_log_path)
+        initial_flow_result = await run_full_process_improvement_flow(**flow_kwargs)
         logger.completed(
             "Full MCP-backed flow completed",
             parent_event_id=flow_started.event_id,
@@ -340,6 +344,7 @@ async def run_process_intelligence_runtime(
                 decision=custom_function_generation_decision,
                 auto_register=auto_register_readonly_custom_function,
                 execute_once=execute_registered_custom_function_once,
+                event_log_path=event_log_path,
             )
             if custom_execution_result and custom_execution_result.executed_once:
                 followup_result.metadata["custom_execution_result"] = custom_execution_result.model_dump(mode="json")
@@ -621,6 +626,7 @@ async def _handle_custom_function_lifecycle(
     decision: RuntimeDecision,
     auto_register: bool,
     execute_once: bool,
+    event_log_path: str | Path | None,
 ) -> tuple[StoredCustomFunctionArtifact | None, CustomAnalysisExecutionResult | None]:
     proposal_id = followup_result.metadata.get("proposal_id")
     if not proposal_id:
@@ -770,7 +776,10 @@ async def _handle_custom_function_lifecycle(
                     tool_name=registration.name,
                     evidence_type="event_log",
                 )
-                execution_result = registry.call_tool(registration.name, _current_event_log_records())
+                execution_result = registry.call_tool(
+                    registration.name,
+                    _current_event_log_records(event_log_path),
+                )
                 execution_result = execution_result.model_copy(
                     update={
                         "validation_status": validation_report.status,
@@ -842,8 +851,8 @@ async def generate_custom_function_implementation(
     return GeneratedCustomFunction.model_validate(output)
 
 
-def _current_event_log_records() -> list[dict[str, Any]]:
-    df = load_log().copy()
+def _current_event_log_records(event_log_path: str | Path | None = None) -> list[dict[str, Any]]:
+    df = load_log(event_log_path).copy()
     df["timestamp"] = df["timestamp"].astype(str)
     return df.to_dict(orient="records")
 

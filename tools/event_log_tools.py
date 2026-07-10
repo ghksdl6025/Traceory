@@ -1,5 +1,6 @@
 """Local event-log calculations exposed through function tools and MCP."""
 
+from pathlib import Path
 from typing import List
 
 import pandas as pd
@@ -11,9 +12,9 @@ LOG_PATH = "data/sample_log.csv"
 # Data loading
 # =========================
 
-def load_log() -> pd.DataFrame:
+def load_log(event_log_path: str | Path | None = None) -> pd.DataFrame:
     """Load the sample process event log used by the prototype."""
-    df = pd.read_csv(LOG_PATH)
+    df = pd.read_csv(event_log_path or LOG_PATH)
     df["timestamp"] = pd.to_datetime(df["timestamp"])
     return df
 
@@ -21,8 +22,8 @@ def load_log() -> pd.DataFrame:
 # Core functions
 # =========================
 
-def get_activity_statistics_core() -> List[dict]:
-    df = load_log()
+def get_activity_statistics_core(event_log_path: str | Path | None = None) -> List[dict]:
+    df = load_log(event_log_path)
 
     stats = (
         df.groupby("activity")
@@ -33,8 +34,8 @@ def get_activity_statistics_core() -> List[dict]:
 
     return stats.to_dict(orient="records")
 
-def get_case_durations_core() -> List[dict]:
-    df = load_log()
+def get_case_durations_core(event_log_path: str | Path | None = None) -> List[dict]:
+    df = load_log(event_log_path)
 
     durations = (
         df.groupby("case_id")["timestamp"]
@@ -48,8 +49,8 @@ def get_case_durations_core() -> List[dict]:
 
     return durations[["case_id", "duration_hours"]].to_dict(orient="records")
 
-def get_average_waiting_times_core() -> List[dict]:
-    df = load_log().sort_values(["case_id", "timestamp"])
+def get_average_waiting_times_core(event_log_path: str | Path | None = None) -> List[dict]:
+    df = load_log(event_log_path).sort_values(["case_id", "timestamp"])
 
     rows = []
 
@@ -83,8 +84,8 @@ def get_average_waiting_times_core() -> List[dict]:
 
     return result.to_dict(orient="records")
 
-def find_transitions_by_keyword_core(keyword: str) -> List[dict]:
-    df = load_log().sort_values(["case_id", "timestamp"])
+def find_transitions_by_keyword_core(keyword: str, event_log_path: str | Path | None = None) -> List[dict]:
+    df = load_log(event_log_path).sort_values(["case_id", "timestamp"])
     keyword_lower = keyword.lower().strip()
 
     rows = []
@@ -133,9 +134,13 @@ def find_transitions_by_keyword_core(keyword: str) -> List[dict]:
 
     return result.to_dict(orient="records")
 
-def get_transition_waiting_times_core(from_activity: str, to_activity: str) -> dict:
+def get_transition_waiting_times_core(
+    from_activity: str,
+    to_activity: str,
+    event_log_path: str | Path | None = None,
+) -> dict:
     
-    df = load_log().sort_values(["case_id", "timestamp"])
+    df = load_log(event_log_path).sort_values(["case_id", "timestamp"])
 
     rows = []
 

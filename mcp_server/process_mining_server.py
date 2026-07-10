@@ -35,6 +35,12 @@ def _call_process_analysis_tool(tool_name: str, arguments: dict | None = None) -
         }
     return record.result
 
+
+def _with_event_log_path(arguments: dict[str, Any], event_log_path: str | None) -> dict[str, Any]:
+    if event_log_path is not None:
+        arguments["event_log_path"] = event_log_path
+    return arguments
+
 def _serialize_tool_call_record(record) -> dict:
     """Serialize a registry tool call record for debug metadata."""
     if hasattr(record, 'model_dump'):
@@ -68,7 +74,7 @@ def clear_process_analysis_tool_call_records() -> None:
 mcp = FastMCP("Process Mining MCP Server", json_response=True)
 
 @mcp.tool()
-def find_transitions(keyword: str) -> dict[str, Any]:
+def find_transitions(keyword: str, event_log_path: str | None = None) -> dict[str, Any]:
     """
     Find process transitions related to a business keyword.
 
@@ -80,22 +86,29 @@ def find_transitions(keyword: str) -> dict[str, Any]:
     """
     return {
         "result": _call_process_analysis_tool(
-            "find_transitions_by_keyword", {"keyword": keyword}
+            "find_transitions_by_keyword",
+            _with_event_log_path({"keyword": keyword}, event_log_path),
         )
     }
 
 @mcp.tool()
-def get_average_waiting_times() -> dict[str, Any]:
+def get_average_waiting_times(event_log_path: str | None = None) -> dict[str, Any]:
     """
     Return average waiting times between directly-following activities.
     Useful for bottleneck questions.
     """
-    return {"result": _call_process_analysis_tool("get_average_waiting_times", {})}
+    return {
+        "result": _call_process_analysis_tool(
+            "get_average_waiting_times",
+            _with_event_log_path({}, event_log_path),
+        )
+    }
 
 @mcp.tool()
 def get_transition_waiting_times(
     from_activity: str,
     to_activity: str,
+    event_log_path: str | None = None,
 ) -> dict[str, Any]:
     """
     Return case-level waiting times for a selected transition.
@@ -104,17 +117,25 @@ def get_transition_waiting_times(
     return {
         "result": _call_process_analysis_tool(
             "get_transition_waiting_times",
-            {"from_activity": from_activity, "to_activity": to_activity},
+            _with_event_log_path(
+                {"from_activity": from_activity, "to_activity": to_activity},
+                event_log_path,
+            ),
         )
     }
 
 @mcp.tool()
-def get_case_durations() -> dict[str, Any]:
+def get_case_durations(event_log_path: str | None = None) -> dict[str, Any]:
     """
     Return case-level durations.
     Useful for identifying slow cases.
     """
-    return {"result": _call_process_analysis_tool("get_case_durations", {})}
+    return {
+        "result": _call_process_analysis_tool(
+            "get_case_durations",
+            _with_event_log_path({}, event_log_path),
+        )
+    }
 
 @mcp.tool()
 def retrieve_process_policy(query: str, top_k: int = 3) -> dict[str, Any]:

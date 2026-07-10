@@ -23,6 +23,7 @@ from orchestration.evidence_collector import collect_evidence
 class MultiAgentState(TypedDict, total=False):
     user_input: str
     conversation: List[Any]
+    event_log_path: str
 
     trace_id: str
 
@@ -187,10 +188,16 @@ def summarize_average_waiting_times(average_waiting_time: Any) -> tuple[Optional
 async def collect_required_evidence_node(state: MultiAgentState) -> Dict[str, Any]:
     trace_id = state.get("trace_id") or f"trace_{uuid4().hex[:8]}"
     user_input = state["user_input"]
+    event_log_path = state.get("event_log_path")
 
     policy = infer_required_evidence(user_input)
     tool_plan = create_tool_plan(user_input, policy)
-    collected_evidence = await collect_evidence(user_input=user_input, policy=policy, tool_plan=tool_plan)
+    collected_evidence = await collect_evidence(
+        user_input=user_input,
+        policy=policy,
+        tool_plan=tool_plan,
+        event_log_path=event_log_path,
+    )
     
     policy_dict = to_dict(policy)
     tool_plan_dict = to_dict(tool_plan)

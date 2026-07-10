@@ -16,6 +16,7 @@ async def collect_evidence(
     user_input: str,
     policy: Any,
     tool_plan: Any,
+    event_log_path: str | None = None,
 ) -> dict[str, Any]:
     """
     Collect deterministic evidence via MCP tools.
@@ -36,20 +37,25 @@ async def collect_evidence(
             keyword = _infer_business_keyword(user_input)
             if keyword:
                 evidence["transition_candidates"] = await client.find_transitions(
-                    keyword
+                    keyword,
+                    event_log_path=event_log_path,
                 )
                 evidence["collection_notes"].append(
                     f"Collected transition candidates for keyword: {keyword}"
                 )
 
         if getattr(policy, "needs_waiting_time", False):
-            evidence["average_waiting_times"] = await client.get_average_waiting_times()
+            evidence["average_waiting_times"] = await client.get_average_waiting_times(
+                event_log_path=event_log_path
+            )
             evidence["collection_notes"].append(
                 "Collected average transition waiting times via MCP."
             )
 
         if getattr(policy, "needs_case_level_analysis", False):
-            evidence["case_durations"] = await client.get_case_durations()
+            evidence["case_durations"] = await client.get_case_durations(
+                event_log_path=event_log_path
+            )
             evidence["collection_notes"].append(
                 "Collected case durations via MCP."
             )
