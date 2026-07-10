@@ -123,7 +123,25 @@ curl http://localhost:8000/api/runs/{run_id}
 curl http://localhost:8000/api/runs/{run_id}/artifacts
 ```
 
-The frontend is not implemented yet. The backend remains local-first and simulation-only: approvals can trigger simulated execution, never real business actions.
+The backend remains local-first and simulation-only: approvals can trigger simulated execution, never real business actions.
+
+## React Frontend Workbench
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+On Windows PowerShell, use `npm.cmd run dev` if script execution policy blocks `npm`.
+
+The frontend is a process-mining workbench with Map, Statistics, Cases, and Agent tabs. Start the backend first:
+
+```bash
+python -m uvicorn process_app.main:app --reload
+```
+
+Then upload `data/sample_log.csv`, inspect the profile/map, ask an agentic process question, poll the run result, and open generated artifacts. Set `VITE_API_BASE_URL` if the API is not running at `http://localhost:8000`.
 
 ## Runtime Event Log Export
 
