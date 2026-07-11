@@ -7,6 +7,7 @@ logs/
 data/uploads/
 data/runs/
 data/artifacts/
+data/logs_index.json
 frontend/node_modules/
 frontend/dist/
 frontend/tsconfig.tsbuildinfo

@@ -1,0 +1,42 @@
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+from process_app.schemas.api_log_profile import LogColumnMapping
+
+
+class ProcessMapNode(BaseModel):
+    id: str
+    label: str
+    count: int
+    case_count: int
+    is_start: bool = False
+    is_end: bool = False
+
+
+class ProcessMapEdge(BaseModel):
+    source: str
+    target: str
+    count: int
+    case_count: int
+    avg_waiting_seconds: float | None = None
+    median_waiting_seconds: float | None = None
+
+
+class ProcessMapSummary(BaseModel):
+    case_count: int = 0
+    event_count: int = 0
+    activity_count: int = 0
+    edge_count: int = 0
+    start_activity_count: int = 0
+    end_activity_count: int = 0
+
+
+class ProcessMapResponse(BaseModel):
+    log_id: str
+    metric: Literal["frequency", "performance"] = "frequency"
+    mapping: LogColumnMapping
+    nodes: list[ProcessMapNode] = Field(default_factory=list)
+    edges: list[ProcessMapEdge] = Field(default_factory=list)
+    summary: ProcessMapSummary = Field(default_factory=ProcessMapSummary)
+    warnings: list[str] = Field(default_factory=list)

@@ -7,8 +7,10 @@ from process_app.schemas.api_log_profile import (
     LogProfileResponse,
 )
 from process_app.schemas.api_logs import LogUploadResponse
+from process_app.schemas.api_process_map import ProcessMapResponse
 from process_app.services.log_profile_service import LogProfileService
 from process_app.services.log_service import LogService, LogUploadError
+from process_app.services.process_map_service import ProcessMapService
 
 
 router = APIRouter()
@@ -53,6 +55,27 @@ def profile_log(log_id: str) -> LogProfileResponse:
     if profile is None:
         raise HTTPException(status_code=404, detail=error_detail("log_not_found", "Log not found"))
     return profile
+
+
+@router.get("/{log_id}/process-map", response_model=ProcessMapResponse)
+def process_map(
+    log_id: str,
+    metric: str = Query(default="frequency", pattern="^(frequency|performance)$"),
+    max_nodes: int = Query(default=100, ge=1, le=500),
+    max_edges: int = Query(default=200, ge=1, le=1000),
+) -> ProcessMapResponse:
+    try:
+        result = ProcessMapService().build_map(
+            log_id,
+            metric=metric,  # type: ignore[arg-type]
+            max_nodes=max_nodes,
+            max_edges=max_edges,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=error_detail("invalid_csv", str(exc))) from exc
+    if result is None:
+        raise HTTPException(status_code=404, detail=error_detail("log_not_found", "Log not found"))
+    return result
 
 
 @router.post("/{log_id}/column-mapping", response_model=LogUploadResponse)
