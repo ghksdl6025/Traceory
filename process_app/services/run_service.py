@@ -8,7 +8,6 @@ from uuid import uuid4
 from process_app.config import settings
 from process_app.schemas.api_runs import (
     RunArtifact,
-    RunArtifactsResponse,
     RunError,
     RunEventsResponse,
     RunRecord,
@@ -116,24 +115,6 @@ class RunService:
             status="available" if events else "empty",
             events=events,
         )
-
-    def list_run_artifacts(self, run_id: str) -> RunArtifactsResponse:
-        artifacts = [
-            RunArtifact.model_validate(item)
-            for item in (self._read_json(run_id, "artifacts.json") or [])
-        ]
-        return RunArtifactsResponse(
-            run_id=run_id,
-            status="available" if artifacts else "empty",
-            artifacts=artifacts,
-        )
-
-    # Backward-compatible method names used by APP-1 tests/routes.
-    def get_events(self, run_id: str) -> RunEventsResponse:
-        return self.list_run_events(run_id)
-
-    def get_artifacts(self, run_id: str) -> RunArtifactsResponse:
-        return self.list_run_artifacts(run_id)
 
     def add_continuation_event(self, *, key: str, value: str, event: dict[str, Any]) -> None:
         for run_json in settings.runs_dir.glob("*/run.json"):

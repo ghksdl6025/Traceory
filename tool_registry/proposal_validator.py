@@ -52,6 +52,24 @@ def validate_process_analysis_tool_proposal(
             )
         )
 
+    if not proposal.method_basis.strip():
+        issues.append(
+            ProposalValidationIssue(
+                severity="error",
+                field="method_basis",
+                message="Proposal must name the paper, documentation, or accepted process-mining method behind the algorithm.",
+            )
+        )
+
+    if not proposal.source_references:
+        issues.append(
+            ProposalValidationIssue(
+                severity="error",
+                field="source_references",
+                message="Proposal must include at least one supporting paper, documentation, or source reference.",
+            )
+        )
+
     if EvidenceType.EVENT_LOG not in proposal.required_evidence:
         issues.append(
             ProposalValidationIssue(

@@ -4,6 +4,7 @@ import os
 from typing import Any
 
 from mcp_client.process_mining_client import ProcessMiningMCPClient
+from orchestration.tool_planner import infer_keyword_for_business_step
 
 
 MCP_SERVER_URL = os.getenv(
@@ -34,7 +35,7 @@ async def collect_evidence(
     async with ProcessMiningMCPClient(MCP_SERVER_URL) as client:
         if getattr(policy, "needs_clarification_check", False):
             # Simple keyword-based transition discovery.
-            keyword = _infer_business_keyword(user_input)
+            keyword = infer_keyword_for_business_step(user_input)
             if keyword:
                 evidence["transition_candidates"] = await client.find_transitions(
                     keyword,
@@ -52,12 +53,28 @@ async def collect_evidence(
                 "Collected average transition waiting times via MCP."
             )
 
+        if "get_activity_statistics" in getattr(tool_plan, "recommended_tools", []):
+            evidence["activity_statistics"] = await client.get_activity_statistics(
+                event_log_path=event_log_path
+            )
+            evidence["collection_notes"].append(
+                "Collected activity frequency statistics via MCP."
+            )
+
         if getattr(policy, "needs_case_level_analysis", False):
             evidence["case_durations"] = await client.get_case_durations(
                 event_log_path=event_log_path
             )
             evidence["collection_notes"].append(
                 "Collected case durations via MCP."
+            )
+
+        if "detect_rework_loops" in getattr(tool_plan, "recommended_tools", []):
+            evidence["rework_loops"] = await client.detect_rework_loops(
+                event_log_path=event_log_path
+            )
+            evidence["collection_notes"].append(
+                "Collected repeated-activity loop evidence via MCP."
             )
 
         if getattr(policy, "needs_documentation", False):
@@ -70,21 +87,3 @@ async def collect_evidence(
             )
 
     return evidence
-
-def _infer_business_keyword(user_input: str) -> str | None:
-    text = user_input.lower()
-
-    keyword_candidates = [
-        "approval",
-        "shipment",
-        "invoice",
-        "order",
-        "payment",
-        "delivery",
-    ]
-
-    for keyword in keyword_candidates:
-        if keyword in text:
-            return keyword
-
-    return None

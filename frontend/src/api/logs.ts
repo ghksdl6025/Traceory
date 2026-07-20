@@ -1,8 +1,10 @@
 import { apiFetch } from "./client";
 import type {
+  LogColumnMapping,
   LogPreviewResponse,
   LogProfileResponse,
   LogUploadResponse,
+  ProcessMapMetric,
   ProcessMapResponse,
 } from "../types/api";
 
@@ -15,6 +17,37 @@ export function uploadLog(file: File): Promise<LogUploadResponse> {
   });
 }
 
+export function getLog(logId: string): Promise<LogUploadResponse> {
+  return apiFetch<LogUploadResponse>(`/api/logs/${logId}`);
+}
+
+export function listLogs(limit = 20): Promise<LogUploadResponse[]> {
+  return apiFetch<LogUploadResponse[]>(`/api/logs?limit=${limit}`);
+}
+
+export function deleteLog(logId: string): Promise<{ status: string; log_id: string }> {
+  return apiFetch<{ status: string; log_id: string }>(`/api/logs/${logId}`, {
+    method: "DELETE",
+  });
+}
+
+export function saveProcessContext(
+  logId: string,
+  context: { summary: string; suggested_kpis: string[]; suggested_case_filters?: unknown[] },
+): Promise<LogUploadResponse> {
+  return apiFetch<LogUploadResponse>(`/api/logs/${logId}/process-context`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(context),
+  });
+}
+
+export function inferProcessContext(logId: string): Promise<LogUploadResponse> {
+  return apiFetch<LogUploadResponse>(`/api/logs/${logId}/infer-process-context`, {
+    method: "POST",
+  });
+}
+
 export function getLogProfile(logId: string): Promise<LogProfileResponse> {
   return apiFetch<LogProfileResponse>(`/api/logs/${logId}/profile`);
 }
@@ -23,6 +56,23 @@ export function getLogPreview(logId: string): Promise<LogPreviewResponse> {
   return apiFetch<LogPreviewResponse>(`/api/logs/${logId}/preview?limit=20`);
 }
 
-export function getProcessMap(logId: string): Promise<ProcessMapResponse> {
-  return apiFetch<ProcessMapResponse>(`/api/logs/${logId}/process-map?metric=performance`);
+export function saveColumnMapping(
+  logId: string,
+  mapping: LogColumnMapping,
+): Promise<LogUploadResponse> {
+  return apiFetch<LogUploadResponse>(`/api/logs/${logId}/column-mapping`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(mapping),
+  });
+}
+
+export function getProcessMap(
+  logId: string,
+  metric: ProcessMapMetric = "frequency",
+  filterKey = "all",
+): Promise<ProcessMapResponse> {
+  const params = new URLSearchParams({ metric });
+  if (filterKey && filterKey !== "all") params.set("filter_key", filterKey);
+  return apiFetch<ProcessMapResponse>(`/api/logs/${logId}/process-map?${params.toString()}`);
 }

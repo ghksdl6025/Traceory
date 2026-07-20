@@ -43,6 +43,14 @@ def infer_required_evidence(user_question: str):
         'duration',
         'time spent',
         'taking too long',
+        "problem",
+        "problems",
+        "issue",
+        "issues",
+        "wrong",
+        "improve",
+        "improvement",
+        "opportunity",
     ]
 
     documentation_keywords = [
@@ -74,6 +82,33 @@ def infer_required_evidence(user_question: str):
         "violating",
         "sla",
         "too long",
+        "loop",
+        "loops",
+        "rework",
+        "workaround",
+        "repeat",
+        "repeated",
+    ]
+
+    overview_keywords = [
+        "what is this log about",
+        "what is the log about",
+        "what is this event log about",
+        "what is our event log about",
+        "event log about",
+        "describe this log",
+        "describe this event log",
+        "summarize this log",
+        "summarize this event log",
+        "overview",
+        "what process",
+        "problem in this log",
+        "problems in this log",
+        "issue in this log",
+        "issues in this log",
+        "anything wrong",
+        "main problem",
+        "main issue",
     ]
 
     clarification_keywords = [
@@ -111,8 +146,14 @@ def infer_required_evidence(user_question: str):
             "slowest",
             "frequent",
             "frequency",
+            "loop",
+            "loops",
+            "rework",
+            "workaround",
+            "repeat",
+            "repeated",
         ]
-    )
+    ) or any(keyword in q for keyword in overview_keywords)
 
     needs_clarification_check = any(
         keyword in q

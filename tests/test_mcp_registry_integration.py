@@ -31,7 +31,9 @@ def test_mcp_public_find_transitions_routes_to_registered_tool():
 
 
 def test_mcp_public_process_tools_return_fastmcp_result_envelope():
+    assert isinstance(server.get_activity_statistics()["result"], list)
     assert isinstance(server.get_average_waiting_times()["result"], list)
+    assert isinstance(server.detect_rework_loops()["result"], list)
     assert isinstance(server.get_case_durations()["result"], list)
 
 

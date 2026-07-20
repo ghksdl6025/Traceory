@@ -16,6 +16,13 @@ export type LogUploadResponse = {
   detected_case_column: string | null;
   detected_activity_column: string | null;
   detected_timestamp_column: string | null;
+  detected_resource_column?: string | null;
+  column_mapping?: LogColumnMapping | null;
+  process_context?: {
+    summary: string;
+    suggested_kpis?: string[];
+    suggested_case_filters?: SuggestedCaseFilter[];
+  } | null;
 };
 
 export type LogValidationIssue = {
@@ -25,12 +32,20 @@ export type LogValidationIssue = {
   column?: string | null;
 };
 
+export type LogColumnMapping = {
+  case_id_column: string | null;
+  activity_column: string | null;
+  timestamp_column: string | null;
+  resource_column: string | null;
+};
+
 export type LogProfileResponse = {
   log_id: string;
   detected_format: string;
   row_count: number;
   column_count: number;
   columns: string[];
+  detected_mapping: LogColumnMapping;
   validation_issues: LogValidationIssue[];
   case_count: number | null;
   event_count: number;
@@ -47,6 +62,14 @@ export type LogProfileResponse = {
     transition: string;
     average_waiting_seconds: number;
   }>;
+  domain_kpis: DomainKpi[];
+};
+
+export type DomainKpi = {
+  label: string;
+  value: string;
+  reference: string;
+  source: string;
 };
 
 export type LogPreviewResponse = {
@@ -55,6 +78,72 @@ export type LogPreviewResponse = {
   rows: Array<Record<string, unknown>>;
   row_count: number;
   preview_limit: number;
+};
+
+export type CaseSummary = {
+  case_id: string;
+  event_count: number;
+  start_timestamp: string | null;
+  end_timestamp: string | null;
+  duration_seconds: number | null;
+  variant: string;
+};
+
+export type CaseEvent = {
+  activity: string;
+  timestamp: string | null;
+  attributes: Record<string, unknown>;
+};
+
+export type CaseListResponse = {
+  log_id: string;
+  total_cases: number;
+  filtered_cases: number;
+  limit: number;
+  offset: number;
+  selected_filter_key?: string | null;
+  mapping: LogColumnMapping;
+  available_filters: CaseFilterOption[];
+  cases: CaseSummary[];
+};
+
+export type CaseFilterOption = {
+  key: string;
+  label: string;
+  group: string;
+  description: string;
+  case_count: number;
+  source: string;
+  reference?: string | null;
+};
+
+export type SuggestedCaseFilter = {
+  label: string;
+  group: string;
+  description: string;
+  include_terms: string[];
+};
+
+export type CaseDetailResponse = CaseSummary & {
+  log_id: string;
+  events: CaseEvent[];
+};
+
+export type VariantSummary = {
+  variant_id: string;
+  activity_sequence: string[];
+  case_count: number;
+  percentage: number;
+  average_duration_seconds: number | null;
+};
+
+export type VariantListResponse = {
+  log_id: string;
+  total_variants: number;
+  total_cases: number;
+  limit: number;
+  offset: number;
+  variants: VariantSummary[];
 };
 
 export type ProcessMapNode = {
@@ -75,9 +164,14 @@ export type ProcessMapEdge = {
   median_waiting_seconds: number | null;
 };
 
+export type ProcessMapMetric = "frequency" | "performance";
+
 export type ProcessMapResponse = {
   log_id: string;
-  metric: "frequency" | "performance";
+  metric: ProcessMapMetric;
+  selected_filter_key?: string | null;
+  discovery_algorithm: string;
+  mapping: LogColumnMapping;
   nodes: ProcessMapNode[];
   edges: ProcessMapEdge[];
   summary: {
@@ -126,6 +220,7 @@ export type RuntimeQueryResponse = RunResultResponse & {
   status: string;
   polling_url?: string | null;
   run_url?: string | null;
+  conversation_id?: string | null;
 };
 
 export type RunArtifactsResponse = {
@@ -142,6 +237,7 @@ export type ApprovalResponse = {
   business_action_executed: boolean;
   production_executed: boolean;
   action_execution_result?: Record<string, unknown> | null;
+  approval?: Record<string, unknown> | null;
   error?: string | null;
 };
 
@@ -152,5 +248,6 @@ export type ToolProposalResponse = {
   generated_tool_id?: string | null;
   validation_status?: string | null;
   sandbox_status?: string | null;
+  proposal?: Record<string, unknown> | null;
   error?: string | null;
 };

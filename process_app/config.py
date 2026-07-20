@@ -19,6 +19,8 @@ class AppSettings(BaseModel):
     uploads_dir: Path = Path("data/uploads")
     runs_dir: Path = Path("data/runs")
     artifacts_dir: Path = Path("data/artifacts")
+    conversations_dir: Path = Path("data/conversations")
+    app_settings_path: Path = Path("data/app_settings.json")
     proposal_store_path: Path = Path("data/runs/process_intelligence_tool_proposals.json")
     max_upload_size_mb: int = int(os.getenv("PROCESS_APP_MAX_UPLOAD_SIZE_MB", "50"))
     allowed_upload_extensions: list[str] = Field(
@@ -31,6 +33,13 @@ class AppSettings(BaseModel):
         )
     )
     openai_api_key: str | None = os.getenv("OPENAI_API_KEY")
+    openai_model: str = os.getenv("OPENAI_MODEL", "gpt-5.5")
+    openai_model_choices: list[str] = Field(
+        default_factory=lambda: _csv_env(
+            "OPENAI_MODEL_CHOICES",
+            ["gpt-5.5", "gpt-5", "gpt-5-mini", "gpt-4.1", "gpt-4.1-mini"],
+        )
+    )
 
 
 settings = AppSettings()

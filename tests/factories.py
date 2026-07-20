@@ -24,6 +24,11 @@ def make_process_analysis_tool_proposal_draft(
         name=name,
         description="Detect repeated activity loops within cases.",
         rationale="Rework loops can indicate process inefficiency.",
+        method_basis="PM4Py variant statistics with repeated-activity analysis.",
+        source_references=[
+            "Berti, van Zelst, van der Aalst (2019), Process Mining for Python (PM4Py).",
+            "PM4Py case_statistics.get_variant_statistics documentation.",
+        ],
         input_parameters=[
             ToolParameterSpec(
                 name="activity",
@@ -73,6 +78,11 @@ def make_backend_proposed_analysis_tool_spec(
         name=name,
         description="Detect repeated activity loops within cases.",
         rationale="Rework loops can indicate process inefficiency.",
+        method_basis="PM4Py variant statistics with repeated-activity analysis.",
+        source_references=[
+            "Berti, van Zelst, van der Aalst (2019), Process Mining for Python (PM4Py).",
+            "PM4Py case_statistics.get_variant_statistics documentation.",
+        ],
         input_schema={
             "type": "object",
             "properties": {"activity": {"type": "string"}},

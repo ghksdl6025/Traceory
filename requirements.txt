@@ -1,5 +1,6 @@
 openai-agents
 pandas
+pm4py
 pydantic
 langgraph
 mcp[cli]

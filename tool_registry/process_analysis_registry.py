@@ -10,7 +10,9 @@ from tool_registry.schemas import (
 )
 
 from tools.event_log_tools import (
+    detect_rework_loops_core,
     find_transitions_by_keyword_core,
+    get_activity_statistics_core,
     get_average_waiting_times_core,
     get_case_durations_core,
     get_transition_waiting_times_core,
@@ -67,6 +69,32 @@ def build_process_analysis_tool_registry() -> ToolRegistry:
         },
         output_schema={"type": "object"},
         handler=find_transitions_by_keyword_core,
+    )
+
+    _register_read_only_process_tool(
+        registry,
+        name="detect_repeated_activities",
+        description="Detect cases with repeated activities as a simple rework-loop signal.",
+        input_schema={
+            "type": "object",
+            "properties": {},
+            "required": [],
+        },
+        output_schema={"type": "object"},
+        handler=detect_rework_loops_core,
+    )
+
+    _register_read_only_process_tool(
+        registry,
+        name="get_activity_statistics",
+        description="Return activity frequencies for a basic event-log overview.",
+        input_schema={
+            "type": "object",
+            "properties": {},
+            "required": [],
+        },
+        output_schema={"type": "object"},
+        handler=get_activity_statistics_core,
     )
 
     _register_read_only_process_tool(

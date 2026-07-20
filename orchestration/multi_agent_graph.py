@@ -185,6 +185,44 @@ def summarize_average_waiting_times(average_waiting_time: Any) -> tuple[Optional
     
     return None, str(data)
 
+
+def summarize_rework_loops(rework_loops: Any) -> str | None:
+    data = to_dict(rework_loops)
+    if not data:
+        return None
+    if isinstance(data, list):
+        case_count = len(data)
+        top = data[0] if data else {}
+        repeated = top.get("repeated_activities", []) if isinstance(top, dict) else []
+        if repeated:
+            activity = repeated[0].get("activity")
+            count = repeated[0].get("count")
+            algorithm = top.get("algorithm", "rework detection")
+            return (
+                f"Using {algorithm}, detected repeated activities in {case_count} cases; "
+                f"top repeated activity example is {activity} ({count} occurrences in one case)."
+            )
+        return f"Detected repeated activities in {case_count} cases."
+    return stringify(data)
+
+
+def summarize_activity_statistics(activity_statistics: Any) -> str | None:
+    data = to_dict(activity_statistics)
+    if not isinstance(data, list) or not data:
+        return None
+    top = data[:5]
+    event_count = sum(item.get("count", 0) for item in data if isinstance(item, dict))
+    activity_count = len(data)
+    top_text = ", ".join(
+        f"{item.get('activity')} ({item.get('count')})"
+        for item in top
+        if isinstance(item, dict)
+    )
+    return (
+        f"This event log contains {event_count} events across {activity_count} activities. "
+        f"The most frequent activities are: {top_text}."
+    )
+
 async def collect_required_evidence_node(state: MultiAgentState) -> Dict[str, Any]:
     trace_id = state.get("trace_id") or f"trace_{uuid4().hex[:8]}"
     user_input = state["user_input"]
@@ -235,6 +273,8 @@ async def process_analyst_node(state: MultiAgentState) -> Dict[str, Any]:
 
     average_waiting_times = evidence.get("average_waiting_times")
     transition, summary = summarize_average_waiting_times(average_waiting_times)
+    activity_summary = summarize_activity_statistics(evidence.get("activity_statistics"))
+    rework_summary = summarize_rework_loops(evidence.get("rework_loops"))
 
     case_outliers_raw = (
         evidence.get("case_durations")
@@ -255,6 +295,28 @@ async def process_analyst_node(state: MultiAgentState) -> Dict[str, Any]:
                 interpretation=summary
             )
         )
+
+    if activity_summary:
+        process_evidence.append(
+            EvidenceItem(
+                source_type="event_log",
+                source_name="collected_evidence.activity_statistics",
+                metric="activity_statistics",
+                value=stringify(evidence.get("activity_statistics")),
+                interpretation=activity_summary,
+            )
+        )
+
+    if rework_summary:
+        process_evidence.append(
+            EvidenceItem(
+                source_type="event_log",
+                source_name="collected_evidence.rework_loops",
+                metric="rework_loops",
+                value=stringify(evidence.get("rework_loops")),
+                interpretation=rework_summary,
+            )
+        )
     
     status = "completed" if process_evidence else "insufficient_evidence"
 
@@ -262,7 +324,7 @@ async def process_analyst_node(state: MultiAgentState) -> Dict[str, Any]:
         status=status,
         relevant_step="shipment" if "shipment" in state["user_input"].lower() else None,
         bottleneck_transition=transition,
-        waiting_time_summary=summary,
+        waiting_time_summary=rework_summary or activity_summary or summary,
         case_outliers = [stringify(case_outliers_raw)] if case_outliers_raw else [],
         evidence = process_evidence,
         confidence = "medium" if process_evidence else "low",
@@ -278,7 +340,7 @@ async def process_analyst_node(state: MultiAgentState) -> Dict[str, Any]:
             status="completed",
             input_summary=state["user_input"],
             output_summary=result.waiting_time_summary,
-            tools_used=["average_waiting_times_from_collected_evidence"]
+            tools_used=["average_waiting_times_from_collected_evidence", "rework_loops_from_collected_evidence"]
         )
     }
 

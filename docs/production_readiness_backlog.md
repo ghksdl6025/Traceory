@@ -27,10 +27,14 @@
 - UI approval workflow
 - custom function versioning and rollback
 - human feedback loop
+- production incident response and recovery procedures
 
-## P3
+## Explicitly Deferred
 
 - real RPA connector integration
-- ERP/email execution behind enterprise approval
-- policy-based execution permissions
-- production incident response
+- ERP, email, or database execution
+- production business side effects
+
+These remain outside the current product boundary. Reconsider them only after
+authentication, authorization, durable audit, tenant isolation, and an
+independent production safety review exist.

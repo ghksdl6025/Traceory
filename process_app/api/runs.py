@@ -33,7 +33,7 @@ def get_run_events(run_id: str) -> RunEventsResponse:
     run = RunService().get_run(run_id)
     if run is None:
         raise HTTPException(status_code=404, detail=error_detail("run_not_found", "Run not found"))
-    return RunService().get_events(run_id)
+    return RunService().list_run_events(run_id)
 
 
 @router.get("/{run_id}/artifacts", response_model=RunArtifactsResponse)

@@ -20,3 +20,11 @@ class JsonFileStore:
         data = self.all()
         data[key] = value
         self.path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+    def delete(self, key: str) -> bool:
+        data = self.all()
+        if key not in data:
+            return False
+        del data[key]
+        self.path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        return True

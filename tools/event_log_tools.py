@@ -5,18 +5,61 @@ from typing import List
 
 import pandas as pd
 from agents import function_tool
+from pm4py.statistics.traces.generic.pandas import case_statistics
 
 LOG_PATH = "data/sample_log.csv"
+CASE_ID_CANDIDATES = ["case_id", "case:concept:name", "Case ID", "case", "id", "ID"]
+ACTIVITY_CANDIDATES = ["activity", "concept:name", "Activity", "task"]
+TIMESTAMP_CANDIDATES = ["timestamp", "time:timestamp", "Timestamp", "completeTime"]
 
 # =========================
 # Data loading
 # =========================
 
 def load_log(event_log_path: str | Path | None = None) -> pd.DataFrame:
-    """Load the sample process event log used by the prototype."""
+    """Load an event log and normalize required process-mining columns."""
     df = pd.read_csv(event_log_path or LOG_PATH)
-    df["timestamp"] = pd.to_datetime(df["timestamp"])
-    return df
+    case_col = _find_column(df, CASE_ID_CANDIDATES)
+    activity_col = _find_column(df, ACTIVITY_CANDIDATES)
+    timestamp_col = _find_column(df, TIMESTAMP_CANDIDATES)
+
+    missing = [
+        name
+        for name, column in {
+            "case_id": case_col,
+            "activity": activity_col,
+            "timestamp": timestamp_col,
+        }.items()
+        if column is None
+    ]
+    if missing:
+        raise ValueError(f"Missing required event-log columns: {', '.join(missing)}")
+
+    normalized = df.copy()
+    normalized["case_id"] = normalized[case_col].astype(str)
+    normalized["activity"] = normalized[activity_col].astype(str)
+    normalized["timestamp"] = pd.to_datetime(
+        normalized[timestamp_col],
+        errors="coerce",
+    )
+    if normalized["timestamp"].isna().all():
+        raise ValueError(f"Timestamp column could not be parsed: {timestamp_col}")
+    return normalized
+
+
+def _find_column(df: pd.DataFrame, candidates: list[str]) -> str | None:
+    """Return the first matching column, allowing common case variants."""
+    columns = list(df.columns)
+    for candidate in candidates:
+        if candidate in columns:
+            return candidate
+
+    lowered = {str(column).lower(): column for column in columns}
+    for candidate in candidates:
+        match = lowered.get(candidate.lower())
+        if match is not None:
+            return str(match)
+    return None
 
 # =========================
 # Core functions
@@ -83,6 +126,88 @@ def get_average_waiting_times_core(event_log_path: str | Path | None = None) -> 
     )
 
     return result.to_dict(orient="records")
+
+
+def detect_rework_loops_core(event_log_path: str | Path | None = None) -> List[dict]:
+    """Detect rework with PM4Py variant statistics and repeated activity patterns."""
+    df = load_log(event_log_path).sort_values(["case_id", "timestamp"])
+    variants = _pm4py_variant_statistics(df)
+    variant_by_sequence = {
+        tuple(item["variant"]): item
+        for item in variants
+        if isinstance(item.get("variant"), list)
+    }
+    rows = []
+
+    for case_id, case_df in df.groupby("case_id"):
+        activities = case_df["activity"].tolist()
+        repeated = [
+            {"activity": activity, "count": int(count)}
+            for activity, count in case_df["activity"].value_counts().items()
+            if count > 1
+        ]
+        if repeated:
+            variant = variant_by_sequence.get(tuple(activities), {})
+            rows.append(
+                {
+                    "algorithm": "variant_repetition_heuristic",
+                    "basis": "pm4py_variant_statistics",
+                    "case_id": str(case_id),
+                    "variant": " -> ".join(activities),
+                    "variant_case_count": int(variant.get("case_count", 1)),
+                    "repeated_activities": repeated,
+                    "two_step_loops": _two_step_loops(activities),
+                    "repeat_count": int(sum(item["count"] - 1 for item in repeated)),
+                    "activity_sequence": activities,
+                }
+            )
+
+    return sorted(rows, key=lambda row: (-row["repeat_count"], row["case_id"]))
+
+
+def _pm4py_variant_statistics(df: pd.DataFrame) -> list[dict]:
+    event_log = df.rename(
+        columns={
+            "case_id": "case:concept:name",
+            "activity": "concept:name",
+            "timestamp": "time:timestamp",
+        }
+    )
+    stats = case_statistics.get_variant_statistics(
+        event_log,
+        parameters={
+            "case_id_key": "case:concept:name",
+            "activity_key": "concept:name",
+            "timestamp_key": "time:timestamp",
+        },
+    )
+    return [
+        {
+            "variant": _variant_to_list(item.get("variant", "")),
+            "case_count": int(item.get("count", item.get("case:concept:name", 0))),
+        }
+        for item in stats
+    ]
+
+
+def _variant_to_list(variant) -> list[str]:
+    if isinstance(variant, tuple):
+        return [str(item) for item in variant]
+    if isinstance(variant, list):
+        return [str(item) for item in variant]
+    return [part for part in str(variant).split(",") if part]
+
+
+def _two_step_loops(activities: list[str]) -> list[dict]:
+    loops = {}
+    for first, middle, last in zip(activities, activities[1:], activities[2:]):
+        if first == last and first != middle:
+            key = (first, middle)
+            loops[key] = loops.get(key, 0) + 1
+    return [
+        {"from_activity": first, "via_activity": middle, "count": count}
+        for (first, middle), count in sorted(loops.items())
+    ]
 
 def find_transitions_by_keyword_core(keyword: str, event_log_path: str | Path | None = None) -> List[dict]:
     df = load_log(event_log_path).sort_values(["case_id", "timestamp"])
@@ -208,6 +333,15 @@ def get_average_waiting_times() -> List[dict]:
     Use this when the user asks about bottlenecks, delays, or where time is spent.
     """
     return get_average_waiting_times_core()
+
+
+@function_tool
+def detect_rework_loops() -> List[dict]:
+    """
+    Return cases that contain repeated activities, a simple rework-loop signal.
+    Use this when the user asks about loops, rework, or workaround patterns.
+    """
+    return detect_rework_loops_core()
 
 @function_tool
 def find_transitions_by_keyword(keyword: str) -> List[dict]:

@@ -4,6 +4,8 @@ from pi_agents.multi_agent_agents import (
     process_analysis_agent,
     supervisor_agent,
 )
+from orchestration.evidence_policy import infer_required_evidence
+from orchestration.tool_planner import create_tool_plan
 from pi_schemas.multi_agent import (
     MultiAgentDiagnosisAnswer,
     PolicyRetrievalResult,
@@ -102,6 +104,9 @@ def test_multi_agent_instructions_cover_follow_up_contracts():
     assert "read-only" in process_instructions
     assert "event-log evidence" in process_instructions
     assert "modify source logs" in process_instructions
+    assert "rework_loops" in process_instructions
+    assert "do not request a new tool" in process_instructions
+    assert "activity_statistics" in process_instructions
     assert "needs_web_evidence" in policy_instructions
     assert "web_evidence_request" in policy_instructions
     assert "external" in policy_instructions
@@ -110,6 +115,8 @@ def test_multi_agent_instructions_cover_follow_up_contracts():
     assert "common-cause" in policy_instructions
     assert "required_source_type" in policy_instructions
     assert "store_tool_proposal" in supervisor_instructions
+    assert "rework_loops" in supervisor_instructions
+    assert "activity_statistics" in supervisor_instructions
     assert "request_web_evidence" in supervisor_instructions
     assert "request_human_approval" in supervisor_instructions
     assert "approval_required" in supervisor_instructions
@@ -122,3 +129,13 @@ def test_multi_agent_instructions_cover_follow_up_contracts():
     assert "no file" in implementation_instructions or "read or write files" in implementation_instructions
     assert "no network" in implementation_instructions or "network access" in implementation_instructions
     assert "do not claim registration or execution" in implementation_instructions
+
+
+def test_problem_question_collects_process_overview_evidence():
+    policy = infer_required_evidence("Is there any problem in this log?")
+    plan = create_tool_plan("Is there any problem in this log?", policy)
+
+    assert policy.needs_event_log is True
+    assert policy.needs_waiting_time is True
+    assert "get_average_waiting_times" in plan.recommended_tools
+    assert "get_activity_statistics" in plan.recommended_tools

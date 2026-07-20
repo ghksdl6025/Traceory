@@ -8,7 +8,7 @@ from fastapi import UploadFile
 
 from process_app.config import settings
 from process_app.schemas.api_log_profile import LogColumnMapping
-from process_app.schemas.api_logs import LogUploadResponse
+from process_app.schemas.api_logs import LogProcessContext, LogUploadResponse
 from process_app.storage.file_store import JsonFileStore
 from process_app.storage.paths import ensure_app_dirs
 
@@ -52,6 +52,7 @@ class LogService:
                 target.write(chunk)
 
         metadata = _detect_metadata(stored_path)
+        activity_labels = metadata.pop("_activity_labels", [])
         payload = {
             "log_id": log_id,
             "original_filename": filename,
@@ -60,6 +61,11 @@ class LogService:
             "created_at": datetime.now(UTC).isoformat(),
             **metadata,
         }
+        payload["process_context"] = _guess_process_context(
+            filename,
+            payload.get("columns", []),
+            activity_labels,
+        )
         self.store.set(log_id, payload)
         return LogUploadResponse(**payload)
 
@@ -67,11 +73,31 @@ class LogService:
         payload = self.store.get(log_id)
         return LogUploadResponse(**payload) if payload else None
 
+    def delete_log(self, log_id: str) -> bool:
+        payload = self.store.get(log_id)
+        if payload is None:
+            return False
+        Path(payload["stored_path"]).unlink(missing_ok=True)
+        return self.store.delete(log_id)
+
+    def list_logs(self, limit: int = 20) -> list[LogUploadResponse]:
+        logs = [LogUploadResponse(**payload) for payload in self.store.all().values()]
+        logs.sort(key=lambda item: item.created_at, reverse=True)
+        return logs[:limit]
+
     def save_column_mapping(self, log_id: str, mapping: LogColumnMapping) -> LogUploadResponse | None:
         payload = self.store.get(log_id)
         if payload is None:
             return None
         payload["column_mapping"] = mapping.model_dump(mode="json")
+        self.store.set(log_id, payload)
+        return LogUploadResponse(**payload)
+
+    def save_process_context(self, log_id: str, context: LogProcessContext) -> LogUploadResponse | None:
+        payload = self.store.get(log_id)
+        if payload is None:
+            return None
+        payload["process_context"] = context.model_dump(mode="json")
         self.store.set(log_id, payload)
         return LogUploadResponse(**payload)
 
@@ -85,7 +111,9 @@ def _detect_metadata(path: Path) -> dict:
         with path.open(newline="", encoding="utf-8-sig") as handle:
             reader = csv.reader(handle)
             columns = next(reader, [])
-            row_count = sum(1 for _ in reader)
+            row_count = 0
+            for row in reader:
+                row_count += 1
     except (UnicodeDecodeError, csv.Error):
         return {"detected_format": "csv", "columns": [], "row_count": None}
 
@@ -93,9 +121,22 @@ def _detect_metadata(path: Path) -> dict:
         "detected_format": "csv",
         "columns": columns,
         "row_count": row_count,
-        "detected_case_column": _first_matching_column(columns, ["case_id", "case"]),
-        "detected_activity_column": _first_matching_column(columns, ["activity", "activity_name"]),
-        "detected_timestamp_column": _first_matching_column(columns, ["timestamp", "time", "event_time"]),
+        "detected_case_column": _first_matching_column(
+            columns,
+            ["case_id", "case id", "case:concept:name", "case", "id"],
+        ),
+        "detected_activity_column": _first_matching_column(
+            columns,
+            ["activity", "activity_name", "activity name", "concept:name", "task"],
+        ),
+        "detected_timestamp_column": _first_matching_column(
+            columns,
+            ["timestamp", "complete timestamp", "completetime", "time:timestamp", "event_time", "time"],
+        ),
+        "detected_resource_column": _first_matching_column(
+            columns,
+            ["resource", "org:resource", "user", "assignee", "owner"],
+        ),
     }
 
 
@@ -105,8 +146,20 @@ def _safe_filename(filename: str) -> str:
 
 
 def _first_matching_column(columns: list[str], candidates: list[str]) -> str | None:
-    by_lower = {column.lower(): column for column in columns}
+    by_lower = {_column_key(column): column for column in columns}
     for candidate in candidates:
-        if candidate in by_lower:
-            return by_lower[candidate]
+        key = _column_key(candidate)
+        if key in by_lower:
+            return by_lower[key]
     return None
+
+
+def _column_key(value: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "", value.lower())
+
+
+def _guess_process_context(filename: str, columns: list[str], activities: list[str]) -> dict:
+    return {
+        "summary": "Process context has not been inferred yet. Ask AI to inspect the activity names, or describe the process manually.",
+        "suggested_kpis": [],
+    }

@@ -11,6 +11,7 @@ def test_runtime_query_api_uses_runtime_service(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "uploads_dir", tmp_path / "uploads")
     monkeypatch.setattr(settings, "runs_dir", tmp_path / "runs")
     monkeypatch.setattr(settings, "artifacts_dir", tmp_path / "artifacts")
+    monkeypatch.setattr(settings, "conversations_dir", tmp_path / "conversations")
     monkeypatch.setattr(
         settings,
         "proposal_store_path",
@@ -74,3 +75,129 @@ def test_runtime_query_api_uses_runtime_service(tmp_path, monkeypatch):
     assert artifacts_response.status_code == 200
     filenames = {artifact["filename"] for artifact in artifacts_response.json()["artifacts"]}
     assert {"run.json", "result.json", "events.jsonl", "artifacts.json"}.issubset(filenames)
+
+
+def test_runtime_query_web_question_requests_web_followup(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(settings, "uploads_dir", tmp_path / "uploads")
+    monkeypatch.setattr(settings, "runs_dir", tmp_path / "runs")
+    monkeypatch.setattr(settings, "artifacts_dir", tmp_path / "artifacts")
+    monkeypatch.setattr(settings, "conversations_dir", tmp_path / "conversations")
+    monkeypatch.setattr(settings, "openai_api_key", None)
+    monkeypatch.setattr(
+        settings,
+        "proposal_store_path",
+        tmp_path / "runs" / "process_intelligence_tool_proposals.json",
+    )
+
+    runtime_calls = {}
+
+    async def fake_runtime(**kwargs):
+        runtime_calls.update(kwargs)
+
+        class Result:
+            def model_dump(self, mode="json"):
+                return {
+                    "runtime_status": "followup_pending",
+                    "final_answer": {"summary": "Web evidence provider is not configured."},
+                    "notes": [],
+                }
+
+        return Result()
+
+    monkeypatch.setattr(
+        "process_app.services.runtime_service.run_process_intelligence_runtime",
+        fake_runtime,
+    )
+
+    client = TestClient(create_app())
+    upload = client.post(
+        "/api/logs/upload",
+        files={"file": ("sample.csv", b"case_id,activity\n1,A\n", "text/csv")},
+    ).json()
+
+    response = client.post(
+        "/api/runtime/query",
+        json={
+            "log_id": upload["log_id"],
+            "question": "Can you find process information from web?",
+        },
+    )
+
+    assert response.status_code == 200
+    assert runtime_calls["force_web_followup"] is True
+    assert runtime_calls["web_evidence_provider"] is None
+
+
+def test_runtime_query_passes_log_and_recent_conversation_context(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(settings, "uploads_dir", tmp_path / "uploads")
+    monkeypatch.setattr(settings, "runs_dir", tmp_path / "runs")
+    monkeypatch.setattr(settings, "artifacts_dir", tmp_path / "artifacts")
+    monkeypatch.setattr(settings, "conversations_dir", tmp_path / "conversations")
+    monkeypatch.setattr(
+        settings,
+        "proposal_store_path",
+        tmp_path / "runs" / "process_intelligence_tool_proposals.json",
+    )
+
+    runtime_calls = {}
+
+    async def fake_runtime(**kwargs):
+        runtime_calls.update(kwargs)
+
+        class Result:
+            def model_dump(self, mode="json"):
+                return {
+                    "runtime_status": "answered_without_followup",
+                    "final_answer": {"summary": "This log contains order handling activity."},
+                    "notes": [],
+                }
+
+        return Result()
+
+    monkeypatch.setattr(
+        "process_app.services.runtime_service.run_process_intelligence_runtime",
+        fake_runtime,
+    )
+
+    client = TestClient(create_app())
+    upload = client.post(
+        "/api/logs/upload",
+        files={"file": ("sample.csv", b"case_id,activity,timestamp\n1,A,2024-01-01\n", "text/csv")},
+    ).json()
+
+    first_response = client.post(
+        "/api/runtime/query",
+        json={
+            "log_id": upload["log_id"],
+            "question": "What are the main bottlenecks?",
+        },
+    ).json()
+
+    response = client.post(
+        "/api/runtime/query",
+        json={
+            "log_id": upload["log_id"],
+            "conversation_id": first_response["conversation_id"],
+            "question": "I mean what is our event log about?",
+        },
+    )
+
+    assert response.status_code == 200
+    user_input = runtime_calls["user_input"]
+    assert "Use the uploaded event log" in user_input
+    assert "Uploaded log: sample.csv" in user_input
+    assert "Recent conversation" in user_input
+    assert "What are the main bottlenecks?" in user_input
+    assert "This log contains order handling activity." in user_input
+    assert "Current question: I mean what is our event log about?" in user_input
+
+    conversation = client.get(f"/api/conversations/{first_response['conversation_id']}")
+    assert conversation.status_code == 200
+    assert [message["role"] for message in conversation.json()["messages"]] == [
+        "user",
+        "assistant",
+        "user",
+        "assistant",
+    ]

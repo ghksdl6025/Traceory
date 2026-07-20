@@ -69,6 +69,8 @@ class ProposedAnalysisToolSpec(BaseModel):
     name: str = Field(min_length=1)
     description: str = Field(min_length=1)
     rationale: str = Field(min_length=1)
+    method_basis: str = Field(min_length=1)
+    source_references: list[str] = Field(default_factory=list)
 
     input_schema: dict[str, Any]
     output_schema: dict[str, Any]
@@ -115,4 +117,3 @@ class StoredToolProposal(BaseModel):
     reviews: list[ToolProposalReview] = Field(default_factory=list)
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
-    

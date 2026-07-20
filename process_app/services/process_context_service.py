@@ -1,0 +1,113 @@
+from collections import Counter
+import csv
+import json
+from typing import Any
+
+from openai import OpenAI
+
+from process_app.schemas.api_logs import LogProcessContext, LogUploadResponse
+from process_app.services.app_settings_service import AppSettingsService
+from process_app.services.log_service import LogService
+
+
+class ProcessContextInferenceError(ValueError):
+    pass
+
+
+class ProcessContextService:
+    def __init__(
+        self,
+        *,
+        log_service: LogService | None = None,
+        settings_service: AppSettingsService | None = None,
+        client: OpenAI | None = None,
+    ) -> None:
+        self.log_service = log_service or LogService()
+        self.settings_service = settings_service or AppSettingsService()
+        self.client = client
+
+    def infer(self, log_id: str) -> LogUploadResponse | None:
+        log = self.log_service.get_log(log_id)
+        if log is None:
+            return None
+
+        api_key = self.settings_service.get_openai_api_key()
+        if not api_key:
+            raise ProcessContextInferenceError("OpenAI API key is not configured.")
+
+        prompt = _build_prompt(
+            filename=log.original_filename,
+            columns=log.columns,
+            activities=_top_activities(log),
+        )
+        client = self.client or OpenAI(api_key=api_key)
+        response = client.responses.create(
+            model=self.settings_service.get_openai_model(),
+            input=prompt,
+        )
+        payload = _load_json(getattr(response, "output_text", ""))
+        context = LogProcessContext(
+            summary=str(payload.get("summary") or "").strip(),
+            suggested_kpis=[
+                str(item).strip()
+                for item in payload.get("suggested_kpis", [])
+                if str(item).strip()
+            ][:6],
+            suggested_case_filters=[
+                item
+                for item in payload.get("suggested_case_filters", [])
+                if isinstance(item, dict)
+            ][:6],
+        )
+        if not context.summary:
+            raise ProcessContextInferenceError("OpenAI returned an empty process context.")
+        return self.log_service.save_process_context(log_id, context)
+
+
+def _top_activities(log: LogUploadResponse) -> list[str]:
+    activity_column = (
+        log.column_mapping.activity_column
+        if log.column_mapping
+        else log.detected_activity_column
+    )
+    if not activity_column:
+        return []
+
+    counts: Counter[str] = Counter()
+    with open(log.stored_path, newline="", encoding="utf-8-sig") as handle:
+        reader = csv.DictReader(handle)
+        for row in reader:
+            value = row.get(activity_column)
+            if value:
+                counts[value] += 1
+    return [f"{label} ({count})" for label, count in counts.most_common(30)]
+
+
+def _build_prompt(*, filename: str, columns: list[str], activities: list[str]) -> str:
+    return (
+        "You are a process mining analyst. Infer what business process an uploaded event log likely represents.\n"
+        "Use only the filename, column names, and activity labels below. If uncertain, say so.\n\n"
+        f"Filename: {filename}\n"
+        f"Columns: {columns}\n"
+        f"Top activity labels: {activities}\n\n"
+        "Return JSON only:\n"
+        "{\n"
+        '  "summary": "one short user-facing process description",\n'
+        '  "suggested_kpis": ["kpi 1", "kpi 2", "kpi 3", "kpi 4"],\n'
+        '  "suggested_case_filters": [\n'
+        '    {"label": "Human label", "group": "AI suggested", "description": "why useful", "include_terms": ["activity keyword"]}\n'
+        "  ]\n"
+        "}\n"
+        "Return at least 4 suggested_kpis and at least 4 suggested_case_filters. "
+        "Do not invent exact metrics. Suggested KPIs should be domain-relevant ideas, not calculated values. "
+        "Suggested case filters should use activity-name keywords present in the log."
+    )
+
+
+def _load_json(text: str) -> dict[str, Any]:
+    cleaned = text.strip()
+    if cleaned.startswith("```json"):
+        cleaned = cleaned.removeprefix("```json").removesuffix("```").strip()
+    elif cleaned.startswith("```"):
+        cleaned = cleaned.removeprefix("```").removesuffix("```").strip()
+    return json.loads(cleaned)

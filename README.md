@@ -12,15 +12,8 @@ The system proposes and simulates actions only. It does not perform real busines
 - Canonical commands: run the MCP server, run `scripts/demo_process_intelligence_runtime.py`, run `scripts/run_runtime_golden_eval.py`, export/visualize runtime event logs.
 - Supported scenarios: `process_only`, `web_followup`, `tool_gap`, approved read-only custom function generation, and `action_approval`.
 - Safety boundary: no real business execution; approvals gate simulation; custom functions are read-only, validated, sandboxed, and separated from built-in tools.
-- Current validation: `123 passed, 1 skipped`; default non-live golden eval passes.
-
-Portfolio/interview docs:
-
-- `docs/portfolio_narrative.md`
-- `docs/demo_script.md`
-- `docs/architecture_overview.md`
-- `docs/evaluation_guide.md`
-- `docs/production_readiness_backlog.md`
+- Validation: run `python -m pytest`; default non-live golden evaluation is
+  available through `scripts/run_runtime_golden_eval.py`.
 
 ## Current Architecture
 
@@ -40,7 +33,8 @@ Portfolio/interview docs:
 - `tools/`: local process-mining and RAG implementation logic.
 - `tool_registry/`: controlled registry and safe proposal metadata for backend process-analysis tools.
 - `scripts/`: current runtime demos, export, visualization, and registry utilities.
-- `docs/`: architecture, runtime scenarios, determinism boundary, and evaluation notes.
+- `docs/`: canonical architecture, product direction, API, demo, evaluation,
+  and production-readiness documentation.
 - `tests/`: unit/offline tests for runtime, registry, safety, and visualization behavior.
 - `data/`: sample event log and process policy data.
 
@@ -194,12 +188,11 @@ python scripts/list_process_analysis_tools.py --json
 
 Generated files live under `logs/` and are ignored by git. They include JSONL traces, CSV event logs, activity summaries, and PNG visualizations.
 
-## Runtime Docs
+## Documentation
 
-- `docs/portfolio_narrative.md`
-- `docs/demo_script.md`
-- `docs/architecture_overview.md`
-- `docs/runtime_architecture.md`
-- `docs/runtime_scenarios.md`
-- `docs/evaluation_guide.md`
-- `docs/production_readiness_backlog.md`
+- `docs/current_architecture.md`: technical architecture and safety boundaries.
+- `docs/agent_first_product_direction.md`: product scope and roadmap.
+- `docs/app_backend_api.md`: concise FastAPI usage reference.
+- `docs/demo_guide.md`: browser and CLI demo walkthroughs.
+- `docs/evaluation_guide.md`: golden evaluation commands and outputs.
+- `docs/production_readiness_backlog.md`: prioritized production hardening.

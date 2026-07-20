@@ -98,6 +98,18 @@ class ProcessMiningMCPClient:
         if event_log_path is not None:
             arguments["event_log_path"] = event_log_path
         return await self._call_tool("get_average_waiting_times", arguments)
+
+    async def detect_rework_loops(self, event_log_path: str | None = None) -> Any:
+        arguments = {}
+        if event_log_path is not None:
+            arguments["event_log_path"] = event_log_path
+        return await self._call_tool("detect_rework_loops", arguments)
+
+    async def get_activity_statistics(self, event_log_path: str | None = None) -> Any:
+        arguments = {}
+        if event_log_path is not None:
+            arguments["event_log_path"] = event_log_path
+        return await self._call_tool("get_activity_statistics", arguments)
     
     async def get_transition_waiting_times(
         self,

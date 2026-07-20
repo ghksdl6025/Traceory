@@ -2,12 +2,6 @@
 
 from agents import Agent, AgentOutputSchema
 
-from pathlib import Path
-import sys
-
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(PROJECT_ROOT))
-
 
 from pi_schemas.multi_agent import (
     ActionProposal,
@@ -27,6 +21,11 @@ process_analysis_agent = Agent(
         "Do not discuss policy, compliance, or operational actions."
         "If the existing process-analysis evidence or tools are insufficient, do not invent metrics. "
         "Set status to 'needs_new_tool' or 'insufficient_evidence'. "
+        "If collected evidence includes rework_loops, use that evidence to answer loop, "
+        "rework, workaround, or repeated-activity questions; do not request a new tool "
+        "for that same loop analysis. "
+        "If collected evidence includes activity_statistics, use it to answer general "
+        "log overview questions such as what the log is about. "
         "If a new read-only process-analysis function would be useful, set status to "
         "'needs_new_tool', fill tool_gap, and include a proposed_tool_draft. "
         "Use needs_new_tool for requests such as detecting rework loops, repeated "
@@ -34,6 +33,10 @@ process_analysis_agent = Agent(
         "shipment when the currently provided tools/evidence cannot perform that analysis. "
         "The proposed tool must be read-only, require event-log evidence, and must not "
         "execute business actions, modify source logs, or register itself. "
+        "Do not invent an algorithm from intuition. For every proposed tool, fill "
+        "method_basis with the named process-mining method, paper, PM4Py documentation, "
+        "or accepted analysis basis, and fill source_references with the supporting "
+        "paper/documentation/source names or URLs available in the provided context. "
         "Do not output raw JSON schemas and do not write executable Python code. "
         "Use input_parameters, output_fields, safety_constraints, pseudo_code, and test_cases "
         "to describe the proposed analysis function. "
@@ -155,6 +158,10 @@ supervisor_agent = Agent(
         "set status to 'needs_tool_proposal', next_step to 'store_tool_proposal', "
         "final_answer_ready to false, and include the ProcessAnalysisResult in "
         "specialist_outputs.process_analysis. "
+        "If collected evidence includes rework_loops, treat loop/rework analysis evidence "
+        "as available and do not request a new loop-detection tool for that same question. "
+        "If collected evidence includes activity_statistics, treat general log overview "
+        "evidence as available and answer from it. "
         "Do not finalize the answer when process_analysis.status='needs_new_tool' or "
         "process_analysis.tool_gap.is_tool_gap=true. Explain that the analysis tool is "
         "only proposed for human/developer review and was not executed or registered. "

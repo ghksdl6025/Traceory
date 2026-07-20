@@ -9,6 +9,7 @@ class RuntimeQueryRequest(BaseModel):
     log_id: str
     question: str = Field(min_length=1)
     execution_mode: Literal["sync", "background"] = "sync"
+    conversation_id: str | None = None
     options: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -32,4 +33,5 @@ class RuntimeQueryResponse(BaseModel):
     error: dict[str, Any] | None = None
     polling_url: str | None = None
     run_url: str | None = None
+    conversation_id: str | None = None
     raw: dict[str, Any] = Field(default_factory=dict)

@@ -3,6 +3,19 @@ from pydantic import BaseModel
 from process_app.schemas.api_log_profile import LogColumnMapping
 
 
+class SuggestedCaseFilter(BaseModel):
+    label: str
+    group: str = "AI suggested"
+    description: str = ""
+    include_terms: list[str] = []
+
+
+class LogProcessContext(BaseModel):
+    summary: str = ""
+    suggested_kpis: list[str] = []
+    suggested_case_filters: list[SuggestedCaseFilter] = []
+
+
 class LogUploadResponse(BaseModel):
     log_id: str
     original_filename: str
@@ -15,4 +28,6 @@ class LogUploadResponse(BaseModel):
     detected_case_column: str | None = None
     detected_activity_column: str | None = None
     detected_timestamp_column: str | None = None
+    detected_resource_column: str | None = None
     column_mapping: LogColumnMapping | None = None
+    process_context: LogProcessContext | None = None

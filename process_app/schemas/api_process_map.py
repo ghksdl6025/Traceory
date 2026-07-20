@@ -35,6 +35,8 @@ class ProcessMapSummary(BaseModel):
 class ProcessMapResponse(BaseModel):
     log_id: str
     metric: Literal["frequency", "performance"] = "frequency"
+    selected_filter_key: str | None = None
+    discovery_algorithm: str = "pm4py_heuristics"
     mapping: LogColumnMapping
     nodes: list[ProcessMapNode] = Field(default_factory=list)
     edges: list[ProcessMapEdge] = Field(default_factory=list)

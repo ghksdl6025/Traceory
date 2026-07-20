@@ -1,0 +1,14 @@
+from pydantic import BaseModel, Field
+
+
+class AppSettingsResponse(BaseModel):
+    openai_api_key_configured: bool
+    openai_model: str
+    openai_model_choices: list[str]
+    encryption: str
+
+
+class AppSettingsUpdateRequest(BaseModel):
+    openai_api_key: str | None = Field(default=None)
+    openai_model: str | None = Field(default=None)
+    clear_openai_api_key: bool = False

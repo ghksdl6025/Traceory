@@ -6,7 +6,7 @@ from typing import Any
 
 from mcp.server.fastmcp import FastMCP
 
-from tools.documentation_tools import retrieve_process_documentation_core
+from tools.documentation_tools import retrieve_process_policy_core
 
 from orchestration.action_approval import (
     create_approval_request_from_parts,
@@ -104,6 +104,32 @@ def get_average_waiting_times(event_log_path: str | None = None) -> dict[str, An
         )
     }
 
+
+@mcp.tool()
+def detect_rework_loops(event_log_path: str | None = None) -> dict[str, Any]:
+    """
+    Return cases with repeated activities, useful for loop or workaround questions.
+    """
+    return {
+        "result": _call_process_analysis_tool(
+            "detect_repeated_activities",
+            _with_event_log_path({}, event_log_path),
+        )
+    }
+
+
+@mcp.tool()
+def get_activity_statistics(event_log_path: str | None = None) -> dict[str, Any]:
+    """
+    Return activity frequencies for a basic event-log overview.
+    """
+    return {
+        "result": _call_process_analysis_tool(
+            "get_activity_statistics",
+            _with_event_log_path({}, event_log_path),
+        )
+    }
+
 @mcp.tool()
 def get_transition_waiting_times(
     from_activity: str,
@@ -142,7 +168,7 @@ def retrieve_process_policy(query: str, top_k: int = 3) -> dict[str, Any]:
     """
     Retrieve relevant process documentation, SLA, or policy evidence.
     """
-    return {"result": retrieve_process_documentation_core(query, top_k)}
+    return {"result": retrieve_process_policy_core(query, top_k)}
 
 @mcp.tool()
 def create_approval_request(

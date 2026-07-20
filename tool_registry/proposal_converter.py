@@ -93,6 +93,8 @@ def convert_tool_proposal_draft_to_spec(
         name=_snake_case_tool_name(draft.name),
         description=draft.description,
         rationale=draft.rationale,
+        method_basis=draft.method_basis,
+        source_references=draft.source_references,
         input_schema={
             "type": "object",
             "properties": input_properties,

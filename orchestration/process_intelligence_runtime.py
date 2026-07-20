@@ -1206,8 +1206,12 @@ def _mcp_tools_called(evidence: dict[str, Any]) -> list[str]:
     tools: list[str] = []
     if "transition_candidates" in evidence:
         tools.append("find_transitions")
+    if "activity_statistics" in evidence:
+        tools.append("get_activity_statistics")
     if "average_waiting_times" in evidence:
         tools.append("get_average_waiting_times")
+    if "rework_loops" in evidence:
+        tools.append("detect_rework_loops")
     if "case_durations" in evidence:
         tools.append("get_case_durations")
     if "documentation_evidence" in evidence:
@@ -1217,7 +1221,12 @@ def _mcp_tools_called(evidence: dict[str, Any]) -> list[str]:
 
 def _evidence_types(evidence: dict[str, Any]) -> list[str]:
     types: list[str] = []
-    if "average_waiting_times" in evidence or "case_durations" in evidence:
+    if (
+        "activity_statistics" in evidence
+        or "average_waiting_times" in evidence
+        or "case_durations" in evidence
+        or "rework_loops" in evidence
+    ):
         types.append("event_log")
     if "documentation_evidence" in evidence:
         types.append("process_documentation")

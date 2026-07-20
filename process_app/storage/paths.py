@@ -7,5 +7,6 @@ def ensure_app_dirs() -> None:
         settings.uploads_dir,
         settings.runs_dir,
         settings.artifacts_dir,
+        settings.conversations_dir,
     ]:
         path.mkdir(parents=True, exist_ok=True)

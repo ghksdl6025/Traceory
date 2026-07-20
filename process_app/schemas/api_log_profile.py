@@ -25,6 +25,13 @@ class LogPreviewResponse(BaseModel):
     preview_limit: int
 
 
+class DomainKpi(BaseModel):
+    label: str
+    value: str
+    reference: str
+    source: str = "backend"
+
+
 class LogProfileResponse(BaseModel):
     log_id: str
     detected_format: str
@@ -45,3 +52,4 @@ class LogProfileResponse(BaseModel):
     average_case_duration_seconds: float | None = None
     median_case_duration_seconds: float | None = None
     simple_bottleneck_candidates: list[dict[str, Any]] = Field(default_factory=list)
+    domain_kpis: list[DomainKpi] = Field(default_factory=list)

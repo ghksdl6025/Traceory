@@ -38,6 +38,8 @@ def test_agent_draft_converts_to_backend_proposal_spec():
     spec = convert_tool_proposal_draft_to_spec(draft)
 
     assert spec.name == "detect_rework_loops"
+    assert spec.method_basis == draft.method_basis
+    assert spec.source_references == draft.source_references
     assert spec.input_schema["type"] == "object"
     assert spec.input_schema["properties"]["activity"] == {
         "type": "string",
@@ -72,6 +74,8 @@ def test_agent_draft_title_name_converts_to_backend_snake_case():
         ({"required_evidence": []}, "required_evidence"),
         ({"safety_level": ToolSafetyLevel.EXECUTION_LIKE}, "safety_level"),
         ({"test_cases": []}, "test_cases"),
+        ({"method_basis": ""}, "method_basis"),
+        ({"source_references": []}, "source_references"),
         ({"pseudo_code": "Use subprocess to run a shell command."}, "implementation"),
     ],
 )

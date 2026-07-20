@@ -8,6 +8,12 @@ from tool_registry.schemas import (
     ToolSpec,
 )
 from tool_registry.process_analysis_registry import build_process_analysis_tool_registry
+from tools.event_log_tools import (
+    detect_rework_loops_core,
+    get_activity_statistics_core,
+    get_average_waiting_times_core,
+    get_case_durations_core,
+)
 
 
 def test_registry_lists_registered_tools():
@@ -16,6 +22,8 @@ def test_registry_lists_registered_tools():
     tool_names = {tool.name for tool in registry.list_tools()}
 
     assert "find_transitions_by_keyword" in tool_names
+    assert "get_activity_statistics" in tool_names
+    assert "detect_repeated_activities" in tool_names
     assert "get_average_waiting_times" in tool_names
     assert "get_case_durations" in tool_names
     assert "get_transition_waiting_times" in tool_names
@@ -101,3 +109,33 @@ def test_process_analysis_tools_are_read_only_event_log_tools():
         assert any("Read-only" in constraint for constraint in spec.safety_constraints)
         assert any("Does not execute business actions" in constraint for constraint in spec.safety_constraints)
         assert any("Does not modify source event logs" in constraint for constraint in spec.safety_constraints)
+
+
+def test_process_analysis_tools_accept_uploaded_log_column_names():
+    event_log_path = "data/sample_log2.csv"
+
+    waiting_times = get_average_waiting_times_core(event_log_path=event_log_path)
+    case_durations = get_case_durations_core(event_log_path=event_log_path)
+
+    assert waiting_times
+    assert case_durations
+    assert all("transition" in row for row in waiting_times)
+    assert all("waiting_hours" in row for row in waiting_times)
+    assert all("case_id" in row for row in case_durations)
+
+
+def test_activity_statistics_accept_uploaded_log_column_names():
+    stats = get_activity_statistics_core(event_log_path="data/sample_log2.csv")
+
+    assert stats
+    assert "activity" in stats[0]
+    assert "count" in stats[0]
+
+
+def test_rework_loop_tool_accepts_uploaded_log_column_names():
+    loops = detect_rework_loops_core(event_log_path="data/sample_log2.csv")
+
+    assert loops
+    assert loops[0]["case_id"]
+    assert loops[0]["repeated_activities"]
+    assert loops[0]["repeat_count"] > 0

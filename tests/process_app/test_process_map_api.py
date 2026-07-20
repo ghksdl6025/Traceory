@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from fastapi.testclient import TestClient
 
 from process_app.config import settings
@@ -77,6 +79,28 @@ def test_process_map_edge_counts_and_waiting_time_are_correct(tmp_path, monkeypa
     assert edges[("Approve", "Ship")]["median_waiting_seconds"] == 9000.0
 
 
+def test_process_map_respects_case_filter_key(tmp_path, monkeypatch):
+    client = configure_tmp_app(tmp_path, monkeypatch)
+    log_id = upload(client, b"""case_id,activity,timestamp
+1,Create,2024-01-01T00:00:00Z
+1,Approve,2024-01-01T01:00:00Z
+1,Ship,2024-01-01T02:00:00Z
+2,Create,2024-01-02T00:00:00Z
+2,Reject,2024-01-02T01:00:00Z
+""")
+
+    payload = client.get(f"/api/logs/{log_id}/process-map?filter_key=outcome_approved").json()
+
+    assert payload["selected_filter_key"] == "outcome_approved"
+    assert payload["summary"]["case_count"] == 1
+    assert payload["summary"]["event_count"] == 3
+    assert {node["id"] for node in payload["nodes"]} == {"Create", "Approve", "Ship"}
+    assert {(edge["source"], edge["target"]) for edge in payload["edges"]} == {
+        ("Create", "Approve"),
+        ("Approve", "Ship"),
+    }
+
+
 def test_process_map_missing_timestamp_returns_warning(tmp_path, monkeypatch):
     client = configure_tmp_app(tmp_path, monkeypatch)
     log_id = upload(client, b"case_id,activity\n1,A\n1,B\n")
@@ -132,3 +156,55 @@ def test_process_map_empty_csv_returns_clear_error(tmp_path, monkeypatch):
 
     assert response.status_code == 400
     assert response.json()["detail"]["error_code"] == "invalid_csv"
+
+
+def test_repository_sample_logs_support_workbench_endpoints(tmp_path, monkeypatch):
+    client = configure_tmp_app(tmp_path, monkeypatch)
+
+    for sample_name in ["sample_log.csv", "sample_log2.csv"]:
+        log_id = upload(client, Path("data", sample_name).read_bytes())
+
+        profile = client.get(f"/api/logs/{log_id}/profile").json()
+        process_map = client.get(f"/api/logs/{log_id}/process-map?metric=performance").json()
+        cases = client.get(f"/api/logs/{log_id}/cases").json()
+        variants = client.get(f"/api/logs/{log_id}/variants").json()
+
+        assert profile["case_count"] > 0
+        assert profile["event_count"] > 0
+        assert process_map["nodes"]
+        assert cases["cases"]
+        assert variants["variants"]
+
+
+def test_sample_log3_supports_user_confirmed_column_mapping(tmp_path, monkeypatch):
+    client = configure_tmp_app(tmp_path, monkeypatch)
+    log_id = upload(client, Path("data", "sample_log3.csv").read_bytes())
+
+    log = client.get(f"/api/logs/{log_id}").json()
+    assert "Process context has not been inferred yet" in log["process_context"]["summary"]
+    assert "Approval rate" not in log["process_context"]["suggested_kpis"]
+
+    preview = client.get(f"/api/logs/{log_id}/preview").json()
+    assert {"Case ID", "Activity", "Complete Timestamp"}.issubset(set(preview["columns"]))
+
+    mapping_response = client.post(
+        f"/api/logs/{log_id}/column-mapping",
+        json={
+            "case_id_column": "Case ID",
+            "activity_column": "Activity",
+            "timestamp_column": "Complete Timestamp",
+            "resource_column": "Resource",
+        },
+    )
+    assert mapping_response.status_code == 200
+
+    profile = client.get(f"/api/logs/{log_id}/profile").json()
+    process_map = client.get(f"/api/logs/{log_id}/process-map?metric=performance").json()
+    cases = client.get(f"/api/logs/{log_id}/cases").json()
+    variants = client.get(f"/api/logs/{log_id}/variants").json()
+
+    assert profile["case_count"] > 0
+    assert profile["event_count"] > 0
+    assert process_map["nodes"]
+    assert cases["cases"]
+    assert variants["variants"]

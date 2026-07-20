@@ -58,6 +58,8 @@ async def run_agentic_supervisor(
             "with needs_web_evidence=true. Do not claim internal policy proves external causes. "
             "If the process analyst reports status='needs_new_tool' or "
             "tool_gap.is_tool_gap=true with a proposed_tool_draft, do not finalize the answer. "
+            "If collected_evidence contains rework_loops, treat loop/rework analysis evidence as available "
+            "and do not request a new loop-detection tool for that same question. "
             "Return status='needs_tool_proposal', next_step='store_tool_proposal', "
             "final_answer_ready=false, and explain that the proposed read-only analysis tool "
             "must be stored for human/developer review only, not executed or registered. "

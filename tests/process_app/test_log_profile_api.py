@@ -2,6 +2,8 @@ from fastapi.testclient import TestClient
 
 from process_app.config import settings
 from process_app.main import create_app
+from process_app.services.app_settings_service import AppSettingsService
+from process_app.services.process_context_service import ProcessContextService, _build_prompt
 
 
 def configure_tmp_app(tmp_path, monkeypatch) -> TestClient:
@@ -88,6 +90,41 @@ def test_profile_endpoint_computes_counts_and_variants(tmp_path, monkeypatch):
     assert payload["simple_bottleneck_candidates"][0]["transition"] == "Approve -> Ship"
 
 
+def test_profile_endpoint_returns_backend_domain_kpis(tmp_path, monkeypatch):
+    client = configure_tmp_app(tmp_path, monkeypatch)
+    log_id = upload(client, b"""case_id,activity,timestamp
+1,start_event_Loan application received,2024-01-01T00:00:00Z
+1,Approve application,2024-01-01T04:00:00Z
+1,end_event_Loan application approved,2024-01-01T08:00:00Z
+2,start_event_Loan application received,2024-01-02T00:00:00Z
+2,Return application back to applicant,2024-01-02T01:00:00Z
+2,Receive updated application,2024-01-02T03:00:00Z
+2,Reject application,2024-01-02T08:00:00Z
+3,start_event_Loan application received,2024-01-03T00:00:00Z
+3,Assess loan risk,2024-01-03T02:00:00Z
+3,Reject application,2024-01-03T05:00:00Z
+""", filename="loan.csv")
+    client.post(
+        f"/api/logs/{log_id}/process-context",
+        json={
+            "summary": "Loan application process.",
+            "suggested_kpis": [
+                "Application-to-decision cycle time",
+                "Approval rate",
+                "Rework / return-to-applicant rate",
+            ],
+        },
+    )
+
+    payload = client.get(f"/api/logs/{log_id}/profile").json()
+
+    kpis = {item["label"]: item for item in payload["domain_kpis"]}
+    assert kpis["Approval rate"]["value"] == "33.3%"
+    assert kpis["Rework / return-to-applicant rate"]["value"] == "33.3%"
+    assert kpis["Application-to-decision cycle time"]["value"] == "7.0h"
+    assert all(item["source"] == "backend" for item in payload["domain_kpis"])
+
+
 def test_column_mapping_endpoint_persists_mapping(tmp_path, monkeypatch):
     client = configure_tmp_app(tmp_path, monkeypatch)
     log_id = upload(client, b"case,task,completeTime\n1,A,2024-01-01\n")
@@ -129,3 +166,80 @@ def test_unknown_log_id_returns_404(tmp_path, monkeypatch):
     assert client.get("/api/logs/missing/preview").status_code == 404
     assert client.get("/api/logs/missing/profile").status_code == 404
     assert client.post("/api/logs/missing/column-mapping", json={}).status_code == 404
+
+
+def test_process_context_inference_uses_llm_result(tmp_path, monkeypatch):
+    client = configure_tmp_app(tmp_path, monkeypatch)
+    log_id = upload(client, b"""Case ID,Activity,Complete Timestamp
+1,Create Fine,2024-01-01
+1,Send Fine,2024-01-02
+1,Payment,2024-01-03
+""")
+    client.post(
+        f"/api/logs/{log_id}/column-mapping",
+        json={
+            "case_id_column": "Case ID",
+            "activity_column": "Activity",
+            "timestamp_column": "Complete Timestamp",
+        },
+    )
+
+    class FakeSettings(AppSettingsService):
+        def get_openai_api_key(self):
+            return "test-key"
+
+        def get_openai_model(self):
+            return "test-model"
+
+    class FakeResponses:
+        def create(self, **kwargs):
+            assert kwargs["model"] == "test-model"
+            assert "Create Fine" in kwargs["input"]
+            return type(
+                "Response",
+                (),
+                {
+                    "output_text": (
+                        '{"summary":"Fine collection process with notification and payment steps.",'
+                        '"suggested_kpis":["Fine-to-payment cycle time","Payment rate","Share of cases requiring penalty addition","Unmapped custom KPI"],'
+                        '"suggested_case_filters":['
+                        '{"label":"Payment cases","group":"AI suggested","description":"Cases that reached payment","include_terms":["Payment"]}'
+                        "]}"
+                    )
+                },
+            )()
+
+    fake_client = type("Client", (), {"responses": FakeResponses()})()
+    log = ProcessContextService(settings_service=FakeSettings(), client=fake_client).infer(log_id)
+
+    assert log is not None
+    assert log.process_context is not None
+    assert log.process_context.summary == "Fine collection process with notification and payment steps."
+    assert log.process_context.suggested_kpis == [
+        "Fine-to-payment cycle time",
+        "Payment rate",
+        "Share of cases requiring penalty addition",
+        "Unmapped custom KPI",
+    ]
+    assert log.process_context.suggested_case_filters[0].label == "Payment cases"
+
+    kpis = {item["label"]: item for item in client.get(f"/api/logs/{log_id}/profile").json()["domain_kpis"]}
+    assert kpis["Fine-to-payment cycle time"]["source"] == "backend"
+    assert kpis["Payment rate"]["value"] == "100.0%"
+    assert kpis["Payment rate"]["source"] == "temporary_function"
+    assert kpis["Share of cases requiring penalty addition"]["value"] == "0.0%"
+    assert "Unmapped custom KPI" not in kpis
+    assert all(item["value"] != "Not calculated" for item in kpis.values())
+
+    cases = client.get(f"/api/logs/{log_id}/cases").json()
+    ai_filter = next(item for item in cases["available_filters"] if item["label"] == "Payment cases")
+    assert ai_filter["case_count"] == 1
+    filtered = client.get(f"/api/logs/{log_id}/cases?filter_key={ai_filter['key']}").json()
+    assert filtered["filtered_cases"] == 1
+
+
+def test_process_context_prompt_requests_four_kpis_and_filters():
+    prompt = _build_prompt(filename="sample.csv", columns=["case", "activity"], activities=["A (2)"])
+
+    assert "at least 4 suggested_kpis" in prompt
+    assert "at least 4 suggested_case_filters" in prompt

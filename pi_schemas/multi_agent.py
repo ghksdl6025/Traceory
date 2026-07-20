@@ -53,6 +53,14 @@ class ProcessAnalysisToolProposalDraft(BaseModel):
     name: str
     description: str
     rationale: str
+    method_basis: str = Field(
+        min_length=1,
+        description="Named method, paper, documentation, or accepted process-mining basis for the proposed algorithm.",
+    )
+    source_references: List[str] = Field(
+        default_factory=list,
+        description="Paper, documentation, or source references supporting the proposed method.",
+    )
     input_parameters: List[ToolParameterSpec] = Field(default_factory=list)
     output_fields: List[ToolOutputFieldSpec] = Field(default_factory=list)
     safety_constraints: List[str] = Field(default_factory=list)
