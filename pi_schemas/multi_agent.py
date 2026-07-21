@@ -246,6 +246,8 @@ class MultiAgentDiagnosisAnswer(BaseModel):
     final_answer_ready: bool = True
     missing_items: List[str] = Field(default_factory=list)
     specialist_outputs: SpecialistOutputs = Field(default_factory=SpecialistOutputs)
+    analysis_plan: Dict[str, Any] = Field(default_factory=dict)
+    evidence_context: Dict[str, Any] = Field(default_factory=dict)
 
 class ApprovalRequest(BaseModel):
     """

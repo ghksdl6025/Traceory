@@ -135,9 +135,13 @@ class ProcessMiningMCPClient:
         self,
         query: str,
         top_k: int = 3,
+        documentation_path: str | None = None,
     ) -> Any:
+        arguments = {"query": query, "top_k": top_k}
+        if documentation_path:
+            arguments["documentation_path"] = documentation_path
         return await self._call_tool(
-            "retrieve_process_policy", {"query": query, "top_k": top_k}
+            "retrieve_process_policy", arguments
         )
     
     async def create_approval_request(

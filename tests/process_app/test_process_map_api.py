@@ -208,3 +208,26 @@ def test_sample_log3_supports_user_confirmed_column_mapping(tmp_path, monkeypatc
     assert process_map["nodes"]
     assert cases["cases"]
     assert variants["variants"]
+
+
+def test_process_map_keeps_rare_start_and_end_activities(tmp_path, monkeypatch):
+    client = configure_tmp_app(tmp_path, monkeypatch)
+    rows = ["case_id,activity,timestamp"]
+    for case_id in range(1, 21):
+        rows.extend([
+            f"{case_id},Common start,2024-01-01T00:00:00Z",
+            f"{case_id},Common end,2024-01-01T01:00:00Z",
+        ])
+    rows.extend([
+        "21,Rare start,2024-01-01T00:00:00Z",
+        "21,Rare end,2024-01-01T01:00:00Z",
+    ])
+    log_id = upload(client, ("\n".join(rows) + "\n").encode())
+
+    nodes = {
+        node["id"]: node
+        for node in client.get(f"/api/logs/{log_id}/process-map").json()["nodes"]
+    }
+
+    assert nodes["Rare start"]["is_start"] is True
+    assert nodes["Rare end"]["is_end"] is True

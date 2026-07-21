@@ -78,3 +78,36 @@ def test_log_delete_removes_upload_from_index(tmp_path, monkeypatch):
     assert response.status_code == 200
     assert client.get(f"/api/logs/{payload['log_id']}").status_code == 404
     assert client.get("/api/logs").json() == []
+
+
+def test_identical_upload_reuses_the_saved_log(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(settings, "uploads_dir", tmp_path / "uploads")
+
+    client = TestClient(create_app())
+    content = b"case_id,activity,timestamp\n1,A,2024-01-01\n"
+    first = client.post("/api/logs/upload", files={"file": ("same.csv", content, "text/csv")}).json()
+    second = client.post("/api/logs/upload", files={"file": ("same.csv", content, "text/csv")}).json()
+
+    assert second["log_id"] == first["log_id"]
+    assert second["content_hash"] == first["content_hash"]
+    assert client.get("/api/logs").json()[0]["log_id"] == first["log_id"]
+
+
+def test_same_filename_with_changed_content_creates_a_new_version(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(settings, "uploads_dir", tmp_path / "uploads")
+
+    client = TestClient(create_app())
+    first = client.post(
+        "/api/logs/upload",
+        files={"file": ("changed.csv", b"case_id,activity\n1,A\n", "text/csv")},
+    ).json()
+    second = client.post(
+        "/api/logs/upload",
+        files={"file": ("changed.csv", b"case_id,activity\n1,B\n", "text/csv")},
+    ).json()
+
+    assert second["log_id"] != first["log_id"]
+    assert second["content_hash"] != first["content_hash"]
+    assert (first["version"], second["version"]) == (1, 2)

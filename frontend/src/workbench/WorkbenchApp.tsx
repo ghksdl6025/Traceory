@@ -15,33 +15,34 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { artifactUrl } from "../api/artifacts";
+import { getCaseFilterOptions } from "../api/cases";
 import { getHealth, type HealthResponse } from "../api/health";
 import { getAppSettings, updateAppSettings, type AppSettings } from "../api/settings";
+import { compareVariants } from "../api/variants";
+import { deleteDocument, listDocuments, uploadDocument, type DocumentRecord } from "../api/documents";
 import { artifactRows } from "../adapters/artifactAdapter";
 import { adaptProcessMap, type WorkbenchFlowNode, type WorkbenchMapEdgeData } from "../adapters/processMapAdapter";
 import { adaptProfile, formatSeconds } from "../adapters/profileAdapter";
 import { runStatusLabel } from "../adapters/runAdapter";
 import type {
+  CaseFilterContext,
+  CaseFilterMetadataResponse,
   CaseFilterOption,
   LogColumnMapping,
   LogUploadResponse,
   ProcessMapMetric,
   VariantListResponse,
+  VariantComparisonResponse,
   VariantSummary,
 } from "../types/api";
 import { useWorkbench } from "./WorkbenchProvider";
-import { type ScreenId } from "./mockData";
+import { type ScreenId } from "./workbenchTypes";
 
-const screens: Array<[ScreenId, string]> = [
+const primaryScreens: Array<[ScreenId, string]> = [
   ["import", "Import"],
-  ["logs", "Logs"],
-  ["map", "Map"],
-  ["statistics", "Statistics"],
-  ["cases", "Cases"],
+  ["map", "Overview"],
   ["agent", "Agent"],
-  ["actions", "Actions"],
-  ["artifacts", "Artifacts"],
-  ["settings", "Settings"],
+  ["cases", "Cases"],
 ];
 
 const nodeTypes = {
@@ -55,7 +56,9 @@ const edgeTypes = {
 
 export function WorkbenchApp() {
   const { screen, setScreen, imported, phase, activeLog, activeRun } = useWorkbench();
-  const screenLabel = screens.find(([id]) => id === screen)?.[1] ?? "Workbench";
+  const screenLabel = screen === "map" || screen === "statistics" ? "Overview" :
+    primaryScreens.find(([id]) => id === screen)?.[1] ??
+    (screen === "logs" ? "History" : screen === "settings" ? "Settings" : "Run files");
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [healthError, setHealthError] = useState(false);
 
@@ -76,10 +79,10 @@ export function WorkbenchApp() {
     <div className="workbench-shell">
       <aside className="nav-rail">
         <div className="brand-mark">AP</div>
-        {screens.map(([id, label]) => (
+        {primaryScreens.map(([id, label]) => (
           <button
-            className={screen === id ? "nav-item active" : "nav-item"}
-            disabled={!imported && id !== "import" && id !== "logs" && id !== "settings"}
+            className={screen === id || (id === "map" && screen === "statistics") ? "nav-item active" : "nav-item"}
+            disabled={!imported && id !== "import"}
             key={id}
             onClick={() => setScreen(id)}
             type="button"
@@ -109,6 +112,8 @@ export function WorkbenchApp() {
               <StatusPill tone="info" label="Analyzing" />
             )}
             {activeRun?.approval_id && <span className="pill warning">Approval pending</span>}
+            <button className="ghost icon-button" onClick={() => setScreen("logs")} type="button">History</button>
+            {activeRun && <button className="ghost icon-button" onClick={() => setScreen("artifacts")} type="button">Run files</button>}
             <button className="ghost icon-button" onClick={() => setScreen("settings")} type="button" aria-label="Settings">⚙ Settings</button>
           </div>
         </header>
@@ -120,7 +125,6 @@ export function WorkbenchApp() {
           {screen === "statistics" && <StatisticsScreen />}
           {screen === "cases" && <CasesScreen />}
           {screen === "agent" && <AgentScreen />}
-          {screen === "actions" && <ActionsScreen />}
           {screen === "artifacts" && <ArtifactsScreen />}
           {screen === "settings" && <SettingsScreen onSaved={refreshHealth} />}
         </main>
@@ -452,12 +456,29 @@ function LogsScreen() {
     await loadRecentLogs();
   }
 
+  async function deleteAllLogs() {
+    if (!recentLogs.length) return;
+    if (!window.confirm(`Delete all ${recentLogs.length} saved upload(s)?`)) return;
+    for (const log of recentLogs) await deleteUploadedLog(log.log_id);
+    await loadRecentLogs();
+  }
+
   return (
     <section className="screen-grid">
       <section className="panel">
         <div className="table-heading">
           <PageIntro title="Saved logs" description="Open an uploaded log without uploading it again." />
-          <button className="ghost" onClick={() => void loadRecentLogs()} type="button">Refresh</button>
+          <div className="button-row">
+            <button className="ghost" onClick={() => void loadRecentLogs()} type="button">Refresh</button>
+            <button
+              className="ghost recent-log-delete"
+              disabled={!recentLogs.length || recentLogsStatus === "loading"}
+              onClick={() => void deleteAllLogs()}
+              type="button"
+            >
+              Delete all
+            </button>
+          </div>
         </div>
       </section>
       {recentLogsStatus === "loading" && <section className="panel">Loading saved logs...</section>}
@@ -472,13 +493,23 @@ function LogsScreen() {
               <strong>{group.filename}</strong>
               <span>{group.logs.length}</span>
             </div>
-            <span>{fourWordContext(group.contextLog)}</span>
+            <span>{fourWordContext(group.latest)}</span>
             <small>{formatShortDateTime(group.latest.created_at)}</small>
             <span className="muted">{group.latest.row_count ?? "Unknown"} rows / {group.latest.columns.length} columns</span>
             <div className="button-row">
               <button onClick={() => void openUploadedLog(group.latest.log_id)} type="button">Open latest</button>
               <button className="ghost recent-log-delete" onClick={() => void deleteGroup(group)} type="button">Delete</button>
             </div>
+            {group.logs.length > 1 && (
+              <details className="saved-log-versions">
+                <summary>{group.logs.length} saved versions</summary>
+                {group.logs.map((log) => (
+                  <button key={log.log_id} className="ghost" onClick={() => void openUploadedLog(log.log_id)} type="button">
+                    v{log.version ?? 1} · {formatShortDateTime(log.created_at)}
+                  </button>
+                ))}
+              </details>
+            )}
           </article>
         ))}
         {!groupedLogs.length && recentLogsStatus !== "loading" && (
@@ -492,7 +523,6 @@ function LogsScreen() {
 type LogGroup = {
   filename: string;
   latest: LogUploadResponse;
-  contextLog: LogUploadResponse;
   logs: LogUploadResponse[];
 };
 
@@ -507,7 +537,6 @@ function groupLogsByFilename(logs: LogUploadResponse[]): LogGroup[] {
       return {
         filename,
         latest: sorted[0],
-        contextLog: sorted.find((log) => hasUsefulContext(log)) ?? sorted[0],
         logs: sorted,
       };
     })
@@ -516,6 +545,7 @@ function groupLogsByFilename(logs: LogUploadResponse[]): LogGroup[] {
 
 function MapScreen() {
   const {
+    setScreen,
     activeLog,
     profile,
     profileStatus,
@@ -548,7 +578,8 @@ function MapScreen() {
   return (
     <div className="map-layout">
       <section className="center-panel">
-        <PageIntro title="Process map" description="Explore the process flow and switch between frequency and performance views." />
+        <PageIntro title="Overview" description="Understand the process flow, context, and core performance evidence." />
+        <OverviewTabs active="map" onChange={setScreen} />
         {activeLog && (
           <section className="process-context-card">
             <div className="process-context-heading">
@@ -614,7 +645,6 @@ function MapScreen() {
               value={Math.min(topVariantPaths, maxVariantPaths)}
             />
           </label>
-          <span className="muted">{processMap?.discovery_algorithm ?? "No discovery result"}</span>
         </div>
 
         {processMapError && <ErrorMessage message={processMapError} onRetry={retryProcessMap} />}
@@ -665,7 +695,7 @@ function MapScreen() {
 }
 
 function StatisticsScreen() {
-  const { activeLog, profile, profileStatus, profileError, retryProfile, variants, variantsStatus, variantsError, retryVariants } = useWorkbench();
+  const { activeLog, profile, profileStatus, profileError, retryProfile, variants, variantsStatus, variantsError, retryVariants, setScreen } = useWorkbench();
   const uiProfile = adaptProfile(profile, activeLog);
   const calculatedKpis = profile?.domain_kpis ?? [];
 
@@ -675,7 +705,10 @@ function StatisticsScreen() {
 
   return (
     <div className="screen-grid">
-      <PageIntro title="Statistics" description="Read the log-level KPIs, variants, and likely bottleneck candidates." />
+      <div>
+        <PageIntro title="Overview" description="Review the core process measures and most common execution paths." />
+        <OverviewTabs active="statistics" onChange={setScreen} />
+      </div>
       <section className="panel kpi-grid">
         <Metric className="primary-kpi" label="Cases" value={uiProfile.caseCount} />
         <Metric className="primary-kpi" label="Events" value={uiProfile.eventCount} />
@@ -715,6 +748,9 @@ function StatisticsScreen() {
           <Table title="" columns={["Sequence", "Cases"]} rows={uiProfile.topVariants.slice(0, 5)} />
         )}
       </Collapsible>
+      <Collapsible title="Compare variants">
+        <VariantComparisonPanel logId={activeLog?.log_id ?? null} variants={variants} />
+      </Collapsible>
       <Collapsible title="Bottleneck candidates">
         <Table title="" columns={["Transition", "Avg waiting"]} rows={uiProfile.bottlenecks.slice(0, 5)} />
       </Collapsible>
@@ -728,7 +764,11 @@ function CasesScreen() {
     casesStatus,
     casesError,
     selectedCaseFilterKey,
+    caseFilterContext,
     setCaseFilter,
+    applyCaseFilterContext,
+    profile,
+    activeLog,
     processMap,
     processMapMetric,
     processMapStatus,
@@ -757,20 +797,29 @@ function CasesScreen() {
             selected={selectedCaseFilterKey}
             onSelect={setCaseFilter}
           />
+          <CaseFilterForm
+            context={caseFilterContext}
+            logId={activeLog?.log_id ?? null}
+            onApply={applyCaseFilterContext}
+          />
         </div>
         {casesStatus === "loading" && <p className="muted">Loading cases...</p>}
         {casesError && <ErrorMessage message={casesError} />}
         <section className="case-filter-summary">
-          <h3>{selectedFilter?.label ?? "All cases"}</h3>
+          <h3>{selectedFilter?.label ?? (selectedCaseFilterKey === "custom" ? "Custom filter" : "All cases")}</h3>
           <strong>{(cases?.filtered_cases ?? 0).toLocaleString()}</strong>
           <p className="muted">matching cases from {(cases?.total_cases ?? 0).toLocaleString()} total cases</p>
           {selectedFilter && <p>{selectedFilter.description}</p>}
+          <ActiveFilterSummary context={caseFilterContext} />
+          {casesStatus === "loaded" && cases?.filtered_cases === 0 && (
+            <p className="empty-guidance">No cases match these filters. Widen the date or duration range, or clear one condition.</p>
+          )}
         </section>
       </section>
       <section className="panel case-detail">
         <div className="page-toolbar">
           <div>
-            <h3>{selectedFilter?.label ?? "All cases"} process map</h3>
+            <h3>{selectedFilter?.label ?? (selectedCaseFilterKey === "custom" ? "Custom filter" : "All cases")} process map</h3>
             <p className="muted">This map reflects the selected case filter.</p>
           </div>
           <div className="segmented">
@@ -794,7 +843,7 @@ function CasesScreen() {
           {uiMap.nodes.length ? (
             <ReactFlow
               edges={uiMap.flowEdges}
-              key={`${processMap?.selected_filter_key ?? "all"}-${processMapMetric}-${selectedVisiblePaths}-${uiMap.nodes.length}-${uiMap.flowEdges.length}`}
+              key={`${JSON.stringify(processMap?.filter_context)}-${processMapMetric}-${selectedVisiblePaths}-${uiMap.nodes.length}-${uiMap.flowEdges.length}`}
               fitView
               fitViewOptions={{ maxZoom: 1.3, minZoom: 0.04, padding: 0.03 }}
               minZoom={0.04}
@@ -817,6 +866,128 @@ function CasesScreen() {
   );
 }
 
+function CaseFilterForm({
+  context,
+  logId,
+  onApply,
+}: {
+  context: CaseFilterContext;
+  logId: string | null;
+  onApply: (context: CaseFilterContext) => Promise<void>;
+}) {
+  const [metadata, setMetadata] = useState<CaseFilterMetadataResponse | null>(null);
+  const [metadataError, setMetadataError] = useState("");
+  const [draft, setDraft] = useState({
+    startTime: context.start_time ?? "",
+    endTime: context.end_time ?? "",
+    variant: context.variant ?? "",
+    activity: context.activity ?? "",
+    minHours: context.min_duration_seconds ? String(context.min_duration_seconds / 3600) : "",
+    maxHours: context.max_duration_seconds ? String(context.max_duration_seconds / 3600) : "",
+    attributeColumn: context.attribute_column ?? "",
+    attributeValue: context.attribute_value ?? "",
+  });
+
+  useEffect(() => {
+    if (!logId) return;
+    getCaseFilterOptions(logId, draft.attributeColumn || undefined)
+      .then(setMetadata)
+      .catch((error) => setMetadataError(error instanceof Error ? error.message : "Could not load filter choices."));
+  }, [logId, draft.attributeColumn]);
+
+  const timeMin = toDateTimeInput(metadata?.time_start);
+  const timeMax = toDateTimeInput(metadata?.time_end);
+  const durationMinHours = secondsToHours(metadata?.duration_min_seconds);
+  const durationMaxHours = secondsToHours(metadata?.duration_max_seconds);
+  const invalidTimeRange = Boolean(draft.startTime && draft.endTime && draft.startTime > draft.endTime);
+  const invalidDurationRange = Boolean(
+    draft.minHours && draft.maxHours && Number(draft.minHours) > Number(draft.maxHours),
+  );
+  const invalidAttribute = Boolean(draft.attributeColumn && !draft.attributeValue);
+  const invalid = invalidTimeRange || invalidDurationRange || invalidAttribute;
+
+  function apply() {
+    void onApply({
+      start_time: draft.startTime || null,
+      end_time: draft.endTime || null,
+      variant: draft.variant || null,
+      activity: draft.activity || null,
+      min_duration_seconds: draft.minHours ? Number(draft.minHours) * 3600 : null,
+      max_duration_seconds: draft.maxHours ? Number(draft.maxHours) * 3600 : null,
+      attribute_column: draft.attributeColumn || null,
+      attribute_value: draft.attributeValue || null,
+    });
+  }
+
+  function clear() {
+    setDraft({
+      startTime: "",
+      endTime: "",
+      variant: "",
+      activity: "",
+      minHours: "",
+      maxHours: "",
+      attributeColumn: "",
+      attributeValue: "",
+    });
+    void onApply({ preset: "all" });
+  }
+
+  return (
+    <details className="advanced-case-filters">
+      <summary>More filters</summary>
+      <p className="filter-help">Choices and limits come from this event log.</p>
+      {metadataError && <ErrorMessage message={metadataError} />}
+      <div className="case-filter-fields">
+        <label>From<input max={timeMax} min={timeMin} type="datetime-local" value={draft.startTime} onChange={(event) => setDraft({ ...draft, startTime: event.target.value })} /></label>
+        <label>To<input max={timeMax} min={timeMin} type="datetime-local" value={draft.endTime} onChange={(event) => setDraft({ ...draft, endTime: event.target.value })} /></label>
+        <label>Activity<select value={draft.activity} onChange={(event) => setDraft({ ...draft, activity: event.target.value })}><option value="">Any activity</option>{metadata?.activities.map((item) => <option key={item.value} value={item.value}>{item.value} ({item.case_count})</option>)}</select></label>
+        <label>Variant<select value={draft.variant} onChange={(event) => setDraft({ ...draft, variant: event.target.value })}><option value="">Any execution path</option>{metadata?.variants.map((item) => <option key={item.value} value={item.value}>{shortVariant(item.value)} ({item.case_count})</option>)}</select></label>
+        <label>Minimum duration (hours)<input max={durationMaxHours} min={durationMinHours} step="0.1" type="number" value={draft.minHours} onChange={(event) => setDraft({ ...draft, minHours: event.target.value })} /></label>
+        <label>Maximum duration (hours)<input max={durationMaxHours} min={durationMinHours} step="0.1" type="number" value={draft.maxHours} onChange={(event) => setDraft({ ...draft, maxHours: event.target.value })} /></label>
+        <label>Attribute<select value={draft.attributeColumn} onChange={(event) => setDraft({ ...draft, attributeColumn: event.target.value, attributeValue: "" })}><option value="">No attribute</option>{metadata?.attribute_columns.map((column) => <option key={column}>{column}</option>)}</select></label>
+        <label>Attribute value<select disabled={!draft.attributeColumn} value={draft.attributeValue} onChange={(event) => setDraft({ ...draft, attributeValue: event.target.value })}><option value="">Choose a value</option>{metadata?.attribute_values.map((item) => <option key={item.value} value={item.value}>{item.value} ({item.case_count})</option>)}</select></label>
+      </div>
+      <div className="filter-presets">
+        <button onClick={() => setDraft({ ...draft, startTime: timeMin, endTime: timeMax })} type="button">Entire log</button>
+        {metadata?.duration_p50_seconds != null && <button onClick={() => setDraft({ ...draft, minHours: secondsToHours(metadata.duration_p50_seconds) })} type="button">At least median</button>}
+        {metadata?.duration_p80_seconds != null && <button onClick={() => setDraft({ ...draft, minHours: secondsToHours(metadata.duration_p80_seconds) })} type="button">Slowest 20%</button>}
+        {metadata?.duration_p95_seconds != null && <button onClick={() => setDraft({ ...draft, minHours: secondsToHours(metadata.duration_p95_seconds) })} type="button">Slowest 5%</button>}
+      </div>
+      {invalid && <p className="filter-validation">Check the selected range and complete the attribute value.</p>}
+      <div className="filter-actions">
+        <button className="primary-button" disabled={invalid} onClick={apply} type="button">Apply filters</button>
+        <button onClick={clear} type="button">Clear</button>
+      </div>
+    </details>
+  );
+}
+
+function ActiveFilterSummary({ context }: { context: CaseFilterContext }) {
+  const labels = [
+    context.start_time && `From ${formatShortDateTime(context.start_time)}`,
+    context.end_time && `To ${formatShortDateTime(context.end_time)}`,
+    context.activity && `Activity: ${context.activity}`,
+    context.variant && `Variant: ${shortVariant(context.variant)}`,
+    context.min_duration_seconds != null && `Min ${formatSeconds(context.min_duration_seconds)}`,
+    context.max_duration_seconds != null && `Max ${formatSeconds(context.max_duration_seconds)}`,
+    context.attribute_column && context.attribute_value && `${context.attribute_column}: ${context.attribute_value}`,
+  ].filter(Boolean) as string[];
+  return labels.length ? <div className="active-filter-chips">{labels.map((label) => <span key={label}>{label}</span>)}</div> : null;
+}
+
+function toDateTimeInput(value?: string | null): string {
+  return value ? value.slice(0, 16) : "";
+}
+
+function secondsToHours(value?: number | null): string {
+  return value == null ? "" : String(Math.round(value / 360) / 10);
+}
+
+function shortVariant(value: string): string {
+  return value.length > 62 ? `${value.slice(0, 59)}...` : value;
+}
+
 function AgentScreen() {
   const {
     phase,
@@ -826,6 +997,8 @@ function AgentScreen() {
     runtimeError,
     pollingError,
     conversation,
+    cases,
+    caseFilterContext,
   } = useWorkbench();
   const endRef = useRef<HTMLDivElement | null>(null);
 
@@ -837,6 +1010,14 @@ function AgentScreen() {
     <div className="agent-layout">
       <section className="center-panel">
         <PageIntro title="Agent analysis" description="Ask plain-language questions about this event log." />
+        <section className="analysis-scope-banner">
+          <div>
+            <span>Analysis scope</span>
+            <strong>{cases ? `${cases.filtered_cases.toLocaleString()} of ${cases.total_cases.toLocaleString()} cases` : "Loading case scope..."}</strong>
+          </div>
+          <ActiveFilterSummary context={caseFilterContext} />
+        </section>
+        <DocumentPanel />
         <AgentQuestionBox />
         <section className="panel agent-status-card">
           <h2>Current analysis</h2>
@@ -859,7 +1040,6 @@ function AgentScreen() {
                 <article className={`chat-message ${message.role}`} key={`${message.role}-${index}-${message.runId ?? ""}`}>
                   <span>{message.role === "user" ? "You" : "Agent"}</span>
                   <p>{message.text}</p>
-                  {message.status && <em>{message.status}</em>}
                 </article>
               ))}
               <div ref={endRef} />
@@ -878,57 +1058,56 @@ function AgentScreen() {
   );
 }
 
-function ActionsScreen() {
-  const {
-    activeRun,
-    approval,
-    approvalStatus,
-    approvalError,
-    submitApprovalDecision,
-    toolProposal,
-    toolProposalStatus,
-    toolProposalError,
-    submitToolProposalDecision,
-  } = useWorkbench();
-  const approvalLoading = approvalStatus === "loading";
-  const proposalLoading = toolProposalStatus === "loading";
+function DocumentPanel() {
+  const { activeLog } = useWorkbench();
+  const [documents, setDocuments] = useState<DocumentRecord[]>([]);
+  const [status, setStatus] = useState("");
+
+  useEffect(() => {
+    if (!activeLog) return;
+    void listDocuments(activeLog.log_id).then(setDocuments).catch((error) => setStatus(readUiError(error)));
+  }, [activeLog?.log_id]);
+
+  async function add(file: File | undefined) {
+    if (!activeLog || !file) return;
+    setStatus("Uploading document...");
+    try {
+      await uploadDocument(activeLog.log_id, file);
+      setDocuments(await listDocuments(activeLog.log_id));
+      setStatus("Document is available to the policy specialist.");
+    } catch (error) {
+      setStatus(readUiError(error));
+    }
+  }
+
+  async function remove(documentId: string) {
+    if (!activeLog) return;
+    await deleteDocument(activeLog.log_id, documentId);
+    setDocuments(await listDocuments(activeLog.log_id));
+  }
 
   return (
-    <div className="screen-grid">
-      <section className="panel">
-        <PageIntro title="Actions" description="Review approval and tool proposal decisions for the active run." />
-        <p className="muted">This app only simulates approved actions. It does not send emails, update ERP systems, write databases, or trigger production RPA.</p>
-      </section>
-      {activeRun?.approval_id ? (
-        <section className="panel action-card">
-          <h3>Approval {activeRun.approval_id}</h3>
-          <p>Status: {approval?.status ?? activeRun.lifecycle_status}</p>
-          {approval?.approval && <JsonDetails title="Approval details" value={approval.approval} />}
-          {approval?.action_execution_result && <JsonDetails title="Simulation result" value={approval.action_execution_result} />}
-          {approvalError && <ErrorMessage message={approvalError} />}
-          <div className="button-row">
-            <button disabled={approvalLoading} onClick={() => submitApprovalDecision("approve")} type="button">Approve simulation</button>
-            <button className="ghost" disabled={approvalLoading} onClick={() => submitApprovalDecision("reject")} type="button">Reject</button>
-            <button className="ghost" disabled={approvalLoading} onClick={() => submitApprovalDecision("skip")} type="button">Skip</button>
-          </div>
-        </section>
-      ) : (
-        <section className="panel"><p className="muted">No pending approval for the active run.</p></section>
+    <section className="panel document-panel">
+      <div>
+        <h2>Process documents</h2>
+        <p className="muted">Add UTF-8 Markdown or text policies, SOPs, and SLAs for this log.</p>
+      </div>
+      <label className="document-upload-button">
+        Add document
+        <input accept=".md,.txt" onChange={(event) => void add(event.target.files?.[0])} type="file" />
+      </label>
+      {documents.length > 0 && (
+        <ul className="document-list">
+          {documents.map((document) => (
+            <li key={document.document_id}>
+              <span>{document.filename}</span>
+              <button onClick={() => void remove(document.document_id)} type="button">Remove</button>
+            </li>
+          ))}
+        </ul>
       )}
-      {activeRun?.tool_proposal_id && (
-        <section className="panel action-card">
-          <h3>Tool proposal {activeRun.tool_proposal_id}</h3>
-          <p>Status: {toolProposal?.status ?? "pending"}</p>
-          {toolProposal?.proposal && <JsonDetails title="Proposal details" value={toolProposal.proposal} />}
-          {toolProposalError && <ErrorMessage message={toolProposalError} />}
-          <div className="button-row">
-            <button disabled={proposalLoading} onClick={() => submitToolProposalDecision("approve")} type="button">Approve</button>
-            <button className="ghost" disabled={proposalLoading} onClick={() => submitToolProposalDecision("reject")} type="button">Reject</button>
-            <button className="ghost" disabled={proposalLoading} onClick={() => submitToolProposalDecision("skip")} type="button">Skip</button>
-          </div>
-        </section>
-      )}
-    </div>
+      {status && <p className="muted">{status}</p>}
+    </section>
   );
 }
 
@@ -1026,6 +1205,15 @@ function PageIntro({ title, description }: { title: string; description: string 
         <p>{description}</p>
       </div>
     </div>
+  );
+}
+
+function OverviewTabs({ active, onChange }: { active: "map" | "statistics"; onChange: (screen: ScreenId) => void }) {
+  return (
+    <nav aria-label="Overview sections" className="segmented overview-tabs">
+      <button className={active === "map" ? "active" : ""} onClick={() => onChange("map")} type="button">Process</button>
+      <button className={active === "statistics" ? "active" : ""} onClick={() => onChange("statistics")} type="button">Measures</button>
+    </nav>
   );
 }
 
@@ -1425,6 +1613,90 @@ function VariantTable({ variants, limit = 5 }: { variants: VariantListResponse; 
         </tbody>
       </table>
     </section>
+  );
+}
+
+function VariantComparisonPanel({
+  logId,
+  variants,
+}: {
+  logId: string | null;
+  variants: VariantListResponse | null;
+}) {
+  const options = variants?.variants ?? [];
+  const [left, setLeft] = useState("");
+  const [right, setRight] = useState("");
+  const [comparison, setComparison] = useState<VariantComparisonResponse | null>(null);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    setLeft(options[0]?.activity_sequence.join(" -> ") ?? "");
+    setRight(options[1]?.activity_sequence.join(" -> ") ?? "");
+    setComparison(null);
+  }, [variants?.log_id, options.length]);
+
+  async function runComparison() {
+    if (!logId || !left || !right || left === right) return;
+    setLoading(true);
+    setError("");
+    try {
+      setComparison(await compareVariants(logId, left, right));
+    } catch (nextError) {
+      setError(nextError instanceof Error ? nextError.message : "Could not compare variants.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  if (options.length < 2) {
+    return <p className="muted">At least two execution paths are required for comparison.</p>;
+  }
+
+  return (
+    <div className="variant-comparison">
+      <p className="muted">Select two common paths. The comparison uses complete cases from the uploaded log.</p>
+      <div className="variant-compare-selectors">
+        <label>Variant A<select value={left} onChange={(event) => setLeft(event.target.value)}>{options.map((item) => { const value = item.activity_sequence.join(" -> "); return <option key={item.variant_id} value={value}>{shortVariant(value)} ({item.case_count})</option>; })}</select></label>
+        <label>Variant B<select value={right} onChange={(event) => setRight(event.target.value)}>{options.map((item) => { const value = item.activity_sequence.join(" -> "); return <option key={item.variant_id} value={value}>{shortVariant(value)} ({item.case_count})</option>; })}</select></label>
+        <button className="primary-button" disabled={loading || left === right} onClick={() => void runComparison()} type="button">{loading ? "Comparing..." : "Compare"}</button>
+      </div>
+      {left === right && <p className="filter-validation">Choose two different variants.</p>}
+      {error && <ErrorMessage message={error} />}
+      {comparison && (
+        <div className="variant-comparison-results">
+          <VariantComparisonCard label="Variant A" side={comparison.left} unique={comparison.left_only_activities} />
+          <VariantComparisonCard label="Variant B" side={comparison.right} unique={comparison.right_only_activities} />
+          <div className="variant-difference-summary">
+            <strong>Key differences</strong>
+            <span>{comparison.common_activities.length} shared activities</span>
+            <span>{comparison.left_only_transitions.length} transitions only in A</span>
+            <span>{comparison.right_only_transitions.length} transitions only in B</span>
+            <span>Average duration difference: {comparison.average_duration_difference_seconds == null ? "Not available" : formatSeconds(Math.abs(comparison.average_duration_difference_seconds))}</span>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function VariantComparisonCard({
+  label,
+  side,
+  unique,
+}: {
+  label: string;
+  side: VariantComparisonResponse["left"];
+  unique: string[];
+}) {
+  return (
+    <article className="variant-comparison-card">
+      <span>{label}</span>
+      <strong>{side.case_count.toLocaleString()} cases · {side.percentage.toFixed(1)}%</strong>
+      <p>Average duration: {formatSeconds(side.average_duration_seconds)}</p>
+      <div className="variant-path-preview">{side.activity_sequence.map((activity, index) => <span key={`${activity}-${index}`}>{activity}</span>)}</div>
+      <p className="muted">Unique activities: {unique.length ? unique.join(", ") : "None"}</p>
+    </article>
   );
 }
 

@@ -31,3 +31,5 @@ class LogUploadResponse(BaseModel):
     detected_resource_column: str | None = None
     column_mapping: LogColumnMapping | None = None
     process_context: LogProcessContext | None = None
+    content_hash: str | None = None
+    version: int = 1

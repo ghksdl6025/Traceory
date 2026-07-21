@@ -164,11 +164,15 @@ def get_case_durations(event_log_path: str | None = None) -> dict[str, Any]:
     }
 
 @mcp.tool()
-def retrieve_process_policy(query: str, top_k: int = 3) -> dict[str, Any]:
+def retrieve_process_policy(
+    query: str,
+    top_k: int = 3,
+    documentation_path: str | None = None,
+) -> dict[str, Any]:
     """
     Retrieve relevant process documentation, SLA, or policy evidence.
     """
-    return {"result": retrieve_process_policy_core(query, top_k)}
+    return {"result": retrieve_process_policy_core(query, top_k, documentation_path)}
 
 @mcp.tool()
 def create_approval_request(

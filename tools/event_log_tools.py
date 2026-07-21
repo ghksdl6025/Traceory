@@ -9,8 +9,8 @@ from pm4py.statistics.traces.generic.pandas import case_statistics
 
 LOG_PATH = "data/sample_log.csv"
 CASE_ID_CANDIDATES = ["case_id", "case:concept:name", "Case ID", "case", "id", "ID"]
-ACTIVITY_CANDIDATES = ["activity", "concept:name", "Activity", "task"]
-TIMESTAMP_CANDIDATES = ["timestamp", "time:timestamp", "Timestamp", "completeTime"]
+ACTIVITY_CANDIDATES = ["activity", "activity_name", "concept:name", "Activity", "task"]
+TIMESTAMP_CANDIDATES = ["timestamp", "time:timestamp", "Timestamp", "Complete Timestamp", "completeTime"]
 
 # =========================
 # Data loading

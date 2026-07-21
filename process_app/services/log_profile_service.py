@@ -14,13 +14,19 @@ from process_app.schemas.api_log_profile import (
 from process_app.schemas.api_cases import (
     CaseDetailResponse,
     CaseEvent,
+    CaseFilterContext,
+    CaseFilterMetadataResponse,
+    CaseFilterValueOption,
     CaseFilterOption,
     CaseListResponse,
     CaseSummary,
     VariantListResponse,
+    VariantComparisonResponse,
+    VariantComparisonSide,
     VariantSummary,
 )
 from process_app.schemas.api_logs import SuggestedCaseFilter
+from process_app.services.analysis_cache import AnalysisCache
 from process_app.services.log_service import LogService
 
 
@@ -31,8 +37,9 @@ RESOURCE_CANDIDATES = ["resource", "org:resource", "Resource", "user", "assignee
 
 
 class LogProfileService:
-    def __init__(self, log_service: LogService | None = None) -> None:
+    def __init__(self, log_service: LogService | None = None, cache: AnalysisCache | None = None) -> None:
         self.log_service = log_service or LogService()
+        self.cache = cache or AnalysisCache()
 
     def preview(self, log_id: str, limit: int = 20) -> LogPreviewResponse | None:
         log = self.log_service.get_log(log_id)
@@ -53,6 +60,10 @@ class LogProfileService:
         if log is None:
             return None
 
+        cached = self.cache.get(log, "profile", {}, LogProfileResponse)
+        if cached is not None:
+            return cached
+
         df = _read_csv(Path(log.stored_path))
         mapping = log.column_mapping or _detect_mapping(list(df.columns))
         issues = _validate(df, mapping)
@@ -60,7 +71,7 @@ class LogProfileService:
         suggested_kpis = log.process_context.suggested_kpis if log.process_context else []
         stats = _profile_stats(df, mapping, suggested_kpis) if valid else {}
 
-        return LogProfileResponse(
+        result = LogProfileResponse(
             log_id=log_id,
             detected_format=log.detected_format,
             row_count=len(df),
@@ -71,6 +82,7 @@ class LogProfileService:
             event_count=len(df),
             **stats,
         )
+        return self.cache.set(log, "profile", {}, result)
 
     def save_mapping(self, log_id: str, mapping: LogColumnMapping):
         return self.log_service.save_column_mapping(log_id, mapping)
@@ -81,28 +93,41 @@ class LogProfileService:
         limit: int = 50,
         offset: int = 0,
         filter_key: str | None = None,
+        filter_context: CaseFilterContext | None = None,
     ) -> CaseListResponse | None:
         log = self.log_service.get_log(log_id)
         if log is None:
             return None
+        context = filter_context or CaseFilterContext(preset=filter_key)
+        cache_parameters = {
+            "limit": limit,
+            "offset": offset,
+            "filter_context": context.model_dump(mode="json"),
+        }
+        cached = self.cache.get(log, "cases", cache_parameters, CaseListResponse)
+        if cached is not None:
+            return cached
         df = _read_csv(Path(log.stored_path))
         mapping = log.column_mapping or _detect_mapping(list(df.columns))
         work = _case_work(df, mapping)
         summaries = _case_summaries(work, mapping)
         suggested_filters = log.process_context.suggested_case_filters if log.process_context else []
         filters = _case_filter_options(summaries, suggested_filters)
-        filtered = _filter_cases(summaries, filter_key, suggested_filters)
-        return CaseListResponse(
+        filtered_work = _apply_case_filter_context(work, mapping, context, suggested_filters)
+        filtered = _case_summaries(filtered_work, mapping)
+        result = CaseListResponse(
             log_id=log_id,
             total_cases=len(summaries),
             filtered_cases=len(filtered),
             limit=limit,
             offset=offset,
-            selected_filter_key=filter_key,
+            selected_filter_key=context.preset,
+            filter_context=context,
             mapping=mapping,
             available_filters=filters,
             cases=filtered[offset:offset + limit],
         )
+        return self.cache.set(log, "cases", cache_parameters, result)
 
     def case_detail(self, log_id: str, case_id: str) -> CaseDetailResponse | None:
         log = self.log_service.get_log(log_id)
@@ -129,7 +154,64 @@ class LogProfileService:
         ]
         return CaseDetailResponse(**summary.model_dump(mode="json"), log_id=log_id, events=events)
 
-    def variants(self, log_id: str, limit: int = 20, offset: int = 0) -> VariantListResponse | None:
+    def variants(
+        self,
+        log_id: str,
+        limit: int = 20,
+        offset: int = 0,
+        filter_context: CaseFilterContext | None = None,
+    ) -> VariantListResponse | None:
+        log = self.log_service.get_log(log_id)
+        if log is None:
+            return None
+        cache_parameters = {
+            "limit": limit,
+            "offset": offset,
+            "filter_context": filter_context.model_dump(mode="json") if filter_context else None,
+        }
+        cached = self.cache.get(log, "variants", cache_parameters, VariantListResponse)
+        if cached is not None:
+            return cached
+        df = _read_csv(Path(log.stored_path))
+        mapping = log.column_mapping or _detect_mapping(list(df.columns))
+        work = _case_work(df, mapping)
+        if filter_context:
+            suggested_filters = log.process_context.suggested_case_filters if log.process_context else []
+            work = _apply_case_filter_context(work, mapping, filter_context, suggested_filters)
+        summaries = _case_summaries(work, mapping)
+        variants = _variant_summaries(summaries)
+        total_cases = len(summaries)
+        result = VariantListResponse(
+            log_id=log_id,
+            total_variants=len(variants),
+            total_cases=total_cases,
+            limit=limit,
+            offset=offset,
+            variants=variants[offset:offset + limit],
+        )
+        return self.cache.set(log, "variants", cache_parameters, result)
+
+    def filtered_events(
+        self,
+        log_id: str,
+        filter_context: CaseFilterContext,
+    ) -> tuple[pd.DataFrame, LogColumnMapping] | None:
+        log = self.log_service.get_log(log_id)
+        if log is None:
+            return None
+        df = _read_csv(Path(log.stored_path))
+        mapping = log.column_mapping or _detect_mapping(list(df.columns))
+        work = _case_work(df, mapping)
+        suggested_filters = log.process_context.suggested_case_filters if log.process_context else []
+        return _apply_case_filter_context(work, mapping, filter_context, suggested_filters), mapping
+
+    def filter_metadata(
+        self,
+        log_id: str,
+        attribute_column: str | None = None,
+        value_query: str | None = None,
+        value_limit: int = 100,
+    ) -> CaseFilterMetadataResponse | None:
         log = self.log_service.get_log(log_id)
         if log is None:
             return None
@@ -137,15 +219,106 @@ class LogProfileService:
         mapping = log.column_mapping or _detect_mapping(list(df.columns))
         work = _case_work(df, mapping)
         summaries = _case_summaries(work, mapping)
+        durations = pd.Series([
+            case.duration_seconds for case in summaries if case.duration_seconds is not None
+        ], dtype="float64")
+        activity_counts = work.groupby(mapping.activity_column)[mapping.case_id_column].nunique()
         variants = _variant_summaries(summaries)
-        total_cases = len(summaries)
-        return VariantListResponse(
+        excluded = {
+            mapping.case_id_column,
+            mapping.activity_column,
+            mapping.timestamp_column,
+            "_ts",
+        }
+        attribute_columns = [column for column in df.columns if column not in excluded]
+        attribute_values: list[CaseFilterValueOption] = []
+        if attribute_column:
+            if attribute_column not in attribute_columns:
+                raise ValueError(f"Unknown filter attribute: {attribute_column}")
+            values = work.dropna(subset=[attribute_column]).copy()
+            values[attribute_column] = values[attribute_column].astype(str)
+            if value_query:
+                values = values[
+                    values[attribute_column].str.contains(
+                        re.escape(value_query),
+                        case=False,
+                        na=False,
+                    )
+                ]
+            counts = (
+                values.groupby(attribute_column)[mapping.case_id_column]
+                .nunique()
+                .sort_values(ascending=False)
+                .head(value_limit)
+            )
+            attribute_values = [
+                CaseFilterValueOption(value=str(value), case_count=int(count))
+                for value, count in counts.items()
+            ]
+
+        timestamps = work["_ts"].dropna()
+        return CaseFilterMetadataResponse(
             log_id=log_id,
-            total_variants=len(variants),
-            total_cases=total_cases,
-            limit=limit,
-            offset=offset,
-            variants=variants[offset:offset + limit],
+            time_start=_iso_or_none(timestamps.min()) if not timestamps.empty else None,
+            time_end=_iso_or_none(timestamps.max()) if not timestamps.empty else None,
+            duration_min_seconds=float(durations.min()) if not durations.empty else None,
+            duration_max_seconds=float(durations.max()) if not durations.empty else None,
+            duration_p50_seconds=float(durations.quantile(0.5)) if not durations.empty else None,
+            duration_p80_seconds=float(durations.quantile(0.8)) if not durations.empty else None,
+            duration_p95_seconds=float(durations.quantile(0.95)) if not durations.empty else None,
+            activities=[
+                CaseFilterValueOption(value=str(value), case_count=int(count))
+                for value, count in activity_counts.sort_values(ascending=False).items()
+            ],
+            variants=[
+                CaseFilterValueOption(
+                    value=" -> ".join(item.activity_sequence),
+                    case_count=item.case_count,
+                )
+                for item in variants[:100]
+            ],
+            attribute_columns=attribute_columns,
+            selected_attribute=attribute_column,
+            attribute_values=attribute_values,
+        )
+
+    def compare_variants(
+        self,
+        log_id: str,
+        left_variant: str,
+        right_variant: str,
+    ) -> VariantComparisonResponse | None:
+        log = self.log_service.get_log(log_id)
+        if log is None:
+            return None
+        df = _read_csv(Path(log.stored_path))
+        mapping = log.column_mapping or _detect_mapping(list(df.columns))
+        summaries = _case_summaries(_case_work(df, mapping), mapping)
+        left_cases = [case for case in summaries if case.variant == left_variant]
+        right_cases = [case for case in summaries if case.variant == right_variant]
+        if not left_cases or not right_cases:
+            raise ValueError("Both selected variants must exist in the event log.")
+        total = len(summaries)
+        left = _variant_comparison_side(left_variant, left_cases, total)
+        right = _variant_comparison_side(right_variant, right_cases, total)
+        left_activities = set(left.activity_sequence)
+        right_activities = set(right.activity_sequence)
+        left_transitions = _sequence_transitions(left.activity_sequence)
+        right_transitions = _sequence_transitions(right.activity_sequence)
+        duration_difference = None
+        if left.average_duration_seconds is not None and right.average_duration_seconds is not None:
+            duration_difference = left.average_duration_seconds - right.average_duration_seconds
+        return VariantComparisonResponse(
+            log_id=log_id,
+            left=left,
+            right=right,
+            common_activities=sorted(left_activities & right_activities),
+            left_only_activities=sorted(left_activities - right_activities),
+            right_only_activities=sorted(right_activities - left_activities),
+            common_transitions=sorted(left_transitions & right_transitions),
+            left_only_transitions=sorted(left_transitions - right_transitions),
+            right_only_transitions=sorted(right_transitions - left_transitions),
+            average_duration_difference_seconds=duration_difference,
         )
 
 
@@ -539,6 +712,82 @@ def _filter_cases(
     return [case for case in cases if check and check(case)]
 
 
+def _apply_case_filter_context(
+    work: pd.DataFrame,
+    mapping: LogColumnMapping,
+    context: CaseFilterContext,
+    suggested_filters: list[SuggestedCaseFilter] | None = None,
+) -> pd.DataFrame:
+    case_col = mapping.case_id_column
+    activity_col = mapping.activity_column
+    summaries = _case_summaries(work, mapping)
+    selected = _filter_cases(summaries, context.preset, suggested_filters)
+    selected_ids = {case.case_id for case in selected}
+
+    if context.min_duration_seconds is not None:
+        selected_ids &= {
+            case.case_id for case in summaries
+            if case.duration_seconds is not None and case.duration_seconds >= context.min_duration_seconds
+        }
+    if context.max_duration_seconds is not None:
+        selected_ids &= {
+            case.case_id for case in summaries
+            if case.duration_seconds is not None and case.duration_seconds <= context.max_duration_seconds
+        }
+    if (
+        context.min_duration_seconds is not None
+        and context.max_duration_seconds is not None
+        and context.min_duration_seconds > context.max_duration_seconds
+    ):
+        raise ValueError("Minimum duration cannot exceed maximum duration.")
+    if context.variant:
+        selected_ids &= {case.case_id for case in summaries if case.variant == context.variant}
+    if context.activity:
+        activity = context.activity.casefold()
+        matching = work[work[activity_col].astype(str).str.casefold() == activity]
+        selected_ids &= set(matching[case_col].astype(str))
+
+    if context.start_time or context.end_time:
+        timestamps = pd.to_datetime(work["_ts"], errors="coerce", utc=True)
+        if timestamps.isna().all():
+            raise ValueError("A parseable timestamp column is required for timeframe filtering.")
+        bounds = work.assign(_filter_ts=timestamps).groupby(case_col)["_filter_ts"].agg(["min", "max"])
+        start = _parse_filter_time(context.start_time) if context.start_time else None
+        end = _parse_filter_time(context.end_time) if context.end_time else None
+        if start is not None and end is not None and start > end:
+            raise ValueError("Filter start time cannot be after end time.")
+        log_start = timestamps.min()
+        log_end = timestamps.max()
+        if start is not None and start < log_start:
+            raise ValueError("Filter start time is before the event log begins.")
+        if end is not None and end > log_end:
+            raise ValueError("Filter end time is after the event log ends.")
+        if context.start_time:
+            selected_ids &= {str(case_id) for case_id, row in bounds.iterrows() if row["min"] >= start}
+        if context.end_time:
+            selected_ids &= {str(case_id) for case_id, row in bounds.iterrows() if row["max"] <= end}
+
+    if bool(context.attribute_column) != bool(context.attribute_value):
+        raise ValueError("Attribute column and value must be provided together.")
+    if context.attribute_column and context.attribute_value:
+        if context.attribute_column not in work.columns:
+            raise ValueError(f"Unknown attribute column: {context.attribute_column}")
+        value = context.attribute_value.casefold()
+        matching = work[
+            work[context.attribute_column].astype(str).str.casefold() == value
+        ]
+        selected_ids &= set(matching[case_col].astype(str))
+
+    return work[work[case_col].astype(str).isin(selected_ids)].copy()
+
+
+def _parse_filter_time(value: str) -> pd.Timestamp:
+    try:
+        return pd.to_datetime(value, utc=True)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Invalid filter timestamp: {value}") from exc
+
+
 def _variant_summaries(cases: list[CaseSummary]) -> list[VariantSummary]:
     total = len(cases)
     grouped: dict[str, list[CaseSummary]] = {}
@@ -555,6 +804,28 @@ def _variant_summaries(cases: list[CaseSummary]) -> list[VariantSummary]:
             average_duration_seconds=(sum(durations) / len(durations)) if durations else None,
         ))
     return sorted(variants, key=lambda item: (-item.case_count, item.variant_id))
+
+
+def _variant_comparison_side(
+    variant: str,
+    cases: list[CaseSummary],
+    total_cases: int,
+) -> VariantComparisonSide:
+    durations = pd.Series([
+        case.duration_seconds for case in cases if case.duration_seconds is not None
+    ], dtype="float64")
+    return VariantComparisonSide(
+        variant=variant,
+        activity_sequence=variant.split(" -> ") if variant else [],
+        case_count=len(cases),
+        percentage=(len(cases) / total_cases * 100) if total_cases else 0,
+        average_duration_seconds=float(durations.mean()) if not durations.empty else None,
+        median_duration_seconds=float(durations.median()) if not durations.empty else None,
+    )
+
+
+def _sequence_transitions(sequence: list[str]) -> set[str]:
+    return {f"{source} -> {target}" for source, target in zip(sequence, sequence[1:])}
 
 
 def _iso_or_none(value) -> str | None:

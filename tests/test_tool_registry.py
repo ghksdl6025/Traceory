@@ -139,3 +139,10 @@ def test_rework_loop_tool_accepts_uploaded_log_column_names():
     assert loops[0]["case_id"]
     assert loops[0]["repeated_activities"]
     assert loops[0]["repeat_count"] > 0
+
+
+def test_process_tools_accept_complete_timestamp_column():
+    waiting_times = get_average_waiting_times_core(event_log_path="data/sample_log3.csv")
+
+    assert waiting_times
+    assert all(row["waiting_hours"] >= 0 for row in waiting_times)

@@ -1,3 +1,5 @@
+import pytest
+
 from pi_agents.multi_agent_agents import (
     custom_function_implementation_agent,
     policy_rag_agent,
@@ -6,6 +8,7 @@ from pi_agents.multi_agent_agents import (
 )
 from orchestration.evidence_policy import infer_required_evidence
 from orchestration.tool_planner import create_tool_plan
+from orchestration import evidence_collector
 from pi_schemas.multi_agent import (
     MultiAgentDiagnosisAnswer,
     PolicyRetrievalResult,
@@ -139,3 +142,54 @@ def test_problem_question_collects_process_overview_evidence():
     assert policy.needs_waiting_time is True
     assert "get_average_waiting_times" in plan.recommended_tools
     assert "get_activity_statistics" in plan.recommended_tools
+
+
+def test_tool_plan_is_explicit_and_uses_registered_catalog():
+    policy = infer_required_evidence("Where does rework appear?")
+    plan = create_tool_plan("Where does rework appear?", policy)
+
+    assert plan.objective
+    assert plan.steps
+    assert "detect_repeated_activities" in plan.registered_tool_catalog
+    assert all(step.tool_name in plan.registered_tool_catalog for step in plan.steps)
+    assert {step.evidence_key for step in plan.steps} >= {"case_durations", "rework_loops"}
+
+
+@pytest.mark.asyncio
+async def test_evidence_collector_executes_only_planned_registered_tools(monkeypatch):
+    calls = []
+
+    class FakeClient:
+        def __init__(self, _url):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        async def get_activity_statistics(self, event_log_path=None):
+            calls.append(("get_activity_statistics", event_log_path))
+            return [{"activity": "Review", "count": 2}]
+
+    monkeypatch.setattr(evidence_collector, "ProcessMiningMCPClient", FakeClient)
+    policy = infer_required_evidence("Describe this event log")
+    plan = create_tool_plan("Describe this event log", policy)
+
+    result = await evidence_collector.collect_evidence(
+        "Describe this event log",
+        policy,
+        plan,
+        event_log_path="selected.csv",
+    )
+
+    assert calls == [("get_activity_statistics", "selected.csv")]
+    assert result["activity_statistics"][0]["activity"] == "Review"
+    assert result["tool_calls"] == [
+        {
+            "tool_name": "get_activity_statistics",
+            "status": "succeeded",
+            "evidence_key": "activity_statistics",
+        }
+    ]

@@ -20,7 +20,7 @@ from orchestration.action_approval import (
     record_approval_decision,
     simulated_action_executions,
 )
-from pi_agents.multi_agent_agents import custom_function_implementation_agent
+from pi_agents.multi_agent_agents import agent_for_model, custom_function_implementation_agent
 from pi_schemas.multi_agent import (
     ActionExecutionResult,
     ApprovalRequest,
@@ -122,6 +122,9 @@ async def run_process_intelligence_runtime(
     approval_log_path: Path = APPROVAL_LOG_PATH,
     action_execution_log_path: Path = EXECUTION_LOG_PATH,
     event_log_path: str | Path | None = None,
+    documentation_path: str | Path | None = None,
+    analysis_context: dict[str, Any] | None = None,
+    model: str | None = None,
 ) -> ProcessIntelligenceRuntimeResult:
     _ = interactive_approval
     notes: list[str] = []
@@ -134,9 +137,14 @@ async def run_process_intelligence_runtime(
         flow_kwargs: dict[str, Any] = {
             "question": user_input,
             "interactive_approval": False,
+            "model": model,
         }
         if event_log_path is not None:
             flow_kwargs["event_log_path"] = str(event_log_path)
+        if documentation_path is not None:
+            flow_kwargs["documentation_path"] = str(documentation_path)
+        if analysis_context:
+            flow_kwargs["analysis_context"] = analysis_context
         initial_flow_result = await run_full_process_improvement_flow(**flow_kwargs)
         logger.completed(
             "Full MCP-backed flow completed",
@@ -302,7 +310,7 @@ async def run_process_intelligence_runtime(
     if next_step == SupervisorNextStep.REQUEST_WEB_EVIDENCE:
         compose_started = logger.started("Final answer composer started", parent_event_id=followup_started.event_id, agent_name="final_answer_agent")
         try:
-            final_answer = await compose_final_answer_from_context(final_answer_context)
+            final_answer = await _compose_final_answer(final_answer_context, model)
             logger.completed(
                 "Final answer composer completed",
                 parent_event_id=compose_started.event_id,
@@ -345,6 +353,7 @@ async def run_process_intelligence_runtime(
                 auto_register=auto_register_readonly_custom_function,
                 execute_once=execute_registered_custom_function_once,
                 event_log_path=event_log_path,
+                model=model,
             )
             if custom_execution_result and custom_execution_result.executed_once:
                 followup_result.metadata["custom_execution_result"] = custom_execution_result.model_dump(mode="json")
@@ -357,7 +366,7 @@ async def run_process_intelligence_runtime(
                     parent_event_id=followup_started.event_id,
                     agent_name="final_answer_agent",
                 )
-                final_answer = await compose_final_answer_from_context(final_answer_context)
+                final_answer = await _compose_final_answer(final_answer_context, model)
                 logger.completed(
                     "Final answer composer completed",
                     parent_event_id=compose_started.event_id,
@@ -627,6 +636,7 @@ async def _handle_custom_function_lifecycle(
     auto_register: bool,
     execute_once: bool,
     event_log_path: str | Path | None,
+    model: str | None,
 ) -> tuple[StoredCustomFunctionArtifact | None, CustomAnalysisExecutionResult | None]:
     proposal_id = followup_result.metadata.get("proposal_id")
     if not proposal_id:
@@ -668,7 +678,10 @@ async def _handle_custom_function_lifecycle(
         proposal_id=proposal_id,
     )
     try:
-        generated = await generate_custom_function_implementation(request)
+        if model:
+            generated = await generate_custom_function_implementation(request, model=model)
+        else:
+            generated = await generate_custom_function_implementation(request)
         logger.completed(
             "Custom function implementation generated",
             parent_event_id=implementation_started.event_id,
@@ -838,17 +851,27 @@ async def _handle_custom_function_lifecycle(
 
 async def generate_custom_function_implementation(
     request: CustomFunctionGenerationRequest,
+    model: str | None = None,
 ) -> GeneratedCustomFunction:
     prompt = (
         "Generate a safe read-only custom process-analysis function for this "
         "approved proposal. Return GeneratedCustomFunction only.\n\n"
         f"{request.model_dump_json(indent=2)}"
     )
-    result = await Runner.run(custom_function_implementation_agent, prompt)
+    result = await Runner.run(agent_for_model(custom_function_implementation_agent, model), prompt)
     output = result.final_output
     if isinstance(output, GeneratedCustomFunction):
         return output
     return GeneratedCustomFunction.model_validate(output)
+
+
+async def _compose_final_answer(
+    context: FinalAnswerEvidenceContext,
+    model: str | None,
+) -> MultiAgentDiagnosisAnswer:
+    if model:
+        return await compose_final_answer_from_context(context, model=model)
+    return await compose_final_answer_from_context(context)
 
 
 def _current_event_log_records(event_log_path: str | Path | None = None) -> list[dict[str, Any]]:

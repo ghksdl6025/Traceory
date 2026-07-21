@@ -8,5 +8,7 @@ def ensure_app_dirs() -> None:
         settings.runs_dir,
         settings.artifacts_dir,
         settings.conversations_dir,
+        settings.documents_dir,
+        settings.web_evidence_cache_dir,
     ]:
         path.mkdir(parents=True, exist_ok=True)

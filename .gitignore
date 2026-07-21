@@ -11,6 +11,7 @@ data/uploads/
 data/runs/
 data/artifacts/
 data/conversations/
+data/analysis_cache/
 data/logs_index.json
 data/app_settings.json
 frontend/node_modules/

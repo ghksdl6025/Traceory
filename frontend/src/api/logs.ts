@@ -1,12 +1,14 @@
 import { apiFetch } from "./client";
 import type {
   LogColumnMapping,
+  CaseFilterContext,
   LogPreviewResponse,
   LogProfileResponse,
   LogUploadResponse,
   ProcessMapMetric,
   ProcessMapResponse,
 } from "../types/api";
+import { caseFilterParams } from "./cases";
 
 export function uploadLog(file: File): Promise<LogUploadResponse> {
   const form = new FormData();
@@ -42,8 +44,9 @@ export function saveProcessContext(
   });
 }
 
-export function inferProcessContext(logId: string): Promise<LogUploadResponse> {
-  return apiFetch<LogUploadResponse>(`/api/logs/${logId}/infer-process-context`, {
+export function inferProcessContext(logId: string, force = false): Promise<LogUploadResponse> {
+  const query = force ? "?force=true" : "";
+  return apiFetch<LogUploadResponse>(`/api/logs/${logId}/infer-process-context${query}`, {
     method: "POST",
   });
 }
@@ -70,9 +73,9 @@ export function saveColumnMapping(
 export function getProcessMap(
   logId: string,
   metric: ProcessMapMetric = "frequency",
-  filterKey = "all",
+  filterContext: CaseFilterContext = {},
 ): Promise<ProcessMapResponse> {
-  const params = new URLSearchParams({ metric });
-  if (filterKey && filterKey !== "all") params.set("filter_key", filterKey);
+  const params = caseFilterParams(filterContext);
+  params.set("metric", metric);
   return apiFetch<ProcessMapResponse>(`/api/logs/${logId}/process-map?${params.toString()}`);
 }

@@ -24,6 +24,8 @@ class MultiAgentState(TypedDict, total=False):
     user_input: str
     conversation: List[Any]
     event_log_path: str
+    documentation_path: str
+    analysis_context: Dict[str, Any]
 
     trace_id: str
 
@@ -227,6 +229,7 @@ async def collect_required_evidence_node(state: MultiAgentState) -> Dict[str, An
     trace_id = state.get("trace_id") or f"trace_{uuid4().hex[:8]}"
     user_input = state["user_input"]
     event_log_path = state.get("event_log_path")
+    documentation_path = state.get("documentation_path")
 
     policy = infer_required_evidence(user_input)
     tool_plan = create_tool_plan(user_input, policy)
@@ -235,6 +238,7 @@ async def collect_required_evidence_node(state: MultiAgentState) -> Dict[str, An
         policy=policy,
         tool_plan=tool_plan,
         event_log_path=event_log_path,
+        documentation_path=documentation_path,
     )
     
     policy_dict = to_dict(policy)
@@ -553,19 +557,9 @@ async def supervisor_aggregate_node(state: MultiAgentState) -> Dict[str, Any]:
 workflow = StateGraph(MultiAgentState)
 
 workflow.add_node("collect_required_evidence", collect_required_evidence_node)
-workflow.add_node("process_analyst", process_analyst_node)
-workflow.add_node("policy_rag", policy_rag_node)
-workflow.add_node("action_planner", action_planner_node)
-workflow.add_node("risk_assessment", risk_assessment_node)
-workflow.add_node("supervisor_aggregate", supervisor_aggregate_node)
 
 workflow.set_entry_point("collect_required_evidence")
 
-workflow.add_edge("collect_required_evidence", "process_analyst")
-workflow.add_edge("process_analyst", "policy_rag")
-workflow.add_edge("policy_rag", "action_planner")
-workflow.add_edge("action_planner", "risk_assessment")
-workflow.add_edge("risk_assessment", "supervisor_aggregate")
-workflow.add_edge("supervisor_aggregate", END)
+workflow.add_edge("collect_required_evidence", END)
 
 multi_agent_graph = workflow.compile()

@@ -3,6 +3,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from process_app.schemas.api_log_profile import LogColumnMapping
+from process_app.schemas.api_cases import CaseFilterContext
 
 
 class ProcessMapNode(BaseModel):
@@ -36,6 +37,7 @@ class ProcessMapResponse(BaseModel):
     log_id: str
     metric: Literal["frequency", "performance"] = "frequency"
     selected_filter_key: str | None = None
+    filter_context: CaseFilterContext = Field(default_factory=CaseFilterContext)
     discovery_algorithm: str = "pm4py_heuristics"
     mapping: LogColumnMapping
     nodes: list[ProcessMapNode] = Field(default_factory=list)

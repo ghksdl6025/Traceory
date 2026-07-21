@@ -17,6 +17,8 @@ export type LogUploadResponse = {
   detected_activity_column: string | null;
   detected_timestamp_column: string | null;
   detected_resource_column?: string | null;
+  content_hash?: string | null;
+  version?: number;
   column_mapping?: LogColumnMapping | null;
   process_context?: {
     summary: string;
@@ -89,6 +91,39 @@ export type CaseSummary = {
   variant: string;
 };
 
+export type CaseFilterContext = {
+  preset?: string | null;
+  start_time?: string | null;
+  end_time?: string | null;
+  variant?: string | null;
+  min_duration_seconds?: number | null;
+  max_duration_seconds?: number | null;
+  activity?: string | null;
+  attribute_column?: string | null;
+  attribute_value?: string | null;
+};
+
+export type CaseFilterValueOption = {
+  value: string;
+  case_count: number;
+};
+
+export type CaseFilterMetadataResponse = {
+  log_id: string;
+  time_start: string | null;
+  time_end: string | null;
+  duration_min_seconds: number | null;
+  duration_max_seconds: number | null;
+  duration_p50_seconds: number | null;
+  duration_p80_seconds: number | null;
+  duration_p95_seconds: number | null;
+  activities: CaseFilterValueOption[];
+  variants: CaseFilterValueOption[];
+  attribute_columns: string[];
+  selected_attribute: string | null;
+  attribute_values: CaseFilterValueOption[];
+};
+
 export type CaseEvent = {
   activity: string;
   timestamp: string | null;
@@ -102,6 +137,7 @@ export type CaseListResponse = {
   limit: number;
   offset: number;
   selected_filter_key?: string | null;
+  filter_context: CaseFilterContext;
   mapping: LogColumnMapping;
   available_filters: CaseFilterOption[];
   cases: CaseSummary[];
@@ -146,6 +182,28 @@ export type VariantListResponse = {
   variants: VariantSummary[];
 };
 
+export type VariantComparisonSide = {
+  variant: string;
+  activity_sequence: string[];
+  case_count: number;
+  percentage: number;
+  average_duration_seconds: number | null;
+  median_duration_seconds: number | null;
+};
+
+export type VariantComparisonResponse = {
+  log_id: string;
+  left: VariantComparisonSide;
+  right: VariantComparisonSide;
+  common_activities: string[];
+  left_only_activities: string[];
+  right_only_activities: string[];
+  common_transitions: string[];
+  left_only_transitions: string[];
+  right_only_transitions: string[];
+  average_duration_difference_seconds: number | null;
+};
+
 export type ProcessMapNode = {
   id: string;
   label: string;
@@ -170,6 +228,7 @@ export type ProcessMapResponse = {
   log_id: string;
   metric: ProcessMapMetric;
   selected_filter_key?: string | null;
+  filter_context: CaseFilterContext;
   discovery_algorithm: string;
   mapping: LogColumnMapping;
   nodes: ProcessMapNode[];

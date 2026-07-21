@@ -3,6 +3,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 from process_app.schemas.api_runs import RunArtifact
+from process_app.schemas.api_cases import CaseFilterContext
 
 
 class RuntimeQueryRequest(BaseModel):
@@ -10,6 +11,7 @@ class RuntimeQueryRequest(BaseModel):
     question: str = Field(min_length=1)
     execution_mode: Literal["sync", "background"] = "sync"
     conversation_id: str | None = None
+    filter_context: CaseFilterContext = Field(default_factory=CaseFilterContext)
     options: dict[str, Any] = Field(default_factory=dict)
 
 

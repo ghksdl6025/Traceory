@@ -5,6 +5,9 @@ export function isTerminalRun(run: RunResultResponse | null): boolean {
 }
 
 export function runStatusLabel(run: RunResultResponse | null): string {
-  if (!run) return "No run";
-  return `${run.lifecycle_status}${run.runtime_status ? ` / ${run.runtime_status}` : ""}`;
+  if (!run) return "No analysis yet";
+  if (run.lifecycle_status === "failed") return "Analysis failed";
+  if (run.lifecycle_status === "completed") return "Analysis complete";
+  if (run.lifecycle_status === "running") return "Checking process evidence";
+  return "Waiting to start";
 }

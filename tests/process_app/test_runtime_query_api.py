@@ -192,6 +192,10 @@ def test_runtime_query_passes_log_and_recent_conversation_context(tmp_path, monk
     assert "What are the main bottlenecks?" in user_input
     assert "This log contains order handling activity." in user_input
     assert "Current question: I mean what is our event log about?" in user_input
+    analysis_context = runtime_calls["analysis_context"]
+    assert analysis_context["dataset"]["filename"] == "sample.csv"
+    assert analysis_context["prior_findings"] == ["This log contains order handling activity."]
+    assert analysis_context["conversation"][-1]["text"] == "I mean what is our event log about?"
 
     conversation = client.get(f"/api/conversations/{first_response['conversation_id']}")
     assert conversation.status_code == 200
@@ -201,3 +205,57 @@ def test_runtime_query_passes_log_and_recent_conversation_context(tmp_path, monk
         "user",
         "assistant",
     ]
+
+
+def test_runtime_query_analyzes_the_selected_case_filter(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(settings, "uploads_dir", tmp_path / "uploads")
+    monkeypatch.setattr(settings, "runs_dir", tmp_path / "runs")
+    monkeypatch.setattr(settings, "artifacts_dir", tmp_path / "artifacts")
+    monkeypatch.setattr(settings, "conversations_dir", tmp_path / "conversations")
+    monkeypatch.setattr(settings, "proposal_store_path", tmp_path / "runs" / "proposals.json")
+    runtime_calls = {}
+
+    async def fake_runtime(**kwargs):
+        runtime_calls.update(kwargs)
+
+        class Result:
+            def model_dump(self, mode="json"):
+                return {
+                    "runtime_status": "answered_without_followup",
+                    "final_answer": {"summary": "Filtered case analyzed."},
+                    "notes": [],
+                }
+
+        return Result()
+
+    monkeypatch.setattr(
+        "process_app.services.runtime_service.run_process_intelligence_runtime",
+        fake_runtime,
+    )
+    client = TestClient(create_app())
+    upload = client.post(
+        "/api/logs/upload",
+        files={"file": ("sample.csv", b"""case_id,activity,timestamp
+1,Create,2024-01-01T00:00:00Z
+1,Approve,2024-01-01T01:00:00Z
+2,Create,2024-01-02T00:00:00Z
+2,Reject,2024-01-02T01:00:00Z
+""", "text/csv")},
+    ).json()
+
+    response = client.post(
+        "/api/runtime/query",
+        json={
+            "log_id": upload["log_id"],
+            "question": "What happened in this group?",
+            "filter_context": {"activity": "Reject"},
+        },
+    )
+
+    assert response.status_code == 200
+    analysis_input = Path(runtime_calls["event_log_path"])
+    assert analysis_input.name == "analysis_input.csv"
+    assert "2,Reject" in analysis_input.read_text(encoding="utf-8")
+    assert "1,Approve" not in analysis_input.read_text(encoding="utf-8")
+    assert "Active case filter" in runtime_calls["user_input"]

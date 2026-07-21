@@ -54,9 +54,10 @@ orchestration.process_intelligence_runtime.run_process_intelligence_runtime
 
 The runtime path is:
 
-1. `run_full_process_improvement_flow` collects MCP-backed event-log and policy
-   evidence.
-2. Specialist agents return structured process, policy, action, and risk
+1. `run_full_process_improvement_flow` builds a controlled tool plan and collects
+   MCP-backed event-log and policy evidence. The graph does not run a second,
+   deterministic specialist implementation.
+2. Model-backed specialist agents return structured process, policy, action, and risk
    outputs.
 3. The supervisor returns a `MultiAgentDiagnosisAnswer` and next step.
 4. Ready answers return immediately.
@@ -107,6 +108,18 @@ Evidence types remain separate:
 
 Numeric process claims must come from analysis tool output rather than LLM
 calculation.
+
+Uploaded `.md` and `.txt` process documents are scoped to one log under
+`data/documents/` and retrieved through the existing policy MCP tool. If no
+documents are attached, the bundled sample policy remains the compatibility
+default. External web evidence is cached by provider, model, and normalized
+request for 24 hours by default; cache metadata records hits and misses.
+
+The model selected in Settings is used by the supervisor, specialists, final
+composer, and custom-function generator. Role presets use low generation
+temperatures for evidence interpretation and risk, with modestly higher values
+for action proposals and final wording. Temperature influences generation but
+does not make LLM output deterministic.
 
 ## Determinism And Safety
 

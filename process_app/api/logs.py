@@ -1,9 +1,12 @@
-from fastapi import APIRouter, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 
 from process_app.api.errors import error_detail
 from process_app.schemas.api_cases import (
     CaseDetailResponse,
+    CaseFilterContext,
+    CaseFilterMetadataResponse,
     CaseListResponse,
+    VariantComparisonResponse,
     VariantListResponse,
 )
 from process_app.schemas.api_log_profile import (
@@ -23,6 +26,30 @@ from process_app.services.process_map_service import ProcessMapService
 
 
 router = APIRouter()
+
+
+def case_filter_context(
+    filter_key: str | None = Query(default=None),
+    start_time: str | None = Query(default=None),
+    end_time: str | None = Query(default=None),
+    variant: str | None = Query(default=None),
+    min_duration_seconds: float | None = Query(default=None, ge=0),
+    max_duration_seconds: float | None = Query(default=None, ge=0),
+    activity: str | None = Query(default=None),
+    attribute_column: str | None = Query(default=None),
+    attribute_value: str | None = Query(default=None),
+) -> CaseFilterContext:
+    return CaseFilterContext(
+        preset=filter_key,
+        start_time=start_time,
+        end_time=end_time,
+        variant=variant,
+        min_duration_seconds=min_duration_seconds,
+        max_duration_seconds=max_duration_seconds,
+        activity=activity,
+        attribute_column=attribute_column,
+        attribute_value=attribute_value,
+    )
 
 
 @router.post("/upload", response_model=LogUploadResponse)
@@ -72,15 +99,41 @@ def list_cases(
     log_id: str,
     limit: int = Query(default=50, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
-    filter_key: str | None = Query(default=None),
+    filter_context: CaseFilterContext = Depends(case_filter_context),
 ) -> CaseListResponse:
     try:
-        cases = LogProfileService().cases(log_id, limit=limit, offset=offset, filter_key=filter_key)
+        cases = LogProfileService().cases(
+            log_id,
+            limit=limit,
+            offset=offset,
+            filter_context=filter_context,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=error_detail("invalid_csv", str(exc))) from exc
     if cases is None:
         raise HTTPException(status_code=404, detail=error_detail("log_not_found", "Log not found"))
     return cases
+
+
+@router.get("/{log_id}/filter-options", response_model=CaseFilterMetadataResponse)
+def filter_options(
+    log_id: str,
+    attribute_column: str | None = Query(default=None),
+    value_query: str | None = Query(default=None),
+    value_limit: int = Query(default=100, ge=1, le=500),
+) -> CaseFilterMetadataResponse:
+    try:
+        result = LogProfileService().filter_metadata(
+            log_id,
+            attribute_column=attribute_column,
+            value_query=value_query,
+            value_limit=value_limit,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=error_detail("invalid_filter", str(exc))) from exc
+    if result is None:
+        raise HTTPException(status_code=404, detail=error_detail("log_not_found", "Log not found"))
+    return result
 
 
 @router.get("/{log_id}/cases/{case_id}", response_model=CaseDetailResponse)
@@ -99,14 +152,35 @@ def list_variants(
     log_id: str,
     limit: int = Query(default=20, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
+    filter_context: CaseFilterContext = Depends(case_filter_context),
 ) -> VariantListResponse:
     try:
-        variants = LogProfileService().variants(log_id, limit=limit, offset=offset)
+        variants = LogProfileService().variants(
+            log_id,
+            limit=limit,
+            offset=offset,
+            filter_context=filter_context,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=error_detail("invalid_csv", str(exc))) from exc
     if variants is None:
         raise HTTPException(status_code=404, detail=error_detail("log_not_found", "Log not found"))
     return variants
+
+
+@router.get("/{log_id}/variant-comparison", response_model=VariantComparisonResponse)
+def compare_variants(
+    log_id: str,
+    left_variant: str = Query(min_length=1),
+    right_variant: str = Query(min_length=1),
+) -> VariantComparisonResponse:
+    try:
+        comparison = LogProfileService().compare_variants(log_id, left_variant, right_variant)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=error_detail("invalid_variant", str(exc))) from exc
+    if comparison is None:
+        raise HTTPException(status_code=404, detail=error_detail("log_not_found", "Log not found"))
+    return comparison
 
 
 @router.get("/{log_id}/profile", response_model=LogProfileResponse)
@@ -126,7 +200,7 @@ def process_map(
     metric: str = Query(default="frequency", pattern="^(frequency|performance)$"),
     max_nodes: int = Query(default=100, ge=1, le=500),
     max_edges: int = Query(default=200, ge=1, le=1000),
-    filter_key: str | None = Query(default=None),
+    filter_context: CaseFilterContext = Depends(case_filter_context),
 ) -> ProcessMapResponse:
     try:
         result = ProcessMapService().build_map(
@@ -134,7 +208,7 @@ def process_map(
             metric=metric,  # type: ignore[arg-type]
             max_nodes=max_nodes,
             max_edges=max_edges,
-            filter_key=filter_key,
+            filter_context=filter_context,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=error_detail("invalid_csv", str(exc))) from exc
@@ -160,9 +234,9 @@ def save_process_context(log_id: str, context: LogProcessContext) -> LogUploadRe
 
 
 @router.post("/{log_id}/infer-process-context", response_model=LogUploadResponse)
-def infer_process_context(log_id: str) -> LogUploadResponse:
+def infer_process_context(log_id: str, force: bool = False) -> LogUploadResponse:
     try:
-        log = ProcessContextService().infer(log_id)
+        log = ProcessContextService().infer(log_id, force=force)
     except ProcessContextInferenceError as exc:
         raise HTTPException(status_code=400, detail=error_detail("process_context_inference_failed", str(exc))) from exc
     if log is None:

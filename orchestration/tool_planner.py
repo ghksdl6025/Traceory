@@ -1,13 +1,26 @@
 from dataclasses import dataclass, field
-from typing import List
+from typing import Any, List
 
 from orchestration.evidence_policy import EvidencePolicy
+from tool_registry.process_analysis_registry import build_process_analysis_tool_registry
+
+
+@dataclass
+class AnalysisStep:
+    tool_name: str
+    evidence_key: str
+    purpose: str
+    arguments: dict[str, Any] = field(default_factory=dict)
+    registered: bool = True
 
 @dataclass
 class ToolPlan:
+     objective: str = "Answer the current question from verified evidence."
      recommended_tools: List[str] = field(default_factory=list)
      required_evidence: List[str] = field(default_factory=list)
      planning_notes: List[str] = field(default_factory=list)
+     steps: List[AnalysisStep] = field(default_factory=list)
+     registered_tool_catalog: List[str] = field(default_factory=list)
 
 def infer_keyword_for_business_step(user_question: str) -> str | None:
     q = user_question.lower()
@@ -36,7 +49,9 @@ def create_tool_plan(user_question: str, policy: EvidencePolicy) -> ToolPlan:
     It gives the agent a clearer plan so that tool choice is less dependent
     on the model's own judgment.
     """
-    plan = ToolPlan()
+    plan = ToolPlan(
+        objective=f"Answer the current question from verified evidence: {user_question.strip()}"
+    )
 
     if policy.needs_event_log:
         plan.required_evidence.append("event_log")
@@ -92,13 +107,13 @@ def create_tool_plan(user_question: str, policy: EvidencePolicy) -> ToolPlan:
         )
 
     if policy.needs_case_level_analysis:
-        plan.recommended_tools.append("get_transition_waiting_times")
+        plan.recommended_tools.append("get_case_durations")
         plan.planning_notes.append(
-            "Use per-case transition waiting times when a specific transition is identified."
+            "Use case durations for case-level and outlier evidence."
         )
 
     if wants_loop_analysis:
-        plan.recommended_tools.append("detect_rework_loops")
+        plan.recommended_tools.append("detect_repeated_activities")
         plan.planning_notes.append(
             "Use repeated-activity detection to identify loop or workaround patterns."
         )
@@ -119,6 +134,54 @@ def create_tool_plan(user_question: str, policy: EvidencePolicy) -> ToolPlan:
         tool for tool in plan.recommended_tools
         if not (tool in seen or seen.add(tool))
     ]
+
+    registry = build_process_analysis_tool_registry()
+    plan.registered_tool_catalog = [spec.name for spec in registry.list_tools()]
+    keyword = infer_keyword_for_business_step(user_question)
+    step_definitions = {
+        "find_transitions_by_keyword": (
+            "transition_candidates",
+            "Find process transitions matching the business term.",
+            {"keyword": keyword} if keyword else {},
+        ),
+        "get_average_waiting_times": (
+            "average_waiting_times",
+            "Calculate waiting time between directly-following activities.",
+            {},
+        ),
+        "get_activity_statistics": (
+            "activity_statistics",
+            "Summarize the event log from activity frequencies.",
+            {},
+        ),
+        "get_case_durations": (
+            "case_durations",
+            "Calculate case-level duration and outlier evidence.",
+            {},
+        ),
+        "detect_repeated_activities": (
+            "rework_loops",
+            "Detect repeated activities as rework-loop evidence.",
+            {},
+        ),
+        "retrieve_process_policy": (
+            "documentation_evidence",
+            "Retrieve internal policy and process documentation.",
+            {"query": user_question, "top_k": 3},
+        ),
+    }
+    for tool_name in plan.recommended_tools:
+        evidence_key, purpose, arguments = step_definitions[tool_name]
+        registered = tool_name in plan.registered_tool_catalog
+        plan.steps.append(
+            AnalysisStep(
+                tool_name=tool_name,
+                evidence_key=evidence_key,
+                purpose=purpose,
+                arguments=arguments,
+                registered=registered,
+            )
+        )
 
     return plan
 

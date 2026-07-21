@@ -1,10 +1,11 @@
 import { apiFetch } from "./client";
-import type { RuntimeQueryResponse } from "../types/api";
+import type { CaseFilterContext, RuntimeQueryResponse } from "../types/api";
 
 export function submitRuntimeQuery(
   logId: string,
   question: string,
   conversationId?: string | null,
+  filterContext: CaseFilterContext = {},
 ): Promise<RuntimeQueryResponse> {
   const useWebEvidence = /\b(web|internet|online|external|market|industry|benchmark)\b/i.test(
     question,
@@ -18,6 +19,7 @@ export function submitRuntimeQuery(
       question,
       execution_mode: "background",
       conversation_id: conversationId,
+      filter_context: filterContext,
       options: {
         use_web_evidence: useWebEvidence,
         force_web_followup: useWebEvidence,

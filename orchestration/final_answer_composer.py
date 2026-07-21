@@ -4,7 +4,7 @@ from agents import Runner
 
 from orchestration.action_governance import enforce_governance_and_consistency
 from orchestration.final_answer_context import FinalAnswerEvidenceContext
-from pi_agents.multi_agent_agents import final_answer_agent
+from pi_agents.multi_agent_agents import agent_for_model, final_answer_agent
 from pi_schemas.multi_agent import MultiAgentDiagnosisAnswer
 
 
@@ -38,6 +38,7 @@ def build_final_answer_prompt(
 
 async def compose_final_answer_from_context(
     context: FinalAnswerEvidenceContext,
+    model: str | None = None,
 ) -> MultiAgentDiagnosisAnswer:
     """Run the final answer composer agent.
 
@@ -45,11 +46,16 @@ async def compose_final_answer_from_context(
     """
 
     prompt = build_final_answer_prompt(context)
-    result = await Runner.run(final_answer_agent, prompt)
+    result = await Runner.run(agent_for_model(final_answer_agent, model), prompt)
 
     final_output = result.final_output
 
-    if isinstance(final_output, MultiAgentDiagnosisAnswer):
-        return enforce_governance_and_consistency(final_output)
-
-    return enforce_governance_and_consistency(MultiAgentDiagnosisAnswer.model_validate(final_output))
+    if not isinstance(final_output, MultiAgentDiagnosisAnswer):
+        final_output = MultiAgentDiagnosisAnswer.model_validate(final_output)
+    answer = enforce_governance_and_consistency(final_output)
+    return answer.model_copy(
+        update={
+            "analysis_plan": context.initial_answer.analysis_plan,
+            "evidence_context": context.initial_answer.evidence_context,
+        }
+    )

@@ -134,6 +134,11 @@ Actions and artifacts do not require permanent top-level workspaces. They can
 appear in the relevant agent result or in History. Settings should remain a
 compact utility screen.
 
+Current Phase 1 navigation follows this boundary: Import, Overview, Agent, and
+Cases are primary. Saved logs, settings, and run files are contextual utilities.
+Overview contains Process and Measures sections without exposing discovery
+algorithm names in the default view.
+
 ## Answer Contract
 
 Agent answers should follow a consistent business-facing structure:
@@ -172,6 +177,15 @@ Rules:
 - Define and test bottleneck and rework calculations.
 - Validate behavior against multiple non-sample event logs.
 
+Current Phase 2 implementation uses one case-level filter context across the
+Cases list, variants, process map, and Agent runtime. Timeframe filters retain
+cases whose full start/end interval is inside the selected range; activity and
+attribute filters retain the complete trace of every matching case. Exact
+variant and duration-bound filters follow the same full-case rule. Bottleneck
+evidence is calculated from directly-following event timestamps, and rework
+evidence is based on repeated activities and two-step loops within PM4Py
+variant statistics.
+
 ### Phase 3: Consolidate Agent Orchestration
 
 - Make the head orchestrator produce an explicit analysis plan.
@@ -180,12 +194,30 @@ Rules:
 - Use the tool-gap route only when existing tools are insufficient.
 - Preserve process context and prior findings in each conversation session.
 
+Current Phase 3 implementation produces an explicit plan containing the
+analysis objective, ordered tool steps, expected evidence keys, arguments, and
+the registered process-analysis catalog. The evidence collector executes that
+plan through the existing MCP client instead of independently interpreting
+policy flags. Supervisor and follow-up answers retain structured dataset,
+filter, conversation, prior-finding, tool-call, and evidence-key context. A
+new-tool proposal remains a fallback after the registered catalog and collected
+evidence have been considered.
+
 ### Phase 4: Strengthen Answer Trust
 
 - Normalize answers to the business-facing answer contract.
 - Trace numeric claims to tool output and supporting cases.
 - Measure grounding, routing accuracy, and calculation accuracy.
 - Fail clearly when required data is missing or invalid.
+
+Current Phase 4 implementation adds the trust foundation around the agent:
+uploaded-log process context is inferred through the configured LLM and remains
+user-editable; follow-up questions keep conversation and dataset context;
+log-scoped process documents can be attached for policy/RAG evidence; external
+web evidence is cached for repeated requests; and deterministic log analysis
+results are cached by content hash, mapping, context, and filter parameters.
+The runtime still treats numeric process claims as tool evidence, not LLM
+calculation.
 
 ### Phase 5: Reduce the Interface
 

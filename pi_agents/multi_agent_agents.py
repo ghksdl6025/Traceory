@@ -1,6 +1,6 @@
 """Agents used by the main process improvement flow and supervisor tools."""
 
-from agents import Agent, AgentOutputSchema
+from agents import Agent, AgentOutputSchema, ModelSettings
 
 
 from pi_schemas.multi_agent import (
@@ -11,6 +11,16 @@ from pi_schemas.multi_agent import (
     RiskAssessment
 )
 from tool_registry.custom_function_schemas import GeneratedCustomFunction
+
+ROLE_MODEL_SETTINGS = {
+    "process_analysis": ModelSettings(temperature=0.0),
+    "policy_rag": ModelSettings(temperature=0.0),
+    "action_planner": ModelSettings(temperature=0.3),
+    "compliance_risk": ModelSettings(temperature=0.0),
+    "supervisor": ModelSettings(temperature=0.1),
+    "final_answer": ModelSettings(temperature=0.2),
+    "custom_function": ModelSettings(temperature=0.0),
+}
 
 process_analysis_agent = Agent(
     name = "process Analyst Agent",
@@ -42,7 +52,8 @@ process_analysis_agent = Agent(
         "to describe the proposed analysis function. "
         "Return only the structured ProcessAnalysisResult."
     ),
-    output_type = ProcessAnalysisResult
+    output_type=ProcessAnalysisResult,
+    model_settings=ROLE_MODEL_SETTINGS["process_analysis"],
 )
 
 policy_rag_agent = Agent(
@@ -62,7 +73,8 @@ policy_rag_agent = Agent(
         "Do not claim internal policy or event-log evidence proves external causes. "
         "Return only the structured PolicyRetrievalResult."
     ),
-    output_type = PolicyRetrievalResult
+    output_type=PolicyRetrievalResult,
+    model_settings=ROLE_MODEL_SETTINGS["policy_rag"],
 )
 
 action_planner_agent = Agent(
@@ -89,6 +101,7 @@ action_planner_agent = Agent(
         "Return only the structured ActionProposal."
     ),
     output_type=ActionProposal,
+    model_settings=ROLE_MODEL_SETTINGS["action_planner"],
 )
 
 
@@ -112,6 +125,7 @@ compliance_risk_agent = Agent(
         "Return only the structured RiskAssessment."
     ),
     output_type=RiskAssessment,
+    model_settings=ROLE_MODEL_SETTINGS["compliance_risk"],
 )
 
 supervisor_agent = Agent(
@@ -194,7 +208,8 @@ supervisor_agent = Agent(
             )
         ),
     ],
-    output_type = MultiAgentDiagnosisAnswer
+    output_type=MultiAgentDiagnosisAnswer,
+    model_settings=ROLE_MODEL_SETTINGS["supervisor"],
 )
 
 final_answer_agent = Agent(
@@ -247,6 +262,7 @@ final_answer_agent = Agent(
         "verify against event-log or operational data."
     ),
     output_type=MultiAgentDiagnosisAnswer,
+    model_settings=ROLE_MODEL_SETTINGS["final_answer"],
 )
 
 custom_function_implementation_agent = Agent(
@@ -268,4 +284,27 @@ custom_function_implementation_agent = Agent(
         "registration or execution; you only produce candidate code and tests."
     ),
     output_type=AgentOutputSchema(GeneratedCustomFunction, strict_json_schema=False),
+    model_settings=ROLE_MODEL_SETTINGS["custom_function"],
 )
+
+
+def agent_for_model(agent: Agent, model: str | None) -> Agent:
+    """Return an isolated agent configured for the selected model."""
+
+    return agent.clone(model=model) if model else agent
+
+
+def build_supervisor_agent(model: str | None = None) -> Agent:
+    """Build the supervisor with model-matched specialist tools."""
+
+    specialists = (
+        (process_analysis_agent, "analyze_process_evidence", "Analyze event-log/process evidence."),
+        (policy_rag_agent, "analyze_policy_evidence", "Analyze process documentation, SLA, SOP, and policy evidence."),
+        (action_planner_agent, "propose_follow_up_action", "Propose a follow-up action without executing it."),
+        (compliance_risk_agent, "assess_action_risk", "Assess approval, permission, and audit requirements."),
+    )
+    tools = [
+        agent_for_model(agent, model).as_tool(tool_name=name, tool_description=description)
+        for agent, name, description in specialists
+    ]
+    return agent_for_model(supervisor_agent, model).clone(tools=tools)

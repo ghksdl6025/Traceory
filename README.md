@@ -19,7 +19,8 @@ The system proposes and simulates actions only. It does not perform real busines
 
 - The canonical runtime collects MCP-backed process evidence, runs specialist agents, supervises the answer, handles follow-up routes, checks governance, requests approval when needed, and simulates execution.
 - MCP separates evidence/tool access from orchestration.
-- Policy/RAG retrieval reads local process documentation.
+- Policy/RAG retrieval reads log-scoped Markdown or text documents, with the
+  bundled sample policy retained as a default.
 - Approval and execution-like behavior are audited and simulation-only.
 - The unified runtime can export process-mining-compatible runtime traces and PM4Py visualizations.
 
@@ -93,6 +94,10 @@ python scripts/interactive_process_intelligence_runtime.py
 
 In interactive mode, type the question in the terminal. The CLI asks before using OpenAI web evidence, before generating read-only custom analysis code, and before simulation-only action execution. Core runtime code remains non-interactive.
 
+In the web workbench, attach `.md` or `.txt` policies, SOPs, or SLAs in the
+Agent tab. Documents are scoped to the active uploaded log. Repeated external
+web-evidence requests use a local 24-hour cache by default.
+
 ## FastAPI App Backend
 
 Run the local API:
@@ -129,7 +134,10 @@ npm run dev
 
 On Windows PowerShell, use `npm.cmd run dev` if script execution policy blocks `npm`.
 
-The frontend is a process-mining workbench with Map, Statistics, Cases, and Agent tabs. Start the backend first:
+The primary frontend journey is Import, Overview, Agent, and Cases. Process
+flow and measures live under Overview; saved logs, settings, and run files are
+available as contextual utilities rather than permanent analysis tabs. Start
+the backend first:
 
 ```bash
 python -m uvicorn process_app.main:app --reload

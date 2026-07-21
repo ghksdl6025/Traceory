@@ -1,5 +1,6 @@
 from pathlib import Path
 import csv
+import hashlib
 import re
 from datetime import UTC, datetime
 from uuid import uuid4
@@ -39,6 +40,7 @@ class LogService:
         stored_path = settings.uploads_dir / f"{log_id}_{filename}"
         max_bytes = settings.max_upload_size_mb * 1024 * 1024
         bytes_written = 0
+        digest = hashlib.sha256()
         with stored_path.open("wb") as target:
             while chunk := file.file.read(1024 * 1024):
                 bytes_written += len(chunk)
@@ -50,6 +52,21 @@ class LogService:
                         f"Upload exceeds {settings.max_upload_size_mb} MB.",
                     )
                 target.write(chunk)
+                digest.update(chunk)
+
+        content_hash = digest.hexdigest()
+        existing = self._all_with_identity()
+        duplicate = next(
+            (
+                payload for payload in existing.values()
+                if payload.get("original_filename") == filename
+                and payload.get("content_hash") == content_hash
+            ),
+            None,
+        )
+        if duplicate:
+            stored_path.unlink(missing_ok=True)
+            return LogUploadResponse(**duplicate)
 
         metadata = _detect_metadata(stored_path)
         activity_labels = metadata.pop("_activity_labels", [])
@@ -59,6 +76,14 @@ class LogService:
             "stored_path": str(stored_path),
             "file_size_bytes": stored_path.stat().st_size,
             "created_at": datetime.now(UTC).isoformat(),
+            "content_hash": content_hash,
+            "version": 1 + max(
+                (
+                    int(item.get("version", 1)) for item in existing.values()
+                    if item.get("original_filename") == filename
+                ),
+                default=0,
+            ),
             **metadata,
         }
         payload["process_context"] = _guess_process_context(
@@ -66,11 +91,19 @@ class LogService:
             payload.get("columns", []),
             activity_labels,
         )
+        same_content = max(
+            (item for item in existing.values() if item.get("content_hash") == content_hash),
+            key=lambda item: item.get("created_at", ""),
+            default=None,
+        )
+        if same_content:
+            payload["column_mapping"] = same_content.get("column_mapping")
+            payload["process_context"] = same_content.get("process_context", payload["process_context"])
         self.store.set(log_id, payload)
         return LogUploadResponse(**payload)
 
     def get_log(self, log_id: str) -> LogUploadResponse | None:
-        payload = self.store.get(log_id)
+        payload = self._all_with_identity().get(log_id)
         return LogUploadResponse(**payload) if payload else None
 
     def delete_log(self, log_id: str) -> bool:
@@ -81,7 +114,7 @@ class LogService:
         return self.store.delete(log_id)
 
     def list_logs(self, limit: int = 20) -> list[LogUploadResponse]:
-        logs = [LogUploadResponse(**payload) for payload in self.store.all().values()]
+        logs = [LogUploadResponse(**payload) for payload in self._all_with_identity().values()]
         logs.sort(key=lambda item: item.created_at, reverse=True)
         return logs[:limit]
 
@@ -89,7 +122,14 @@ class LogService:
         payload = self.store.get(log_id)
         if payload is None:
             return None
-        payload["column_mapping"] = mapping.model_dump(mode="json")
+        serialized_mapping = mapping.model_dump(mode="json")
+        if payload.get("column_mapping") != serialized_mapping:
+            payload["process_context"] = _guess_process_context(
+                payload.get("original_filename", "event_log.csv"),
+                payload.get("columns", []),
+                [],
+            )
+        payload["column_mapping"] = serialized_mapping
         self.store.set(log_id, payload)
         return LogUploadResponse(**payload)
 
@@ -100,6 +140,28 @@ class LogService:
         payload["process_context"] = context.model_dump(mode="json")
         self.store.set(log_id, payload)
         return LogUploadResponse(**payload)
+
+    def _all_with_identity(self) -> dict:
+        payloads = self.store.all()
+        changed = False
+        for payload in payloads.values():
+            if not payload.get("content_hash"):
+                path = Path(payload.get("stored_path", ""))
+                if path.exists():
+                    payload["content_hash"] = _file_sha256(path)
+                    changed = True
+        groups: dict[str, list[dict]] = {}
+        for payload in payloads.values():
+            groups.setdefault(payload.get("original_filename", "event_log.csv"), []).append(payload)
+        for items in groups.values():
+            for version, payload in enumerate(sorted(items, key=lambda item: item.get("created_at", "")), 1):
+                if payload.get("version") != version:
+                    payload["version"] = version
+                    changed = True
+        if changed:
+            for log_id, payload in payloads.items():
+                self.store.set(log_id, payload)
+        return payloads
 
 
 def _detect_metadata(path: Path) -> dict:
@@ -156,6 +218,14 @@ def _first_matching_column(columns: list[str], candidates: list[str]) -> str | N
 
 def _column_key(value: str) -> str:
     return re.sub(r"[^a-z0-9]+", "", value.lower())
+
+
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        while chunk := handle.read(1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def _guess_process_context(filename: str, columns: list[str], activities: list[str]) -> dict:

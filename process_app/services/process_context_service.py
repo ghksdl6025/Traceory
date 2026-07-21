@@ -26,10 +26,13 @@ class ProcessContextService:
         self.settings_service = settings_service or AppSettingsService()
         self.client = client
 
-    def infer(self, log_id: str) -> LogUploadResponse | None:
+    def infer(self, log_id: str, *, force: bool = False) -> LogUploadResponse | None:
         log = self.log_service.get_log(log_id)
         if log is None:
             return None
+
+        if not force and _has_useful_context(log):
+            return log
 
         api_key = self.settings_service.get_openai_api_key()
         if not api_key:
@@ -111,3 +114,8 @@ def _load_json(text: str) -> dict[str, Any]:
     elif cleaned.startswith("```"):
         cleaned = cleaned.removeprefix("```").removesuffix("```").strip()
     return json.loads(cleaned)
+
+
+def _has_useful_context(log: LogUploadResponse) -> bool:
+    summary = (log.process_context.summary if log.process_context else "").strip().lower()
+    return bool(summary) and not summary.startswith("process context has not been inferred")

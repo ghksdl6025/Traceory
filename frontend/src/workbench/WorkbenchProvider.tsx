@@ -22,6 +22,7 @@ import { useRunPolling } from "../hooks/useRunPolling";
 import type {
   ApprovalResponse,
   CaseDetailResponse,
+  CaseFilterContext,
   CaseListResponse,
   LogColumnMapping,
   LogPreviewResponse,
@@ -34,7 +35,7 @@ import type {
   ToolProposalResponse,
   VariantListResponse,
 } from "../types/api";
-import { type AgentPhase, type ScreenId } from "./mockData";
+import { type AgentPhase, type ScreenId } from "./workbenchTypes";
 
 type LoadStatus = "idle" | "loading" | "loaded" | "error";
 
@@ -77,7 +78,9 @@ type WorkbenchContextValue = {
   casesError: string;
   casesOffset: number;
   selectedCaseFilterKey: string;
+  caseFilterContext: CaseFilterContext;
   setCaseFilter: (filterKey: string) => Promise<void>;
+  applyCaseFilterContext: (filterContext: CaseFilterContext) => Promise<void>;
   loadCasesPage: (offset: number) => Promise<void>;
   selectedCase: CaseDetailResponse | null;
   selectedCaseStatus: LoadStatus;
@@ -116,7 +119,6 @@ type AgentMessage = {
   role: "user" | "assistant";
   text: string;
   runId?: string;
-  status?: string | null;
 };
 
 const WorkbenchContext = createContext<WorkbenchContextValue | null>(null);
@@ -148,6 +150,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
   const [casesError, setCasesError] = useState("");
   const [casesOffset, setCasesOffset] = useState(0);
   const [selectedCaseFilterKey, setSelectedCaseFilterKey] = useState("all");
+  const [caseFilterContext, setCaseFilterContext] = useState<CaseFilterContext>({ preset: "all" });
   const [selectedCase, setSelectedCase] = useState<CaseDetailResponse | null>(null);
   const [selectedCaseStatus, setSelectedCaseStatus] = useState<LoadStatus>("idle");
   const [selectedCaseError, setSelectedCaseError] = useState("");
@@ -201,7 +204,6 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
                 role: "assistant",
                 text: run.answer ?? "",
                 runId: run.run_id,
-                status: run.runtime_status,
               },
             ],
       );
@@ -234,6 +236,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     setProcessMap(null);
     setCases(null);
     setCasesOffset(0);
+    setCaseFilterContext({ preset: "all" });
     setSelectedCase(null);
     setVariants(null);
     setActiveRun(null);
@@ -299,17 +302,18 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
       const log = await saveColumnMapping(activeLog.log_id, mapping);
       setActiveLog(log);
       setSelectedCaseFilterKey("all");
+      setCaseFilterContext({ preset: "all" });
       setCasesOffset(0);
       setSelectedCase(null);
       setScreen("map");
       await Promise.all([
         loadProfile(log.log_id),
-        loadProcessMap(log.log_id, processMapMetric, "all"),
+        loadProcessMap(log.log_id, processMapMetric, { preset: "all" }),
       ]);
       setMappingStatus("loaded");
       void refreshProcessContext(log.log_id);
       void Promise.all([
-        loadCases(log.log_id, 0, "all"),
+        loadCases(log.log_id, 0, { preset: "all" }),
         loadVariants(log.log_id),
       ]);
     } catch (error) {
@@ -325,10 +329,11 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
         if (activeLogIdRef.current !== logId) return;
         setActiveLog(log);
         setSelectedCaseFilterKey("all");
+        setCaseFilterContext({ preset: "all" });
         await Promise.all([
           loadProfile(log.log_id),
-          loadCases(log.log_id, 0, "all"),
-          loadProcessMap(log.log_id, processMapMetric, "all"),
+          loadCases(log.log_id, 0, { preset: "all" }),
+          loadProcessMap(log.log_id, processMapMetric, { preset: "all" }),
         ]);
         setProcessContextStatus("loaded");
       } catch (error) {
@@ -359,13 +364,14 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     setProcessContextStatus("loading");
     setProcessContextError("");
     try {
-      const log = await inferProcessContext(activeLog.log_id);
+      const log = await inferProcessContext(activeLog.log_id, true);
       setActiveLog(log);
       setSelectedCaseFilterKey("all");
+      setCaseFilterContext({ preset: "all" });
       await Promise.all([
         loadProfile(log.log_id),
-        loadCases(log.log_id, 0, "all"),
-        loadProcessMap(log.log_id, processMapMetric, "all"),
+        loadCases(log.log_id, 0, { preset: "all" }),
+        loadProcessMap(log.log_id, processMapMetric, { preset: "all" }),
       ]);
       setProcessContextStatus("loaded");
     } catch (error) {
@@ -382,14 +388,16 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
       const requestedScreen = readScreen(params.get("screen"));
       const log = await getLog(logId);
       setProcessMapMetricState(requestedMetric);
+      setCaseFilterContext({ preset: "all" });
+      setSelectedCaseFilterKey("all");
       setActiveLog(log);
       setUploadStatus("loaded");
       setScreen(requestedScreen ?? "map");
       await Promise.all([
         loadPreview(log.log_id),
         loadProfile(log.log_id),
-        loadProcessMap(log.log_id, requestedMetric, "all"),
-        loadCases(log.log_id, 0, "all"),
+        loadProcessMap(log.log_id, requestedMetric, { preset: "all" }),
+        loadCases(log.log_id, 0, { preset: "all" }),
         loadVariants(log.log_id),
       ]);
       const caseId = params.get("case_id");
@@ -407,12 +415,12 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
   }
 
   async function retryProcessMap() {
-    if (activeLog) await loadProcessMap(activeLog.log_id, processMapMetric, selectedCaseFilterKey);
+    if (activeLog) await loadProcessMap(activeLog.log_id, processMapMetric, caseFilterContext);
   }
 
   function setProcessMapMetric(metric: ProcessMapMetric) {
     setProcessMapMetricState(metric);
-    if (activeLog) void loadProcessMap(activeLog.log_id, metric, selectedCaseFilterKey);
+    if (activeLog) void loadProcessMap(activeLog.log_id, metric, caseFilterContext);
   }
 
   async function loadProfile(logId: string) {
@@ -427,11 +435,11 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     }
   }
 
-  async function loadProcessMap(logId: string, metric: ProcessMapMetric, filterKey = selectedCaseFilterKey) {
+  async function loadProcessMap(logId: string, metric: ProcessMapMetric, filterContext = caseFilterContext) {
     setProcessMapStatus("loading");
     setProcessMapError("");
     try {
-      setProcessMap(await getProcessMap(logId, metric, filterKey));
+      setProcessMap(await getProcessMap(logId, metric, filterContext));
       setProcessMapStatus("loaded");
     } catch (error) {
       setProcessMapStatus("error");
@@ -439,13 +447,13 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     }
   }
 
-  async function loadCases(logId: string, offset: number, filterKey = selectedCaseFilterKey) {
+  async function loadCases(logId: string, offset: number, filterContext = caseFilterContext) {
     setCasesStatus("loading");
     setCasesError("");
     try {
-      setCases(await getCases(logId, 50, offset, filterKey));
+      setCases(await getCases(logId, 50, offset, filterContext));
       setCasesOffset(offset);
-      setSelectedCaseFilterKey(filterKey);
+      setSelectedCaseFilterKey(filterContext.preset ?? "custom");
       setCasesStatus("loaded");
     } catch (error) {
       setCasesStatus("error");
@@ -458,11 +466,18 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
   }
 
   async function setCaseFilter(filterKey: string) {
+    await applyCaseFilterContext({ preset: filterKey });
+  }
+
+  async function applyCaseFilterContext(filterContext: CaseFilterContext) {
     setSelectedCase(null);
+    setCaseFilterContext(filterContext);
+    setSelectedCaseFilterKey(filterContext.preset ?? "custom");
     if (activeLog) {
       await Promise.all([
-        loadCases(activeLog.log_id, 0, filterKey),
-        loadProcessMap(activeLog.log_id, processMapMetric, filterKey),
+        loadCases(activeLog.log_id, 0, filterContext),
+        loadProcessMap(activeLog.log_id, processMapMetric, filterContext),
+        loadVariants(activeLog.log_id, filterContext),
       ]);
     }
   }
@@ -484,11 +499,11 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     }
   }
 
-  async function loadVariants(logId: string) {
+  async function loadVariants(logId: string, filterContext = caseFilterContext) {
     setVariantsStatus("loading");
     setVariantsError("");
     try {
-      setVariants(await getVariants(logId));
+      setVariants(await getVariants(logId, 20, 0, filterContext));
       setVariantsStatus("loaded");
     } catch (error) {
       setVariantsStatus("error");
@@ -519,7 +534,12 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     setScreen("agent");
     setPhase("queued");
     try {
-      const submitted = await submitRuntimeQuery(activeLog.log_id, nextQuestion, conversationId);
+      const submitted = await submitRuntimeQuery(
+        activeLog.log_id,
+        nextQuestion,
+        conversationId,
+        caseFilterContext,
+      );
       setActiveRun(submitted);
       setConversationId(submitted.conversation_id ?? conversationId);
       setRunId(submitted.run_id);
@@ -653,7 +673,9 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
       casesError,
       casesOffset,
       selectedCaseFilterKey,
+      caseFilterContext,
       setCaseFilter,
+      applyCaseFilterContext,
       loadCasesPage,
       selectedCase,
       selectedCaseStatus,
@@ -716,6 +738,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
       casesError,
       casesOffset,
       selectedCaseFilterKey,
+      caseFilterContext,
       selectedCase,
       selectedCaseStatus,
       selectedCaseError,
@@ -752,7 +775,7 @@ function readError(error: unknown): string {
 }
 
 function readScreen(value: string | null): ScreenId | null {
-  const screens: ScreenId[] = ["import", "logs", "map", "statistics", "cases", "agent", "actions", "artifacts", "settings"];
+  const screens: ScreenId[] = ["import", "logs", "map", "statistics", "cases", "agent", "artifacts", "settings"];
   return value && screens.includes(value as ScreenId) ? (value as ScreenId) : null;
 }
 

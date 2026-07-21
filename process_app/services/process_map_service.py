@@ -4,6 +4,7 @@ from typing import Literal
 import pandas as pd
 
 from process_app.schemas.api_log_profile import LogColumnMapping
+from process_app.schemas.api_cases import CaseFilterContext
 from process_app.schemas.api_process_map import (
     ProcessMapEdge,
     ProcessMapNode,
@@ -11,17 +12,18 @@ from process_app.schemas.api_process_map import (
     ProcessMapSummary,
 )
 from process_app.services.log_profile_service import (
-    _case_summaries,
     _detect_mapping,
-    _filter_cases,
+    _apply_case_filter_context,
     _read_csv,
 )
+from process_app.services.analysis_cache import AnalysisCache
 from process_app.services.log_service import LogService
 
 
 class ProcessMapService:
-    def __init__(self, log_service: LogService | None = None) -> None:
+    def __init__(self, log_service: LogService | None = None, cache: AnalysisCache | None = None) -> None:
         self.log_service = log_service or LogService()
+        self.cache = cache or AnalysisCache()
 
     def build_map(
         self,
@@ -30,34 +32,44 @@ class ProcessMapService:
         max_nodes: int = 100,
         max_edges: int = 200,
         filter_key: str | None = None,
+        filter_context: CaseFilterContext | None = None,
     ) -> ProcessMapResponse | None:
         log = self.log_service.get_log(log_id)
         if log is None:
             return None
 
+        context = filter_context or CaseFilterContext(preset=filter_key)
+        cache_parameters = {
+            "metric": metric,
+            "max_nodes": max_nodes,
+            "max_edges": max_edges,
+            "filter_context": context.model_dump(mode="json"),
+        }
+        cached = self.cache.get(log, "process_map", cache_parameters, ProcessMapResponse)
+        if cached is not None:
+            return cached
         df = _read_csv(Path(log.stored_path))
         mapping = log.column_mapping or _detect_mapping(list(df.columns))
         warnings = _mapping_warnings(df, mapping)
         if df.empty:
             warnings.append("empty_log")
         if warnings and any(code in warnings for code in ["missing_case_column", "missing_activity_column", "empty_log"]):
-            return ProcessMapResponse(
+            result = ProcessMapResponse(
                 log_id=log_id,
                 metric=metric,
-                selected_filter_key=filter_key,
+                selected_filter_key=context.preset,
+                filter_context=context,
                 mapping=mapping,
                 warnings=warnings,
                 summary=ProcessMapSummary(event_count=len(df)),
             )
+            return self.cache.set(log, "process_map", cache_parameters, result)
 
         work, timestamp_ok = _sorted_events(df, mapping)
-        if filter_key and filter_key != "all":
-            suggested_filters = log.process_context.suggested_case_filters if log.process_context else []
-            selected_cases = _filter_cases(_case_summaries(work, mapping), filter_key, suggested_filters)
-            selected_ids = {case.case_id for case in selected_cases}
-            work = work[work[mapping.case_id_column].astype(str).isin(selected_ids)]
-            if work.empty:
-                warnings.append("filter_returned_no_cases")
+        suggested_filters = log.process_context.suggested_case_filters if log.process_context else []
+        work = _apply_case_filter_context(work, mapping, context, suggested_filters)
+        if work.empty and any(value is not None for value in context.model_dump().values()):
+            warnings.append("filter_returned_no_cases")
 
         if mapping.timestamp_column is None or mapping.timestamp_column not in df.columns:
             warnings.append("missing_timestamp")
@@ -65,14 +77,16 @@ class ProcessMapService:
             warnings.append("timestamp_parse_failure")
 
         if work.empty:
-            return ProcessMapResponse(
+            result = ProcessMapResponse(
                 log_id=log_id,
                 metric=metric,
-                selected_filter_key=filter_key,
+                selected_filter_key=context.preset,
+                filter_context=context,
                 mapping=mapping,
                 warnings=warnings,
                 summary=ProcessMapSummary(),
             )
+            return self.cache.set(log, "process_map", cache_parameters, result)
 
         discovered_dfg = _discover_directly_follows(work, mapping)
         starts, ends = _case_boundaries(work, mapping)
@@ -85,10 +99,11 @@ class ProcessMapService:
             if edge.source in allowed and edge.target in allowed
         ][:max_edges]
 
-        return ProcessMapResponse(
+        result = ProcessMapResponse(
             log_id=log_id,
             metric=metric,
-            selected_filter_key=filter_key,
+            selected_filter_key=context.preset,
+            filter_context=context,
             discovery_algorithm="directly_follows_graph",
             mapping=mapping,
             nodes=nodes,
@@ -103,6 +118,7 @@ class ProcessMapService:
                 end_activity_count=len(ends),
             ),
         )
+        return self.cache.set(log, "process_map", cache_parameters, result)
 
 
 def _mapping_warnings(df: pd.DataFrame, mapping: LogColumnMapping) -> list[str]:
@@ -116,13 +132,7 @@ def _mapping_warnings(df: pd.DataFrame, mapping: LogColumnMapping) -> list[str]:
 
 def _case_boundaries(df: pd.DataFrame, mapping: LogColumnMapping) -> tuple[set[str], set[str]]:
     grouped = df.groupby(mapping.case_id_column, sort=False)[mapping.activity_column]
-    start_counts = grouped.first().astype(str).value_counts()
-    end_counts = grouped.last().astype(str).value_counts()
-    threshold = max(1, int(len(grouped) * 0.05))
-    return (
-        set(start_counts[start_counts >= threshold].index),
-        set(end_counts[end_counts >= threshold].index),
-    )
+    return set(grouped.first().astype(str)), set(grouped.last().astype(str))
 
 
 def _nodes(
@@ -161,6 +171,7 @@ def _sorted_events(df: pd.DataFrame, mapping: LogColumnMapping) -> tuple[pd.Data
     work[activity_col] = work[activity_col].astype(str)
     timestamp_col = mapping.timestamp_column
     if not timestamp_col or timestamp_col not in work.columns:
+        work["_ts"] = pd.NaT
         return work, False
 
     work["_ts"] = pd.to_datetime(work[timestamp_col], errors="coerce")

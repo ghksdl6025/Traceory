@@ -3,34 +3,10 @@ from typing import Any, Dict
 
 from agents import Runner
 
-from pi_agents.multi_agent_agents import supervisor_agent
+from pi_agents.multi_agent_agents import build_supervisor_agent
 
 from orchestration.action_governance import enforce_governance_and_consistency
-
-def to_jsonable(obj: Any) -> Any:
-    if obj is None:
-        return None
-    
-    if isinstance(obj, dict):
-        return {key: to_jsonable(value) for key, value in obj.items()}
-    
-    if isinstance(obj, list):
-        return [to_jsonable(item) for item in obj]
-    
-    if hasattr(obj, "model_dump"):
-        return to_jsonable(obj.model_dump())
-
-    if hasattr(obj, "dict"):
-        return to_jsonable(obj.dict())
-
-    if hasattr(obj, "__dict__"):
-        return {
-            key: to_jsonable(value)
-            for key, value in vars(obj).items()
-            if not key.startswith("_")
-        }
-
-    return obj
+from orchestration.trace_logger import to_jsonable
 
 async def run_agentic_supervisor(
         user_input: str,
@@ -38,6 +14,8 @@ async def run_agentic_supervisor(
         tool_plan: Dict[str, Any],
         collected_evidence: Dict[str, Any],
         trace_id: str,
+        analysis_context: Dict[str, Any] | None = None,
+        model: str | None = None,
 ):
     payload = {
         "user_input": user_input,
@@ -45,6 +23,7 @@ async def run_agentic_supervisor(
         "evidence_policy": to_jsonable(evidence_policy),
         "tool_plan": to_jsonable(tool_plan),
         "collected_evidence": to_jsonable(collected_evidence),
+        "analysis_context": to_jsonable(analysis_context or {}),
         "instruction": (
             "Use the specialist tools to produce a final structured diagnosis. "
             "Do not invent evidence. "
@@ -63,6 +42,8 @@ async def run_agentic_supervisor(
             "Return status='needs_tool_proposal', next_step='store_tool_proposal', "
             "final_answer_ready=false, and explain that the proposed read-only analysis tool "
             "must be stored for human/developer review only, not executed or registered. "
+            "Treat registered_tool_catalog as the available analysis capability list. "
+            "Request a new tool only when no registered tool and no successful collected evidence can answer the question. "
             "If an operational action requires approval, return status='approval_required', "
             "next_step='request_human_approval', final_answer_ready=false, and clearly state "
             "that no real business action has occurred."
@@ -70,9 +51,24 @@ async def run_agentic_supervisor(
     }
 
     result = await Runner.run(
-        supervisor_agent,
+        build_supervisor_agent(model),
         input=json.dumps(payload, ensure_ascii=False, default=str),
         max_turns=8,
     )
 
-    return enforce_governance_and_consistency(result.final_output)
+    answer = enforce_governance_and_consistency(result.final_output)
+    evidence_keys = [
+        key for key in collected_evidence
+        if key not in {"tool_source", "mcp_server_url", "collection_notes", "analysis_plan", "tool_calls"}
+    ]
+    return answer.model_copy(
+        update={
+            "analysis_plan": to_jsonable(tool_plan),
+            "evidence_context": {
+                **to_jsonable(analysis_context or {}),
+                "evidence_keys": evidence_keys,
+                "tool_calls": to_jsonable(collected_evidence.get("tool_calls", [])),
+                "tool_source": collected_evidence.get("tool_source"),
+            },
+        }
+    )

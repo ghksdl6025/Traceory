@@ -58,6 +58,9 @@ async def run_full_process_improvement_flow(
     approval_reason: Optional[str] = None,
     interactive_approval: bool = True,
     event_log_path: str | None = None,
+    documentation_path: str | None = None,
+    analysis_context: Dict[str, Any] | None = None,
+    model: str | None = None,
 ) -> Dict[str, Any]:
     """
     Runs the full Process Improvement Agent flow.
@@ -78,6 +81,8 @@ async def run_full_process_improvement_flow(
             "user_input": question,
             "conversation": [],
             "event_log_path": event_log_path,
+            "documentation_path": documentation_path,
+            "analysis_context": analysis_context or {},
         }
     )
 
@@ -86,7 +91,9 @@ async def run_full_process_improvement_flow(
         evidence_policy=deterministic_state["evidence_policy"],
         tool_plan=deterministic_state["tool_plan"],
         collected_evidence=deterministic_state["collected_evidence"],
+        model=model,
         trace_id=deterministic_state["trace_id"],
+        analysis_context=analysis_context,
     )
 
     agentic_answer_produced_at = utc_now_iso()

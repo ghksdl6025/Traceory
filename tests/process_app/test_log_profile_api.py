@@ -243,3 +243,37 @@ def test_process_context_prompt_requests_four_kpis_and_filters():
 
     assert "at least 4 suggested_kpis" in prompt
     assert "at least 4 suggested_case_filters" in prompt
+
+
+def test_profile_and_process_map_are_cached_by_uploaded_content(tmp_path, monkeypatch):
+    client = configure_tmp_app(tmp_path, monkeypatch)
+    log_id = upload(client, standard_csv())
+
+    first_profile = client.get(f"/api/logs/{log_id}/profile")
+    first_map = client.get(f"/api/logs/{log_id}/process-map")
+    cached_files = list((tmp_path / "analysis_cache").rglob("*.json"))
+    second_profile = client.get(f"/api/logs/{log_id}/profile")
+    second_map = client.get(f"/api/logs/{log_id}/process-map")
+
+    assert first_profile.json() == second_profile.json()
+    assert first_map.json() == second_map.json()
+    assert len(cached_files) >= 2
+
+
+def test_process_context_reuses_saved_result_unless_forced(tmp_path, monkeypatch):
+    client = configure_tmp_app(tmp_path, monkeypatch)
+    log_id = upload(client, standard_csv())
+    client.post(
+        f"/api/logs/{log_id}/process-context",
+        json={"summary": "Saved order handling context.", "suggested_kpis": []},
+    )
+
+    class MissingKeySettings(AppSettingsService):
+        def get_openai_api_key(self):
+            return None
+
+    log = ProcessContextService(settings_service=MissingKeySettings()).infer(log_id)
+
+    assert log is not None
+    assert log.process_context is not None
+    assert log.process_context.summary == "Saved order handling context."

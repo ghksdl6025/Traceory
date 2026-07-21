@@ -7,6 +7,8 @@ from process_app.schemas.api_runs import RunResultResponse
 from process_app.services.conversation_service import ConversationService
 from process_app.services.app_settings_service import AppSettingsService
 from process_app.services.log_service import LogService
+from process_app.services.log_profile_service import LogProfileService
+from process_app.services.document_service import DocumentService
 from process_app.services.run_service import RunService
 
 # The API layer intentionally keeps the core runtime import in this file only.
@@ -52,7 +54,11 @@ class RuntimeService:
         request = request.model_copy(
             update={
                 "conversation_id": conversation_id,
-                "options": {**request.options, "conversation_id": conversation_id},
+                "options": {
+                    **request.options,
+                    "conversation_id": conversation_id,
+                    "filter_context": request.filter_context.model_dump(exclude_none=True),
+                },
             }
         )
         run = self.run_service.create_run(
@@ -87,6 +93,7 @@ class RuntimeService:
 
         self.run_service.mark_run_running(run_id)
         try:
+            app_settings = AppSettingsService()
             use_web_evidence = bool(
                 request.options.get("use_web_evidence")
                 or _question_requests_web_evidence(request.question)
@@ -98,13 +105,38 @@ class RuntimeService:
                 question=request.question,
                 conversation_id=request.conversation_id,
                 uploaded_log=uploaded_log,
+                filter_context=request.filter_context,
             )
+            analysis_context = _analysis_context(
+                conversation_id=request.conversation_id,
+                uploaded_log=uploaded_log,
+                filter_context=request.filter_context,
+            )
+
+            event_log_path = Path(uploaded_log.stored_path)
+            active_filter = request.filter_context.model_dump(exclude_none=True)
+            if active_filter and active_filter != {"preset": "all"}:
+                filtered = LogProfileService(self.log_service).filtered_events(
+                    request.log_id,
+                    request.filter_context,
+                )
+                if filtered is None or filtered[0].empty:
+                    raise ValueError("The selected filter contains no cases.")
+                events, mapping = filtered
+                analysis_input = events.drop(columns=["_ts"], errors="ignore").copy()
+                analysis_input["case_id"] = events[mapping.case_id_column].astype(str)
+                analysis_input["activity"] = events[mapping.activity_column].astype(str)
+                analysis_input["timestamp"] = events["_ts"]
+                event_log_path = settings.runs_dir / run_id / "analysis_input.csv"
+                analysis_input.to_csv(event_log_path, index=False)
 
             result = await run_process_intelligence_runtime(
                 user_input=runtime_question,
                 proposal_store_path=settings.proposal_store_path,
                 export_trace_dir=settings.artifacts_dir / run_id,
-                event_log_path=Path(uploaded_log.stored_path),
+                event_log_path=event_log_path,
+                documentation_path=DocumentService().corpus_path(request.log_id),
+                analysis_context=analysis_context,
                 web_evidence_provider=_build_web_evidence_provider(use_web_evidence),
                 force_web_followup=force_web_followup,
                 allow_custom_function_generation=bool(
@@ -114,6 +146,7 @@ class RuntimeService:
                     "custom_function_generation_decision"
                 ),
                 approval_decision=request.options.get("approval_decision"),
+                model=app_settings.get_openai_model(),
             )
             payload = result.model_dump(mode="json")
             self.run_service.complete_run(run_id, payload)
@@ -153,14 +186,20 @@ def _build_web_evidence_provider(enabled: bool) -> Any | None:
         return None
 
     from web_evidence.openai_provider import OpenAIWebEvidenceProvider
+    from web_evidence.cached_provider import CachedWebEvidenceProvider
 
-    return OpenAIWebEvidenceProvider(model=app_settings.get_openai_model())
+    return CachedWebEvidenceProvider(
+        OpenAIWebEvidenceProvider(model=app_settings.get_openai_model()),
+        settings.web_evidence_cache_dir,
+        settings.web_evidence_cache_ttl_seconds,
+    )
 
 
 def _question_with_context(
     question: str,
     conversation_id: str | None,
     uploaded_log: Any,
+    filter_context: Any | None = None,
 ) -> str:
     recent_messages = ConversationService().recent(conversation_id, limit=8) if conversation_id else []
     recent_turns = [
@@ -180,8 +219,32 @@ def _question_with_context(
             context.append("Domain KPI hints: " + ", ".join(uploaded_log.process_context.suggested_kpis))
     if recent_turns:
         context.append("Recent conversation:\n" + "\n".join(recent_turns))
+    active_filter = filter_context.model_dump(exclude_none=True) if filter_context else {}
+    if active_filter and active_filter != {"preset": "all"}:
+        context.append(f"Active case filter: {active_filter}")
     context.append(f"Current question: {question}")
     return "\n".join(context)
+
+
+def _analysis_context(
+    conversation_id: str | None,
+    uploaded_log: Any,
+    filter_context: Any | None,
+) -> dict[str, Any]:
+    messages = ConversationService().recent(conversation_id, limit=8) if conversation_id else []
+    process_context = uploaded_log.process_context
+    return {
+        "dataset": {
+            "log_id": uploaded_log.log_id,
+            "filename": uploaded_log.original_filename,
+            "row_count": uploaded_log.row_count,
+            "columns": uploaded_log.columns or [],
+            "process_context": process_context.summary if process_context else None,
+        },
+        "filter": filter_context.model_dump(exclude_none=True) if filter_context else {},
+        "conversation": [message.model_dump(mode="json") for message in messages],
+        "prior_findings": [message.text for message in messages if message.role == "assistant"],
+    }
 
 
 def _response(
