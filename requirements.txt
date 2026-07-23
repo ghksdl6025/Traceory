@@ -1,5 +1,12 @@
 openai-agents
 pandas
+openpyxl
+pypdf
 pydantic
 langgraph
-mcp[cli]
+mcp
+fastapi
+uvicorn
+python-multipart
+matplotlib
+networkx

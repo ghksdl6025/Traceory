@@ -1,0 +1,39 @@
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field
+
+from process_app.schemas.api_runs import RunArtifact
+from process_app.schemas.api_cases import CaseFilterContext
+
+
+class RuntimeQueryRequest(BaseModel):
+    log_id: str
+    question: str = Field(min_length=1)
+    execution_mode: Literal["sync", "background"] = "sync"
+    conversation_id: str | None = None
+    filter_context: CaseFilterContext = Field(default_factory=CaseFilterContext)
+    options: dict[str, Any] = Field(default_factory=dict)
+
+
+class RuntimeQueryResponse(BaseModel):
+    run_id: str
+    log_id: str | None = None
+    question: str | None = None
+    status: str
+    lifecycle_status: str | None = None
+    answer: str | None = None
+    runtime_status: str | None = None
+    created_at: str | None = None
+    started_at: str | None = None
+    completed_at: str | None = None
+    duration_ms: int | None = None
+    requires_approval: bool = False
+    has_tool_proposal: bool = False
+    approval_id: str | None = None
+    tool_proposal_id: str | None = None
+    artifacts: list[RunArtifact] = Field(default_factory=list)
+    error: dict[str, Any] | None = None
+    polling_url: str | None = None
+    run_url: str | None = None
+    conversation_id: str | None = None
+    raw: dict[str, Any] = Field(default_factory=dict)

@@ -1,25 +1,74 @@
+"""Local event-log calculations exposed through function tools and MCP."""
+
+from pathlib import Path
 from typing import List
 
 import pandas as pd
 from agents import function_tool
 
-LOG_PATH = "data/sample_log.csv"
+from tools.event_log_io import read_event_log
+from tools.process_mining_core import ordered_events, variant_counts
+
+LOG_PATH = "data/sample_log2.csv"
+CASE_ID_CANDIDATES = ["case_id", "case:concept:name", "Case ID", "case", "id", "ID"]
+ACTIVITY_CANDIDATES = ["activity", "activity_name", "concept:name", "Activity", "task"]
+TIMESTAMP_CANDIDATES = ["timestamp", "time:timestamp", "Timestamp", "Complete Timestamp", "completeTime"]
 
 # =========================
 # Data loading
 # =========================
 
-def load_log() -> pd.DataFrame:
-    df = pd.read_csv(LOG_PATH)
-    df["timestamp"] = pd.to_datetime(df["timestamp"])
-    return df
+def load_log(event_log_path: str | Path | None = None) -> pd.DataFrame:
+    """Load an event log and normalize required process-mining columns."""
+    df = read_event_log(event_log_path or LOG_PATH)
+    case_col = _find_column(df, CASE_ID_CANDIDATES)
+    activity_col = _find_column(df, ACTIVITY_CANDIDATES)
+    timestamp_col = _find_column(df, TIMESTAMP_CANDIDATES)
+
+    missing = [
+        name
+        for name, column in {
+            "case_id": case_col,
+            "activity": activity_col,
+            "timestamp": timestamp_col,
+        }.items()
+        if column is None
+    ]
+    if missing:
+        raise ValueError(f"Missing required event-log columns: {', '.join(missing)}")
+
+    normalized = df.copy()
+    normalized["case_id"] = normalized[case_col].astype(str)
+    normalized["activity"] = normalized[activity_col].astype(str)
+    normalized["timestamp"] = pd.to_datetime(
+        normalized[timestamp_col],
+        errors="coerce",
+    )
+    if normalized["timestamp"].isna().all():
+        raise ValueError(f"Timestamp column could not be parsed: {timestamp_col}")
+    return normalized
+
+
+def _find_column(df: pd.DataFrame, candidates: list[str]) -> str | None:
+    """Return the first matching column, allowing common case variants."""
+    columns = list(df.columns)
+    for candidate in candidates:
+        if candidate in columns:
+            return candidate
+
+    lowered = {str(column).lower(): column for column in columns}
+    for candidate in candidates:
+        match = lowered.get(candidate.lower())
+        if match is not None:
+            return str(match)
+    return None
 
 # =========================
 # Core functions
 # =========================
 
-def get_activity_statistics_core() -> List[dict]:
-    df = load_log()
+def get_activity_statistics_core(event_log_path: str | Path | None = None) -> List[dict]:
+    df = load_log(event_log_path)
 
     stats = (
         df.groupby("activity")
@@ -30,8 +79,8 @@ def get_activity_statistics_core() -> List[dict]:
 
     return stats.to_dict(orient="records")
 
-def get_case_durations_core() -> List[dict]:
-    df = load_log()
+def get_case_durations_core(event_log_path: str | Path | None = None) -> List[dict]:
+    df = load_log(event_log_path)
 
     durations = (
         df.groupby("case_id")["timestamp"]
@@ -45,8 +94,8 @@ def get_case_durations_core() -> List[dict]:
 
     return durations[["case_id", "duration_hours"]].to_dict(orient="records")
 
-def get_average_waiting_time_between_activities_core() -> List[dict]:
-    df = load_log().sort_values(["case_id", "timestamp"])
+def get_average_waiting_times_core(event_log_path: str | Path | None = None) -> List[dict]:
+    df = load_log(event_log_path).sort_values(["case_id", "timestamp"])
 
     rows = []
 
@@ -80,8 +129,52 @@ def get_average_waiting_time_between_activities_core() -> List[dict]:
 
     return result.to_dict(orient="records")
 
-def find_transitions_by_keyword_core(keyword: str) -> List[dict]:
-    df = load_log().sort_values(["case_id", "timestamp"])
+
+def detect_rework_loops_core(event_log_path: str | Path | None = None) -> List[dict]:
+    """Detect rework from complete variants and repeated activity patterns."""
+    df = load_log(event_log_path)
+    variants = variant_counts(df)
+    df = ordered_events(df)
+    rows = []
+
+    for case_id, case_df in df.groupby("case_id"):
+        activities = case_df["activity"].tolist()
+        repeated = [
+            {"activity": activity, "count": int(count)}
+            for activity, count in case_df["activity"].value_counts().items()
+            if count > 1
+        ]
+        if repeated:
+            rows.append(
+                {
+                    "algorithm": "variant_repetition_heuristic",
+                    "basis": "direct_variant_statistics",
+                    "case_id": str(case_id),
+                    "variant": " -> ".join(activities),
+                    "variant_case_count": int(variants.get(tuple(activities), 1)),
+                    "repeated_activities": repeated,
+                    "two_step_loops": _two_step_loops(activities),
+                    "repeat_count": int(sum(item["count"] - 1 for item in repeated)),
+                    "activity_sequence": activities,
+                }
+            )
+
+    return sorted(rows, key=lambda row: (-row["repeat_count"], row["case_id"]))
+
+
+def _two_step_loops(activities: list[str]) -> list[dict]:
+    loops = {}
+    for first, middle, last in zip(activities, activities[1:], activities[2:]):
+        if first == last and first != middle:
+            key = (first, middle)
+            loops[key] = loops.get(key, 0) + 1
+    return [
+        {"from_activity": first, "via_activity": middle, "count": count}
+        for (first, middle), count in sorted(loops.items())
+    ]
+
+def find_transitions_by_keyword_core(keyword: str, event_log_path: str | Path | None = None) -> List[dict]:
+    df = load_log(event_log_path).sort_values(["case_id", "timestamp"])
     keyword_lower = keyword.lower().strip()
 
     rows = []
@@ -130,9 +223,13 @@ def find_transitions_by_keyword_core(keyword: str) -> List[dict]:
 
     return result.to_dict(orient="records")
 
-def get_transition_waiting_times_core(from_activity: str, to_activity: str) -> dict:
+def get_transition_waiting_times_core(
+    from_activity: str,
+    to_activity: str,
+    event_log_path: str | Path | None = None,
+) -> dict:
     
-    df = load_log().sort_values(["case_id", "timestamp"])
+    df = load_log(event_log_path).sort_values(["case_id", "timestamp"])
 
     rows = []
 
@@ -194,12 +291,21 @@ def get_case_durations() -> List[dict]:
     return get_case_durations_core()
 
 @function_tool
-def get_average_waiting_time_between_activities() -> List[dict]:
+def get_average_waiting_times() -> List[dict]:
     """
     Return average waiting time between directly-following activities.
     Use this when the user asks about bottlenecks, delays, or where time is spent.
     """
-    return get_average_waiting_time_between_activities_core()
+    return get_average_waiting_times_core()
+
+
+@function_tool
+def detect_rework_loops() -> List[dict]:
+    """
+    Return cases that contain repeated activities, a simple rework-loop signal.
+    Use this when the user asks about loops, rework, or workaround patterns.
+    """
+    return detect_rework_loops_core()
 
 @function_tool
 def find_transitions_by_keyword(keyword: str) -> List[dict]:
