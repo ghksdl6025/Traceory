@@ -1,66 +1,79 @@
 <h1 align="center">Agentic Process Analyst</h1>
 
 <p align="center">
-  Turn event logs into process maps and ask an AI process analyst questions in plain language.
+  A desktop process mining workbench that turns event logs into clear process maps
+  and answers questions about bottlenecks, rework, and improvement opportunities.
 </p>
 
 <p align="center">
-  <a href="https://github.com/ghksdl6025/agenti_process_ai/releases">
-    <img alt="Release" src="https://img.shields.io/github/v/release/ghksdl6025/agenti_process_ai?include_prereleases">
-  </a>
-  <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%20x64-blue">
-  <a href="LICENSE">
-    <img alt="License" src="https://img.shields.io/badge/license-MIT-yellow">
-  </a>
+  <strong>
+    <a href="https://github.com/ghksdl6025/agenti_process_ai/releases/download/v0.5.3-preview/AgenticProcessAnalyst-Setup-0.5.3.exe">
+      Download for Windows
+    </a>
+  </strong>
+  &nbsp; | &nbsp;
+  <a href="https://github.com/ghksdl6025/agenti_process_ai/releases">All releases</a>
 </p>
 
-## Download
+## What it does
 
-Pre-built Windows installers are available on the
-[Releases page](https://github.com/ghksdl6025/agenti_process_ai/releases).
-Download the latest installer and run it.
+Import a CSV or Excel event log and explore how work actually moves through
+the process. You can inspect the process map and individual cases without an
+AI key. Add your own OpenAI API key when you want to ask questions in plain
+language.
 
-The current preview is unsigned, so Windows may show a security warning.
-The matching `.sha256` file is provided for verification.
+| Feature | What you get |
+| --- | --- |
+| Process map | See activities, paths, frequency, and waiting time |
+| Cases and variants | Compare common routes and investigate unusual cases |
+| AI process analyst | Ask what is slow, repeated, risky, or worth improving |
+| Process documents | Add PDF, Markdown, or text policies for grounded answers |
 
-## Features
-
-| | |
-|---|---|
-| Event logs | Import CSV or XLSX files and confirm their columns |
-| Process analysis | Explore process maps, variants, durations, and cases |
-| AI analyst | Ask about bottlenecks, rework, and improvement opportunities |
-| Process knowledge | Attach text-based PDF, Markdown, or text policies and SOPs |
-| Local-first | Keep logs, generated files, settings, and caches on your PC |
-| Simulation-safe | Never execute real ERP, email, database, or RPA actions |
-
-## Interface
+## App
 
 ![Agentic Process Analyst](assets/agent-workspace.png)
 
-## How To Use
+## How to use
 
-1. Import an event log.
-2. Confirm the case, activity, timestamp, and optional resource columns.
-3. Explore the process in Overview and Cases.
-4. Add your own OpenAI API key in Settings to use the AI analyst.
+1. Open the app and import a `.csv` or `.xlsx` event log.
+2. Confirm which columns contain the case ID, activity, and timestamp.
+3. Explore the process map, statistics, and cases.
+4. Open **Settings** and add your own OpenAI API key to use the AI analyst.
 
-Basic process analysis works without an API key.
+The app works without an API key for normal process exploration. AI features
+are optional.
 
-## Build
+## Download notes
+
+The current preview supports Windows x64. It is not code-signed yet, so
+Windows may show a SmartScreen warning. A matching `.sha256` checksum is
+included on the [release page](https://github.com/ghksdl6025/agenti_process_ai/releases/tag/v0.5.3-preview).
+
+Your event logs, settings, and generated files stay on your computer. The app
+does not include an API key and does not perform real ERP, email, database, or
+RPA actions.
+
+<details>
+<summary><strong>Build from source</strong></summary>
+
+### Requirements
+
+- Python 3.14
+- Node.js 22
+
+### Build and test
 
 ```bash
 git clone https://github.com/ghksdl6025/agenti_process_ai.git
 cd agenti_process_ai
 python -m pip install -r requirements-dev.txt
+python -m pytest
 ```
 
 ```bash
 cd frontend
 npm install
 npm run build
-cd ..
-python -m pytest
 ```
 
 Create the Windows installer:
@@ -69,12 +82,9 @@ Create the Windows installer:
 powershell -ExecutionPolicy Bypass -File scripts/build_windows_app.ps1
 ```
 
-## Privacy And Security
-
-API keys are not included in the application or repository. AI features use
-the key entered by the user. See [PRIVACY.md](PRIVACY.md) and
-[SECURITY.md](SECURITY.md).
+</details>
 
 ## License
 
-[MIT](LICENSE)
+Agentic Process Analyst is available under the [MIT License](LICENSE).
+See [Privacy](PRIVACY.md) and [Security](SECURITY.md) for more information.
