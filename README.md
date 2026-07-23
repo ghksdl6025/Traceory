@@ -1,85 +1,80 @@
-# Agentic Process Analyst
+<h1 align="center">Agentic Process Analyst</h1>
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+<p align="center">
+  Turn event logs into process maps and ask an AI process analyst questions in plain language.
+</p>
 
-A local Windows application that turns event logs into process maps and lets
-you ask an AI process analyst questions in plain language.
+<p align="center">
+  <a href="https://github.com/ghksdl6025/agenti_process_ai/releases">
+    <img alt="Release" src="https://img.shields.io/github/v/release/ghksdl6025/agenti_process_ai?include_prereleases">
+  </a>
+  <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%20x64-blue">
+  <a href="LICENSE">
+    <img alt="License" src="https://img.shields.io/badge/license-MIT-yellow">
+  </a>
+</p>
 
 ## Download
 
-Download the latest Windows preview from
-[GitHub Releases](https://github.com/ghksdl6025/agenti_process_ai/releases).
+Pre-built Windows installers are available on the
+[Releases page](https://github.com/ghksdl6025/agenti_process_ai/releases).
+Download the latest installer and run it.
 
 The current preview is unsigned, so Windows may show a security warning.
-Verify the downloaded installer with the accompanying `.sha256` file.
+The matching `.sha256` file is provided for verification.
 
-## What You Can Do
+## Features
 
-- Import CSV or XLSX event logs.
-- Confirm which columns represent case, activity, timestamp, and resource.
-- Explore process maps, variants, durations, and cases.
-- Ask questions about bottlenecks, rework, and improvement opportunities.
-- Attach text-based PDF, Markdown, or text policies and SOPs.
+| | |
+|---|---|
+| Event logs | Import CSV or XLSX files and confirm their columns |
+| Process analysis | Explore process maps, variants, durations, and cases |
+| AI analyst | Ask about bottlenecks, rework, and improvement opportunities |
+| Process knowledge | Attach text-based PDF, Markdown, or text policies and SOPs |
+| Local-first | Keep logs, generated files, settings, and caches on your PC |
+| Simulation-safe | Never execute real ERP, email, database, or RPA actions |
 
-Basic process analysis works without an API key. AI features require your own
-OpenAI API key, entered in Settings and stored locally using Windows encryption.
+## Interface
 
-## Quick Start
+![Agentic Process Analyst](assets/agent-workspace.png)
 
-1. Install and open Agentic Process Analyst.
-2. Import an event log.
-3. Confirm the detected columns.
-4. Explore Overview and Cases.
-5. Add an API key in Settings when you want to use the Agent.
+## How To Use
 
-Two example logs are included for development and evaluation:
+1. Import an event log.
+2. Confirm the case, activity, timestamp, and optional resource columns.
+3. Explore the process in Overview and Cases.
+4. Add your own OpenAI API key in Settings to use the AI analyst.
 
-- `data/sample_log2.csv`
-- `data/sample_log3.csv`
+Basic process analysis works without an API key.
 
-## Safety And Privacy
-
-- Uploaded logs, generated files, settings, and caches remain on the local PC.
-- API keys are not included in the application or repository.
-- AI requests send only the evidence needed for the requested analysis.
-- Approved actions are simulations only. The app does not update ERP systems,
-  send emails, write business databases, or run production RPA.
-
-See [PRIVACY.md](PRIVACY.md) and [SECURITY.md](SECURITY.md).
-
-## Development
-
-Backend:
+## Build
 
 ```bash
-python -m venv .venv
-.venv\Scripts\activate
+git clone https://github.com/ghksdl6025/agenti_process_ai.git
+cd agenti_process_ai
 python -m pip install -r requirements-dev.txt
-python -m uvicorn process_app.main:app --reload
 ```
-
-Frontend:
 
 ```bash
 cd frontend
 npm install
-npm run dev
-```
-
-Tests:
-
-```bash
-python -m pytest
-cd frontend
 npm run build
+cd ..
+python -m pytest
 ```
 
-Windows installer:
+Create the Windows installer:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts/build_windows_app.ps1
 ```
 
+## Privacy And Security
+
+API keys are not included in the application or repository. AI features use
+the key entered by the user. See [PRIVACY.md](PRIVACY.md) and
+[SECURITY.md](SECURITY.md).
+
 ## License
 
-Released under the [MIT License](LICENSE).
+[MIT](LICENSE)
