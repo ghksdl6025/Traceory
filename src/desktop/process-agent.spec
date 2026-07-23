@@ -2,11 +2,12 @@ from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_all, collect_data_files
 
-repo_root = Path(SPECPATH).parent
+repo_root = Path(SPECPATH).parents[1]
+source_root = repo_root / "src"
 
 datas = [
-    (str(repo_root / "frontend" / "dist"), "frontend/dist"),
-    (str(repo_root / "resources" / "process_policy.md"), "resources"),
+    (str(source_root / "frontend" / "dist"), "frontend/dist"),
+    (str(source_root / "resources" / "process_policy.md"), "resources"),
     (str(repo_root / "LICENSE"), "."),
 ]
 datas += collect_data_files("agents")
@@ -21,8 +22,8 @@ binaries += webview_binaries
 hiddenimports = webview_hiddenimports
 
 analysis = Analysis(
-    [str(repo_root / "process_app" / "desktop.py")],
-    pathex=[str(repo_root)],
+    [str(source_root / "process_app" / "desktop.py")],
+    pathex=[str(source_root)],
     binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,

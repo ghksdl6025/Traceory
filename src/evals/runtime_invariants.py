@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 
-DEFAULT_SCENARIO_PATH = Path("evals/runtime_golden_scenarios.json")
+DEFAULT_SCENARIO_PATH = Path(__file__).with_name("runtime_golden_scenarios.json")
 
 
 def load_scenarios(path: Path = DEFAULT_SCENARIO_PATH) -> list[dict[str, Any]]:

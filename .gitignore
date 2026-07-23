@@ -1,10 +1,11 @@
 __pycache__/
 *.pyc
+*.egg-info/
 .venv/
 .env
 .env.*
 !.env.example
-!frontend/.env.example
+!src/frontend/.env.example
 .pytest_cache/
 logs/
 data/uploads/
@@ -17,9 +18,9 @@ data/analysis_cache/
 data/web_evidence_cache/
 data/logs_index.json
 data/app_settings.json
-frontend/node_modules/
-frontend/dist/
-frontend/tsconfig.tsbuildinfo
-frontend/*-review.png
+src/frontend/node_modules/
+src/frontend/dist/
+src/frontend/tsconfig.tsbuildinfo
+src/frontend/*-review.png
 /build/
 /dist/

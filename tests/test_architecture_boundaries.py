@@ -2,7 +2,8 @@ from pathlib import Path
 import sys
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(PROJECT_ROOT))
+SOURCE_ROOT = PROJECT_ROOT / "src"
+sys.path.insert(0, str(SOURCE_ROOT))
 
 
 CORE_DIRS = [
@@ -16,7 +17,7 @@ CORE_DIRS = [
 
 
 def iter_python_files(directory: str):
-    root = PROJECT_ROOT / directory
+    root = SOURCE_ROOT / directory
     if not root.exists():
         return
 
@@ -38,7 +39,7 @@ def test_core_modules_do_not_import_from_scripts():
 
             for pattern in forbidden_patterns:
                 if pattern in text:
-                    offenders.append(str(path.relative_to(PROJECT_ROOT)))
+                    offenders.append(str(path.relative_to(SOURCE_ROOT)))
 
     assert offenders == []
 
@@ -50,7 +51,7 @@ def test_agent_modules_do_not_define_pydantic_schemas():
         text = path.read_text(encoding="utf-8")
 
         if "BaseModel" in text or "Field(" in text:
-            offenders.append(str(path.relative_to(PROJECT_ROOT)))
+            offenders.append(str(path.relative_to(SOURCE_ROOT)))
 
     assert offenders == []
 
@@ -69,13 +70,13 @@ def test_schema_modules_do_not_import_agents():
 
         for pattern in forbidden_patterns:
             if pattern in text:
-                offenders.append(str(path.relative_to(PROJECT_ROOT)))
+                offenders.append(str(path.relative_to(SOURCE_ROOT)))
 
     assert offenders == []
 
 
 def test_tool_gap_uses_agent_facing_draft_not_backend_spec():
-    multi_agent_schema = PROJECT_ROOT / "pi_schemas" / "multi_agent.py"
+    multi_agent_schema = SOURCE_ROOT / "pi_schemas" / "multi_agent.py"
     text = multi_agent_schema.read_text(encoding="utf-8")
 
     start = text.index("class ToolGapAssessment")
@@ -87,7 +88,7 @@ def test_tool_gap_uses_agent_facing_draft_not_backend_spec():
     assert "ProposedAnalysisToolSpec" not in tool_gap_block
     
 def test_web_evidence_uses_proof_as_canonical_field():
-    web_schema = PROJECT_ROOT / "web_evidence" / "schemas.py"
+    web_schema = SOURCE_ROOT / "web_evidence" / "schemas.py"
     text = web_schema.read_text(encoding="utf-8")
 
     assert "proof" in text
@@ -95,10 +96,10 @@ def test_web_evidence_uses_proof_as_canonical_field():
 
 
 def test_multi_agent_runtime_collects_process_evidence_through_evidence_collector():
-    graph = (PROJECT_ROOT / "orchestration" / "multi_agent_graph.py").read_text(
+    graph = (SOURCE_ROOT / "orchestration" / "multi_agent_graph.py").read_text(
         encoding="utf-8"
     )
-    collector = (PROJECT_ROOT / "orchestration" / "evidence_collector.py").read_text(
+    collector = (SOURCE_ROOT / "orchestration" / "evidence_collector.py").read_text(
         encoding="utf-8"
     )
 
@@ -111,14 +112,14 @@ def test_multi_agent_runtime_collects_process_evidence_through_evidence_collecto
 
 
 def test_runtime_uses_constrained_head_planner_instead_of_keyword_routing():
-    flow = (PROJECT_ROOT / "orchestration" / "process_improvement_flow.py").read_text(
+    flow = (SOURCE_ROOT / "orchestration" / "process_improvement_flow.py").read_text(
         encoding="utf-8"
     )
-    graph = (PROJECT_ROOT / "orchestration" / "multi_agent_graph.py").read_text(
+    graph = (SOURCE_ROOT / "orchestration" / "multi_agent_graph.py").read_text(
         encoding="utf-8"
     )
     runtime_service = (
-        PROJECT_ROOT / "process_app" / "services" / "runtime_service.py"
+        SOURCE_ROOT / "process_app" / "services" / "runtime_service.py"
     ).read_text(encoding="utf-8")
 
     assert "await run_analysis_planner(" in flow

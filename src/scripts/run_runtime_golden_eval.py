@@ -8,8 +8,9 @@ from pathlib import Path
 import sys
 from typing import Any, Awaitable, Callable
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(PROJECT_ROOT))
+SOURCE_ROOT = Path(__file__).resolve().parents[1]
+PROJECT_ROOT = SOURCE_ROOT.parent
+sys.path.insert(0, str(SOURCE_ROOT))
 sys.stdout.reconfigure(encoding="utf-8")
 
 from evals.runtime_invariants import (  # noqa: E402
@@ -101,7 +102,11 @@ def main() -> None:
     parser.add_argument("--include-live-llm", action="store_true")
     parser.add_argument("--skip-openai-web", action="store_true", default=True)
     parser.add_argument("--export-dir", type=Path, default=Path("logs/evals"))
-    parser.add_argument("--scenario-file", type=Path, default=Path("evals/runtime_golden_scenarios.json"))
+    parser.add_argument(
+        "--scenario-file",
+        type=Path,
+        default=SOURCE_ROOT / "evals" / "runtime_golden_scenarios.json",
+    )
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
 

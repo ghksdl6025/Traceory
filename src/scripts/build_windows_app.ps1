@@ -7,7 +7,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$repoRoot = Split-Path -Parent $PSScriptRoot
+$repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $python = Join-Path $repoRoot ".venv\Scripts\python.exe"
 
 function Assert-NativeSuccess([string]$Step) {
@@ -56,7 +56,7 @@ try {
     if (-not $SkipInstall) {
         & $python -m pip install -r requirements-desktop.txt
         Assert-NativeSuccess "Python dependency installation"
-        Push-Location frontend
+        Push-Location src\frontend
         try {
             & npm.cmd ci
             Assert-NativeSuccess "Frontend dependency installation"
@@ -66,7 +66,7 @@ try {
         }
     }
 
-    Push-Location frontend
+    Push-Location src\frontend
     try {
         & npm.cmd run build:desktop
         Assert-NativeSuccess "Frontend build"
@@ -75,7 +75,7 @@ try {
         Pop-Location
     }
 
-    & $python -m PyInstaller --noconfirm --clean packaging\process-agent.spec
+    & $python -m PyInstaller --noconfirm --clean src\desktop\process-agent.spec
     Assert-NativeSuccess "PyInstaller build"
 
     $desktopExe = Join-Path $repoRoot "dist\AgenticProcessAnalyst\AgenticProcessAnalyst.exe"
@@ -103,7 +103,7 @@ try {
         exit 0
     }
 
-    & $iscc packaging\windows-installer.iss
+    & $iscc src\desktop\windows-installer.iss
     Assert-NativeSuccess "Inno Setup build"
     $installer = Join-Path $repoRoot "dist\installer\AgenticProcessAnalyst-Setup-0.5.3.exe"
     if ($signingReady) {

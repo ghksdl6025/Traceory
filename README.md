@@ -1,11 +1,13 @@
 <p align="center">
-  <img src="assets/readme-banner.png" alt="A friendly AI process analyst inspecting a process flow" width="900">
+  <img src=".github/assets/readme-banner.png" alt="Traceory process analyst" width="900">
 </p>
 
-<h1 align="center">✨ Agentic Process Analyst</h1>
+<h1 align="center">Traceory</h1>
 
 <p align="center">
-  Turn a messy event log into a process map you can explore, understand, and talk to.
+  A friendly process analyst for your event logs.
+  <br>
+  Import a log, explore the process, and ask questions in plain language.
 </p>
 
 <p align="center">
@@ -16,87 +18,88 @@
 
 <p align="center">
   <strong>
-    <a href="https://github.com/ghksdl6025/agenti_process_ai/releases/download/v0.5.3-preview/AgenticProcessAnalyst-Setup-0.5.3.exe">
-      📥 Download for Windows
+    <a href="https://github.com/ghksdl6025/Traceory/releases/download/v0.5.3-preview/AgenticProcessAnalyst-Setup-0.5.3.exe">
+      Download for Windows
     </a>
   </strong>
   &nbsp; | &nbsp;
-  <a href="https://github.com/ghksdl6025/agenti_process_ai/releases">All releases</a>
+  <a href="https://github.com/ghksdl6025/Traceory/releases">All releases</a>
 </p>
 
-## 🌱 What is it?
+## What can it do?
 
-Agentic Process Analyst is a local desktop app for people who want process
-mining answers without learning a query language first.
+Traceory is a local desktop app for people who want process-mining insight
+without learning a query language first.
 
-Drop in a CSV or Excel event log. The app draws the process, shows common and
-unusual paths, and helps you find delays and rework. When you connect your own
-OpenAI API key, you can simply ask the process questions in everyday language.
-
-| Feature | What you get |
+| Explore | Understand |
 | --- | --- |
-| 🗺️ **Process map** | See activities, paths, frequency, and waiting time |
-| 🔎 **Cases and variants** | Compare common routes and investigate unusual cases |
-| 💬 **AI process analyst** | Ask what is slow, repeated, risky, or worth improving |
-| 📄 **Process documents** | Add PDF, Markdown, or text policies for grounded answers |
+| Process maps | See activities, paths, frequency, and waiting time |
+| Cases and variants | Compare common routes and inspect unusual cases |
+| AI process analyst | Ask about delays, rework, risk, and improvements |
+| Process documents | Add PDF, Markdown, or text policies for grounded answers |
 
-## 🪟 Take a look
+<p align="center">
+  <img src=".github/assets/agent-workspace.png" alt="Traceory analysis workspace" width="900">
+</p>
 
-![Agentic Process Analyst](assets/agent-workspace.png)
+## Getting started
 
-## 🧭 How to use
+1. Download and install the latest Windows release.
+2. Import a `.csv` or `.xlsx` event log.
+3. Confirm the case ID, activity, and timestamp columns.
+4. Explore the map, statistics, variants, and cases.
+5. Optionally add your own OpenAI API key and ask the analyst a question.
 
-1. **Import** a `.csv` or `.xlsx` event log.
-2. **Confirm** the case ID, activity, and timestamp columns.
-3. **Explore** the process map, statistics, and individual cases.
-4. **Ask** the AI analyst what looks slow, repetitive, or unusual.
+> No API key? The process map, statistics, variants, and case explorer still
+> work. AI features are optional.
 
-> **No API key yet? No problem.** Process maps, statistics, variants, and case
-> exploration work without one. AI features are optional.
+## Local by default
 
-## 📦 Download notes
-
-The current preview supports **Windows x64**. Because it is not code-signed
-yet, Windows may show a SmartScreen warning. A matching `.sha256` checksum is
-available on the
-[release page](https://github.com/ghksdl6025/agenti_process_ai/releases/tag/v0.5.3-preview).
-
-🔒 Your event logs, settings, and generated files stay on your computer. The
-app does not include an API key and never performs real ERP, email, database,
+Your event logs, settings, and generated files stay on your computer. Traceory
+does not ship with an API key and does not perform real ERP, email, database,
 or RPA actions.
 
+The preview is currently available for Windows x64. An unsigned preview may
+show a Windows SmartScreen warning. Release downloads include a matching
+SHA-256 checksum.
+
 <details>
-<summary><strong>🛠️ Build from source</strong></summary>
+<summary><strong>Build from source</strong></summary>
 
 ### Requirements
 
 - Python 3.14
 - Node.js 22
 
-### Build and test
+### Backend
 
 ```bash
-git clone https://github.com/ghksdl6025/agenti_process_ai.git
-cd agenti_process_ai
+git clone https://github.com/ghksdl6025/Traceory.git
+cd Traceory
 python -m pip install -r requirements-dev.txt
 python -m pytest
 ```
 
+### Frontend
+
 ```bash
-cd frontend
+cd src/frontend
 npm install
 npm run build
 ```
 
-Create the Windows installer:
+### Windows desktop bundle
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts/build_windows_app.ps1
+powershell -ExecutionPolicy Bypass -File src/scripts/build_windows_app.ps1
 ```
+
+All application source lives under `src/`. Tests and sample logs stay at the
+repository root.
 
 </details>
 
-## 📜 License
+## License
 
-Agentic Process Analyst is available under the [MIT License](LICENSE).
-See [Privacy](PRIVACY.md) and [Security](SECURITY.md) for more information.
+Traceory is available under the [MIT License](LICENSE).
+See [Privacy](PRIVACY.md) and [Security](SECURITY.md) for details.

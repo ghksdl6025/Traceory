@@ -8,7 +8,7 @@ AppName={#AppName}
 AppVersion={#AppVersion}
 DefaultDirName={localappdata}\Programs\AgenticProcessAnalyst
 DefaultGroupName={#AppName}
-OutputDir=..\dist\installer
+OutputDir=..\..\dist\installer
 OutputBaseFilename=AgenticProcessAnalyst-Setup-{#AppVersion}
 Compression=lzma2
 SolidCompression=yes
@@ -17,10 +17,10 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 WizardStyle=modern
 UninstallDisplayIcon={app}\{#AppExeName}
-LicenseFile=..\LICENSE
+LicenseFile=..\..\LICENSE
 
 [Files]
-Source: "..\dist\AgenticProcessAnalyst\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\..\dist\AgenticProcessAnalyst\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExeName}"

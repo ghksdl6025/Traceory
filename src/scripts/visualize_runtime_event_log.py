@@ -21,7 +21,7 @@ def main() -> None:
     ).parse_args()
 
     if not EVENT_LOG_PATH.exists():
-        raise SystemExit("Run first: python scripts/export_runtime_event_log.py")
+        raise SystemExit("Run first: python src/scripts/export_runtime_event_log.py")
 
     summary = analyze_event_log_summary(EVENT_LOG_PATH)
     print(f"Events: {summary['events']}")

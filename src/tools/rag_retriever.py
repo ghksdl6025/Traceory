@@ -12,8 +12,8 @@ from typing import Any
 import numpy as np
 from openai import OpenAI
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_POLICY_PATH = PROJECT_ROOT / "resources" / "process_policy.md"
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_POLICY_PATH = PROJECT_ROOT / "src" / "resources" / "process_policy.md"
 DEFAULT_INDEX_PATH = PROJECT_ROOT / "data" / "analysis_cache" / "process_policy_vector_index.json"
 
 EMBEDDING_MODEL = "text-embedding-3-small"
