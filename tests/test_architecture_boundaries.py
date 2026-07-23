@@ -108,3 +108,20 @@ def test_multi_agent_runtime_collects_process_evidence_through_evidence_collecto
     assert "ProcessMiningMCPClient" in collector
     assert "client.get_average_waiting_times(" in collector
     assert "event_log_path=event_log_path" in collector
+
+
+def test_runtime_uses_constrained_head_planner_instead_of_keyword_routing():
+    flow = (PROJECT_ROOT / "orchestration" / "process_improvement_flow.py").read_text(
+        encoding="utf-8"
+    )
+    graph = (PROJECT_ROOT / "orchestration" / "multi_agent_graph.py").read_text(
+        encoding="utf-8"
+    )
+    runtime_service = (
+        PROJECT_ROOT / "process_app" / "services" / "runtime_service.py"
+    ).read_text(encoding="utf-8")
+
+    assert "await run_analysis_planner(" in flow
+    assert "infer_required_evidence" not in graph
+    assert "create_tool_plan" not in graph
+    assert "WEB_EVIDENCE_KEYWORDS" not in runtime_service

@@ -12,3 +12,18 @@ class AppSettingsUpdateRequest(BaseModel):
     openai_api_key: str | None = Field(default=None)
     openai_model: str | None = Field(default=None)
     clear_openai_api_key: bool = False
+
+
+class StorageAreaStatus(BaseModel):
+    name: str
+    path: str
+    kind: str
+    size_bytes: int
+
+
+class StorageStatusResponse(BaseModel):
+    areas: list[StorageAreaStatus]
+
+
+class StorageCleanupResponse(BaseModel):
+    cleared: list[str]

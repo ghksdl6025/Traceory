@@ -12,6 +12,7 @@ from process_app.schemas.api_log_profile import LogColumnMapping
 from process_app.schemas.api_logs import LogProcessContext, LogUploadResponse
 from process_app.storage.file_store import JsonFileStore
 from process_app.storage.paths import ensure_app_dirs
+from tools.event_log_io import read_event_log
 
 
 class LogUploadError(ValueError):
@@ -166,8 +167,19 @@ class LogService:
 
 def _detect_metadata(path: Path) -> dict:
     detected_format = path.suffix.lower().lstrip(".") or "unknown"
-    if detected_format != "csv":
+    if detected_format not in {"csv", "xlsx"}:
         return {"detected_format": detected_format, "columns": [], "row_count": None}
+
+    if detected_format == "xlsx":
+        try:
+            frame = read_event_log(path)
+        except Exception:
+            return {"detected_format": "xlsx", "columns": [], "row_count": None}
+        return _metadata_for_columns(
+            detected_format="xlsx",
+            columns=[str(column) for column in frame.columns],
+            row_count=len(frame),
+        )
 
     try:
         with path.open(newline="", encoding="utf-8-sig") as handle:
@@ -179,8 +191,21 @@ def _detect_metadata(path: Path) -> dict:
     except (UnicodeDecodeError, csv.Error):
         return {"detected_format": "csv", "columns": [], "row_count": None}
 
+    return _metadata_for_columns(
+        detected_format="csv",
+        columns=columns,
+        row_count=row_count,
+    )
+
+
+def _metadata_for_columns(
+    *,
+    detected_format: str,
+    columns: list[str],
+    row_count: int,
+) -> dict:
     return {
-        "detected_format": "csv",
+        "detected_format": detected_format,
         "columns": columns,
         "row_count": row_count,
         "detected_case_column": _first_matching_column(

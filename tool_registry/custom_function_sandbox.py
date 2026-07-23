@@ -5,6 +5,7 @@ import inspect
 import json
 import multiprocessing
 import time
+from multiprocessing.connection import Connection
 from typing import Any
 
 from tool_registry.custom_function_schemas import (
@@ -102,7 +103,7 @@ def run_generated_function_isolated(
 ) -> dict[str, Any]:
     """Execute generated code in a child process that can be killed on timeout."""
 
-    queue: multiprocessing.Queue = multiprocessing.Queue(maxsize=1)
+    parent_connection, child_connection = multiprocessing.Pipe(duplex=False)
     process = multiprocessing.Process(
         target=_child_execute_generated_function,
         args=(
@@ -110,21 +111,27 @@ def run_generated_function_isolated(
             copy.deepcopy(event_log),
             run_tests,
             max_output_chars,
-            queue,
+            child_connection,
         ),
     )
     started = time.perf_counter()
     process.start()
-    process.join(timeout_seconds)
+    child_connection.close()
+    has_result = parent_connection.poll(timeout_seconds)
     duration_ms = int((time.perf_counter() - started) * 1000)
-    if process.is_alive():
+    if not has_result:
         process.terminate()
         process.join(1)
+        parent_connection.close()
         return _isolated_failure("Generated function sandbox timed out.", duration_ms, timed_out=True)
     try:
-        result = queue.get_nowait()
-    except Exception:
+        result = parent_connection.recv()
+    except (EOFError, OSError):
+        process.join(1)
         return _isolated_failure("Generated function sandbox process produced no result.", duration_ms)
+    finally:
+        parent_connection.close()
+    process.join(1)
     result["duration_ms"] = duration_ms
     return result
 
@@ -155,7 +162,7 @@ def _child_execute_generated_function(
     event_log: list[dict[str, Any]],
     run_tests: bool,
     max_output_chars: int,
-    queue: multiprocessing.Queue,
+    connection: Connection,
 ) -> None:
     try:
         generated = GeneratedCustomFunction.model_validate(generated_payload)
@@ -185,7 +192,7 @@ def _child_execute_generated_function(
         output_text = json.dumps(output, default=_json_error)
         if len(output_text) > max_output_chars:
             raise ValueError("Generated function output exceeds size limit.")
-        queue.put(
+        connection.send(
             {
                 "passed": True,
                 "test_results": test_results,
@@ -198,7 +205,9 @@ def _child_execute_generated_function(
             }
         )
     except Exception as exc:
-        queue.put(_isolated_failure(str(exc), duration_ms=None))
+        connection.send(_isolated_failure(str(exc), duration_ms=None))
+    finally:
+        connection.close()
 
 
 def _wrap_generated_function(function, input_schema: dict[str, Any]):

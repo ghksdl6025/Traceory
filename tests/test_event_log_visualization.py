@@ -1,8 +1,10 @@
 import csv
+from pathlib import Path
 
 from orchestration.event_log_visualization import (
     analyze_event_log_summary,
     load_event_log_csv,
+    write_process_visualization,
 )
 
 
@@ -51,3 +53,18 @@ def test_event_log_visualization_core_imports_without_running_script():
     import orchestration.event_log_visualization as visualization
 
     assert hasattr(visualization, "write_process_visualization")
+
+
+def test_process_visualization_writes_pngs_without_pm4py(tmp_path):
+    path = tmp_path / "runtime_events.csv"
+    path.write_text(
+        "case_id,activity,timestamp\n"
+        "1,Start,2026-01-01T00:00:00Z\n"
+        "1,End,2026-01-01T01:00:00Z\n",
+        encoding="utf-8",
+    )
+
+    files = write_process_visualization(path, tmp_path)
+
+    assert set(files) == {"frequency_png", "performance_png", "variants_png"}
+    assert all(Path(value).exists() for value in files.values())

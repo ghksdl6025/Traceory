@@ -7,6 +7,8 @@ class DocumentRecord(BaseModel):
     filename: str
     size_bytes: int
     created_at: str
+    document_type: str = "text"
+    text_char_count: int | None = None
 
 
 class DocumentListResponse(BaseModel):

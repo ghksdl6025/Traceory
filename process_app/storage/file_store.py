@@ -1,6 +1,19 @@
 import json
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
+
+
+def write_json_atomic(path: Path, payload: Any) -> None:
+    """Write JSON without leaving a half-written target file."""
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f".{path.name}.{uuid4().hex}.tmp")
+    try:
+        temporary.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 class JsonFileStore:
@@ -19,12 +32,12 @@ class JsonFileStore:
     def set(self, key: str, value: dict[str, Any]) -> None:
         data = self.all()
         data[key] = value
-        self.path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        write_json_atomic(self.path, data)
 
     def delete(self, key: str) -> bool:
         data = self.all()
         if key not in data:
             return False
         del data[key]
-        self.path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        write_json_atomic(self.path, data)
         return True

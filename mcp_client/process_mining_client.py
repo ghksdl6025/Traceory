@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import json
+import os
 from contextlib import AsyncExitStack
 from typing import Any
 
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
-DEFAULT_MCP_SERVER_URL = "http://localhost:8000/mcp"
+DEFAULT_MCP_SERVER_URL = os.getenv("PROCESS_MCP_SERVER_URL", "http://localhost:8000/mcp")
 
 
 def unwrap_mcp_result(value: Any) -> Any:

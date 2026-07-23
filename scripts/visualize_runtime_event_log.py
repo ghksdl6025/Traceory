@@ -17,7 +17,7 @@ OUTPUT_DIR = Path("logs/runtime_event_log_visualizations")
 
 def main() -> None:
     argparse.ArgumentParser(
-        description="Create PM4Py runtime event-log visualizations."
+        description="Create runtime event-log DFG visualizations."
     ).parse_args()
 
     if not EVENT_LOG_PATH.exists():

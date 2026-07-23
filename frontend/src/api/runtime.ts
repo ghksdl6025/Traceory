@@ -7,10 +7,6 @@ export function submitRuntimeQuery(
   conversationId?: string | null,
   filterContext: CaseFilterContext = {},
 ): Promise<RuntimeQueryResponse> {
-  const useWebEvidence = /\b(web|internet|online|external|market|industry|benchmark)\b/i.test(
-    question,
-  );
-
   return apiFetch<RuntimeQueryResponse>("/api/runtime/query", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -21,8 +17,7 @@ export function submitRuntimeQuery(
       conversation_id: conversationId,
       filter_context: filterContext,
       options: {
-        use_web_evidence: useWebEvidence,
-        force_web_followup: useWebEvidence,
+        use_web_evidence: true,
       },
     }),
   });

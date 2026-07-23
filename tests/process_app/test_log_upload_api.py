@@ -1,7 +1,21 @@
+from io import BytesIO
+
 from fastapi.testclient import TestClient
+from openpyxl import Workbook
 
 from process_app.config import settings
 from process_app.main import create_app
+
+
+def xlsx_log() -> bytes:
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(["case_id", "activity", "timestamp"])
+    sheet.append(["1", "Receive", "2026-01-01 09:00:00"])
+    sheet.append(["1", "Approve", "2026-01-01 10:00:00"])
+    buffer = BytesIO()
+    workbook.save(buffer)
+    return buffer.getvalue()
 
 
 def test_log_upload_and_get_api(tmp_path, monkeypatch):
@@ -111,3 +125,33 @@ def test_same_filename_with_changed_content_creates_a_new_version(tmp_path, monk
     assert second["log_id"] != first["log_id"]
     assert second["content_hash"] != first["content_hash"]
     assert (first["version"], second["version"]) == (1, 2)
+
+
+def test_xlsx_log_upload_profiles_and_builds_process_map(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(settings, "uploads_dir", tmp_path / "uploads")
+    monkeypatch.setattr(settings, "runs_dir", tmp_path / "runs")
+    monkeypatch.setattr(settings, "artifacts_dir", tmp_path / "artifacts")
+
+    client = TestClient(create_app())
+    response = client.post(
+        "/api/logs/upload",
+        files={
+            "file": (
+                "event_log.xlsx",
+                xlsx_log(),
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+        },
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["detected_format"] == "xlsx"
+    assert payload["columns"] == ["case_id", "activity", "timestamp"]
+    assert payload["row_count"] == 2
+    assert client.get(f"/api/logs/{payload['log_id']}/profile").status_code == 200
+    process_map = client.get(f"/api/logs/{payload['log_id']}/process-map").json()
+    assert {(edge["source"], edge["target"]) for edge in process_map["edges"]} == {
+        ("Receive", "Approve")
+    }

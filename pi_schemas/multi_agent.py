@@ -11,6 +11,18 @@ from enum import Enum
 ConfidenceLevel = Literal["low", "medium", "high"]
 
 
+class AnalysisToolRequest(BaseModel):
+    tool_name: str
+    purpose: str
+    arguments: Dict[str, Any] = Field(default_factory=dict)
+
+
+class AnalysisPlanningResult(BaseModel):
+    objective: str
+    tool_requests: List[AnalysisToolRequest] = Field(default_factory=list)
+    planning_notes: List[str] = Field(default_factory=list)
+
+
 class SpecialistStatus(str, Enum):
     COMPLETED = "completed"
     INSUFFICIENT_EVIDENCE = "insufficient_evidence"

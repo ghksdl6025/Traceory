@@ -7,15 +7,16 @@ from process_app.main import create_app
 
 
 def test_runtime_query_api_uses_runtime_service(tmp_path, monkeypatch):
-    monkeypatch.setattr(settings, "data_dir", tmp_path)
-    monkeypatch.setattr(settings, "uploads_dir", tmp_path / "uploads")
-    monkeypatch.setattr(settings, "runs_dir", tmp_path / "runs")
-    monkeypatch.setattr(settings, "artifacts_dir", tmp_path / "artifacts")
-    monkeypatch.setattr(settings, "conversations_dir", tmp_path / "conversations")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(settings, "data_dir", Path("data"))
+    monkeypatch.setattr(settings, "uploads_dir", Path("data/uploads"))
+    monkeypatch.setattr(settings, "runs_dir", Path("data/runs"))
+    monkeypatch.setattr(settings, "artifacts_dir", Path("data/artifacts"))
+    monkeypatch.setattr(settings, "conversations_dir", Path("data/conversations"))
     monkeypatch.setattr(
         settings,
         "proposal_store_path",
-        tmp_path / "runs" / "process_intelligence_tool_proposals.json",
+        Path("data/runs/process_intelligence_tool_proposals.json"),
     )
 
     runtime_calls = {}
@@ -60,7 +61,7 @@ def test_runtime_query_api_uses_runtime_service(tmp_path, monkeypatch):
     assert payload["lifecycle_status"] == "completed"
     assert payload["runtime_status"] == "answered_without_followup"
     assert payload["answer"] == "Approval is within SLA."
-    assert runtime_calls["event_log_path"] == tmp_path / "uploads" / Path(upload["stored_path"]).name
+    assert runtime_calls["event_log_path"] == (tmp_path / upload["stored_path"]).resolve()
 
     run_response = client.get(f"/api/runs/{payload['run_id']}")
     assert run_response.status_code == 200
@@ -125,7 +126,7 @@ def test_runtime_query_web_question_requests_web_followup(tmp_path, monkeypatch)
     )
 
     assert response.status_code == 200
-    assert runtime_calls["force_web_followup"] is True
+    assert runtime_calls["force_web_followup"] is False
     assert runtime_calls["web_evidence_provider"] is None
 
 

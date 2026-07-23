@@ -225,7 +225,7 @@ class RuntimeEventLogger:
 
             exported.update(
                 {
-                    f"pm4py_{key}": value
+                    f"process_model_{key}": value
                     for key, value in write_process_visualization(
                         files["csv"],
                         trace_dir,
@@ -236,10 +236,10 @@ class RuntimeEventLogger:
         except Exception as exc:
             diagnostics = trace_dir / "runtime_process_model_diagnostics.txt"
             diagnostics.write_text(
-                f"PM4Py/process visualization was not generated: {type(exc).__name__}: {exc}",
+                f"Process visualization was not generated: {type(exc).__name__}: {exc}",
                 encoding="utf-8",
             )
-            exported["pm4py_diagnostics"] = str(diagnostics)
+            exported["process_model_diagnostics"] = str(diagnostics)
         return exported
 
     def _duration(self, parent_event_id: str | None, explicit: int | None) -> int | None:

@@ -2,6 +2,7 @@ import json
 from typing import Any, Dict, Optional
 
 from orchestration.multi_agent_graph import multi_agent_graph
+from orchestration.analysis_planner import run_analysis_planner
 from orchestration.agentic_supervisor_runner import run_agentic_supervisor
 from orchestration.trace_logger import log_multi_agent_run, to_jsonable, utc_now_iso
 from mcp_client.process_mining_client import ProcessMiningMCPClient
@@ -76,6 +77,11 @@ async def run_full_process_improvement_flow(
     No real-world action is executed.
     """
 
+    evidence_policy, tool_plan = await run_analysis_planner(
+        user_input=question,
+        analysis_context=analysis_context,
+        model=model,
+    )
     deterministic_state = await multi_agent_graph.ainvoke(
         {
             "user_input": question,
@@ -83,6 +89,8 @@ async def run_full_process_improvement_flow(
             "event_log_path": event_log_path,
             "documentation_path": documentation_path,
             "analysis_context": analysis_context or {},
+            "evidence_policy": evidence_policy,
+            "tool_plan": tool_plan,
         }
     )
 

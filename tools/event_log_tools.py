@@ -5,9 +5,11 @@ from typing import List
 
 import pandas as pd
 from agents import function_tool
-from pm4py.statistics.traces.generic.pandas import case_statistics
 
-LOG_PATH = "data/sample_log.csv"
+from tools.event_log_io import read_event_log
+from tools.process_mining_core import ordered_events, variant_counts
+
+LOG_PATH = "data/sample_log2.csv"
 CASE_ID_CANDIDATES = ["case_id", "case:concept:name", "Case ID", "case", "id", "ID"]
 ACTIVITY_CANDIDATES = ["activity", "activity_name", "concept:name", "Activity", "task"]
 TIMESTAMP_CANDIDATES = ["timestamp", "time:timestamp", "Timestamp", "Complete Timestamp", "completeTime"]
@@ -18,7 +20,7 @@ TIMESTAMP_CANDIDATES = ["timestamp", "time:timestamp", "Timestamp", "Complete Ti
 
 def load_log(event_log_path: str | Path | None = None) -> pd.DataFrame:
     """Load an event log and normalize required process-mining columns."""
-    df = pd.read_csv(event_log_path or LOG_PATH)
+    df = read_event_log(event_log_path or LOG_PATH)
     case_col = _find_column(df, CASE_ID_CANDIDATES)
     activity_col = _find_column(df, ACTIVITY_CANDIDATES)
     timestamp_col = _find_column(df, TIMESTAMP_CANDIDATES)
@@ -129,14 +131,10 @@ def get_average_waiting_times_core(event_log_path: str | Path | None = None) -> 
 
 
 def detect_rework_loops_core(event_log_path: str | Path | None = None) -> List[dict]:
-    """Detect rework with PM4Py variant statistics and repeated activity patterns."""
-    df = load_log(event_log_path).sort_values(["case_id", "timestamp"])
-    variants = _pm4py_variant_statistics(df)
-    variant_by_sequence = {
-        tuple(item["variant"]): item
-        for item in variants
-        if isinstance(item.get("variant"), list)
-    }
+    """Detect rework from complete variants and repeated activity patterns."""
+    df = load_log(event_log_path)
+    variants = variant_counts(df)
+    df = ordered_events(df)
     rows = []
 
     for case_id, case_df in df.groupby("case_id"):
@@ -147,14 +145,13 @@ def detect_rework_loops_core(event_log_path: str | Path | None = None) -> List[d
             if count > 1
         ]
         if repeated:
-            variant = variant_by_sequence.get(tuple(activities), {})
             rows.append(
                 {
                     "algorithm": "variant_repetition_heuristic",
-                    "basis": "pm4py_variant_statistics",
+                    "basis": "direct_variant_statistics",
                     "case_id": str(case_id),
                     "variant": " -> ".join(activities),
-                    "variant_case_count": int(variant.get("case_count", 1)),
+                    "variant_case_count": int(variants.get(tuple(activities), 1)),
                     "repeated_activities": repeated,
                     "two_step_loops": _two_step_loops(activities),
                     "repeat_count": int(sum(item["count"] - 1 for item in repeated)),
@@ -163,39 +160,6 @@ def detect_rework_loops_core(event_log_path: str | Path | None = None) -> List[d
             )
 
     return sorted(rows, key=lambda row: (-row["repeat_count"], row["case_id"]))
-
-
-def _pm4py_variant_statistics(df: pd.DataFrame) -> list[dict]:
-    event_log = df.rename(
-        columns={
-            "case_id": "case:concept:name",
-            "activity": "concept:name",
-            "timestamp": "time:timestamp",
-        }
-    )
-    stats = case_statistics.get_variant_statistics(
-        event_log,
-        parameters={
-            "case_id_key": "case:concept:name",
-            "activity_key": "concept:name",
-            "timestamp_key": "time:timestamp",
-        },
-    )
-    return [
-        {
-            "variant": _variant_to_list(item.get("variant", "")),
-            "case_count": int(item.get("count", item.get("case:concept:name", 0))),
-        }
-        for item in stats
-    ]
-
-
-def _variant_to_list(variant) -> list[str]:
-    if isinstance(variant, tuple):
-        return [str(item) for item in variant]
-    if isinstance(variant, list):
-        return [str(item) for item in variant]
-    return [part for part in str(variant).split(",") if part]
 
 
 def _two_step_loops(activities: list[str]) -> list[dict]:

@@ -28,3 +28,36 @@ def test_settings_api_stores_model_and_encrypted_key(tmp_path, monkeypatch):
     assert health["ai_model"] == "gpt-test"
 
     client.put("/api/settings", json={"clear_openai_api_key": True, "openai_model": "gpt-test"})
+
+
+def test_storage_cleanup_keeps_uploaded_logs(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(settings, "uploads_dir", tmp_path / "uploads")
+    monkeypatch.setattr(settings, "runs_dir", tmp_path / "runs")
+    monkeypatch.setattr(settings, "artifacts_dir", tmp_path / "artifacts")
+    monkeypatch.setattr(settings, "conversations_dir", tmp_path / "conversations")
+    monkeypatch.setattr(settings, "documents_dir", tmp_path / "documents")
+    monkeypatch.setattr(settings, "web_evidence_cache_dir", tmp_path / "web_evidence_cache")
+
+    settings.uploads_dir.mkdir()
+    settings.runs_dir.mkdir()
+    settings.artifacts_dir.mkdir()
+    (tmp_path / "analysis_cache").mkdir()
+    (settings.web_evidence_cache_dir).mkdir()
+    upload = settings.uploads_dir / "log.csv"
+    upload.write_text("case,activity,time\n1,A,2026-01-01\n", encoding="utf-8")
+    (settings.runs_dir / "run.json").write_text("{}", encoding="utf-8")
+    (settings.artifacts_dir / "trace.csv").write_text("x", encoding="utf-8")
+    (tmp_path / "analysis_cache" / "profile.json").write_text("{}", encoding="utf-8")
+    (settings.web_evidence_cache_dir / "web.json").write_text("{}", encoding="utf-8")
+
+    client = TestClient(create_app())
+
+    assert client.get("/api/settings/storage").status_code == 200
+    assert client.post("/api/settings/storage/clear-caches").status_code == 200
+    assert client.post("/api/settings/storage/clear-runtime-artifacts").status_code == 200
+    assert upload.exists()
+    assert not (settings.runs_dir / "run.json").exists()
+    assert not (settings.artifacts_dir / "trace.csv").exists()
+    assert not (tmp_path / "analysis_cache" / "profile.json").exists()
+    assert not (settings.web_evidence_cache_dir / "web.json").exists()

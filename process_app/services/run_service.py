@@ -13,6 +13,7 @@ from process_app.schemas.api_runs import (
     RunRecord,
     RunResultResponse,
 )
+from process_app.storage.file_store import write_json_atomic
 from process_app.storage.paths import ensure_app_dirs
 
 
@@ -141,11 +142,7 @@ class RunService:
         self._write_json(run.run_id, "run.json", run.model_dump(mode="json"))
 
     def _write_json(self, run_id: str, filename: str, payload: dict | list) -> None:
-        path = self._run_dir(run_id) / filename
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp_path = path.with_suffix(path.suffix + ".tmp")
-        tmp_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-        tmp_path.replace(path)
+        write_json_atomic(self._run_dir(run_id) / filename, payload)
 
     def _read_json(self, run_id: str, filename: str):
         path = self._run_dir(run_id) / filename

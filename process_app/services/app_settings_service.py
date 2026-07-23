@@ -7,6 +7,7 @@ from typing import Any
 
 from process_app.config import settings
 from process_app.schemas.api_settings import AppSettingsResponse, AppSettingsUpdateRequest
+from process_app.storage.file_store import write_json_atomic
 
 
 class DATA_BLOB(ctypes.Structure):
@@ -57,8 +58,7 @@ class AppSettingsService:
         return json.loads(settings.app_settings_path.read_text(encoding="utf-8"))
 
     def _write(self, data: dict[str, Any]) -> None:
-        settings.app_settings_path.parent.mkdir(parents=True, exist_ok=True)
-        settings.app_settings_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        write_json_atomic(settings.app_settings_path, data)
 
 
 def _protect(value: str) -> str:

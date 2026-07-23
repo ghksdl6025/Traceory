@@ -11,9 +11,15 @@ data/uploads/
 data/runs/
 data/artifacts/
 data/conversations/
+data/documents/
+data/document_text_cache/
 data/analysis_cache/
+data/web_evidence_cache/
 data/logs_index.json
 data/app_settings.json
 frontend/node_modules/
 frontend/dist/
 frontend/tsconfig.tsbuildinfo
+frontend/*-review.png
+/build/
+/dist/

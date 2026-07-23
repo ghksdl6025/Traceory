@@ -113,6 +113,22 @@ def test_profile_endpoint_returns_backend_domain_kpis(tmp_path, monkeypatch):
                 "Approval rate",
                 "Rework / return-to-applicant rate",
             ],
+            "suggested_kpi_definitions": [
+                {
+                    "label": "Application-to-decision cycle time",
+                    "calculation": "average_case_duration",
+                },
+                {
+                    "label": "Approval rate",
+                    "calculation": "case_share",
+                    "include_activities": ["Approve application"],
+                },
+                {
+                    "label": "Rework / return-to-applicant rate",
+                    "calculation": "case_share",
+                    "include_activities": ["Return application back to applicant"],
+                },
+            ],
         },
     )
 
@@ -122,7 +138,7 @@ def test_profile_endpoint_returns_backend_domain_kpis(tmp_path, monkeypatch):
     assert kpis["Approval rate"]["value"] == "33.3%"
     assert kpis["Rework / return-to-applicant rate"]["value"] == "33.3%"
     assert kpis["Application-to-decision cycle time"]["value"] == "7.0h"
-    assert all(item["source"] == "backend" for item in payload["domain_kpis"])
+    assert all(item["source"] == "backend_registered_operator" for item in payload["domain_kpis"])
 
 
 def test_column_mapping_endpoint_persists_mapping(tmp_path, monkeypatch):
@@ -202,8 +218,13 @@ def test_process_context_inference_uses_llm_result(tmp_path, monkeypatch):
                     "output_text": (
                         '{"summary":"Fine collection process with notification and payment steps.",'
                         '"suggested_kpis":["Fine-to-payment cycle time","Payment rate","Share of cases requiring penalty addition","Unmapped custom KPI"],'
+                        '"suggested_kpi_definitions":['
+                        '{"label":"Fine-to-payment cycle time","calculation":"average_case_duration"},'
+                        '{"label":"Payment rate","calculation":"case_share","include_activities":["Payment"]},'
+                        '{"label":"Share of cases requiring penalty addition","calculation":"case_share","include_activities":["Add penalty"]}'
+                        '],'
                         '"suggested_case_filters":['
-                        '{"label":"Payment cases","group":"AI suggested","description":"Cases that reached payment","include_terms":["Payment"]}'
+                        '{"label":"Payment cases","group":"AI suggested","description":"Cases that reached payment","include_terms":["Payment"],"match":"any"}'
                         "]}"
                     )
                 },
@@ -224,9 +245,9 @@ def test_process_context_inference_uses_llm_result(tmp_path, monkeypatch):
     assert log.process_context.suggested_case_filters[0].label == "Payment cases"
 
     kpis = {item["label"]: item for item in client.get(f"/api/logs/{log_id}/profile").json()["domain_kpis"]}
-    assert kpis["Fine-to-payment cycle time"]["source"] == "backend"
+    assert kpis["Fine-to-payment cycle time"]["source"] == "backend_registered_operator"
     assert kpis["Payment rate"]["value"] == "100.0%"
-    assert kpis["Payment rate"]["source"] == "temporary_function"
+    assert kpis["Payment rate"]["source"] == "backend_registered_operator"
     assert kpis["Share of cases requiring penalty addition"]["value"] == "0.0%"
     assert "Unmapped custom KPI" not in kpis
     assert all(item["value"] != "Not calculated" for item in kpis.values())
@@ -243,6 +264,8 @@ def test_process_context_prompt_requests_four_kpis_and_filters():
 
     assert "at least 4 suggested_kpis" in prompt
     assert "at least 4 suggested_case_filters" in prompt
+    assert "supported calculation" in prompt
+    assert "exact activity labels" in prompt
 
 
 def test_profile_and_process_map_are_cached_by_uploaded_content(tmp_path, monkeypatch):

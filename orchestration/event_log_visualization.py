@@ -4,9 +4,11 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
+from tools.process_mining_core import discover_dfg, variant_counts
+
 
 def load_event_log_csv(path: Path):
-    """Load an event-log CSV and normalize columns used by PM4Py."""
+    """Load a normalized event-log CSV."""
     import pandas as pd
 
     if not path.exists():
@@ -32,21 +34,9 @@ def load_event_log_csv(path: Path):
     return df.sort_values(["case_id", "timestamp", "event_index"])
 
 
-def prepare_pm4py_event_log(df):
-    """Format a normalized DataFrame for PM4Py."""
-    import pm4py
-
-    return pm4py.format_dataframe(
-        df,
-        case_id="case_id",
-        activity_key="activity",
-        timestamp_key="timestamp",
-    )
-
-
 def write_process_visualization(csv_path: Path, output_dir: Path, prefix: str = "process_model") -> dict[str, str]:
-    """Write PM4Py DFG visualizations and a variant chart for an event-log CSV."""
-    df = prepare_pm4py_event_log(load_event_log_csv(csv_path))
+    """Write DFG visualizations and a variant chart for an event-log CSV."""
+    df = load_event_log_csv(csv_path)
     output_dir.mkdir(parents=True, exist_ok=True)
 
     files = {}
@@ -71,52 +61,91 @@ def analyze_event_log_summary(csv_path: Path) -> dict[str, Any]:
 
 
 def _save_dfg_frequency(df, path: Path) -> Path:
-    import pm4py
-    from pm4py.visualization.dfg import visualizer as dfg_visualizer
-
-    dfg, start_activities, end_activities = pm4py.discover_dfg(df)
-    parameters = {
-        dfg_visualizer.Variants.FREQUENCY.value.Parameters.FORMAT: path.suffix.lstrip("."),
-        "start_activities": start_activities,
-        "end_activities": end_activities,
-    }
-    gviz = dfg_visualizer.apply(
-        dfg,
-        log=df,
-        variant=dfg_visualizer.Variants.FREQUENCY,
-        parameters=parameters,
-    )
-    dfg_visualizer.save(gviz, str(path))
-    return path
+    frequency, _, starts, ends = discover_dfg(df)
+    return _save_dfg(frequency, starts, ends, path, "Frequency DFG")
 
 
 def _save_dfg_performance(df, path: Path) -> Path:
-    import pm4py
-    from pm4py.visualization.dfg import visualizer as dfg_visualizer
-
-    dfg, start_activities, end_activities = pm4py.discover_performance_dfg(df)
-    parameters = {
-        dfg_visualizer.Variants.PERFORMANCE.value.Parameters.FORMAT: path.suffix.lstrip("."),
-        "start_activities": start_activities,
-        "end_activities": end_activities,
+    frequency, performance, starts, ends = discover_dfg(df)
+    labels = {
+        edge: _format_duration(metrics["mean"])
+        for edge, metrics in performance.items()
     }
-    gviz = dfg_visualizer.apply(
-        dfg,
-        log=df,
-        variant=dfg_visualizer.Variants.PERFORMANCE,
-        parameters=parameters,
+    return _save_dfg(
+        frequency,
+        starts,
+        ends,
+        path,
+        "Performance DFG",
+        edge_labels=labels,
     )
-    dfg_visualizer.save(gviz, str(path))
+
+
+def _save_dfg(
+    frequency,
+    starts,
+    ends,
+    path: Path,
+    title: str,
+    edge_labels: dict | None = None,
+) -> Path:
+    import matplotlib.pyplot as plt
+    import networkx as nx
+
+    graph = nx.DiGraph()
+    graph.add_nodes_from(starts)
+    graph.add_nodes_from(ends)
+    graph.add_edges_from(frequency)
+    if not graph:
+        graph.add_node("No transitions")
+    positions = nx.spring_layout(graph, seed=42)
+    counts = list(frequency.values()) or [1]
+    largest = max(counts)
+    widths = [1 + 4 * frequency[edge] / largest for edge in graph.edges]
+    colors = [
+        "#b7ebc6" if node in starts else "#f7c6c7" if node in ends else "#b9d4ee"
+        for node in graph.nodes
+    ]
+
+    figure, axis = plt.subplots(figsize=(12, 8))
+    nx.draw_networkx(
+        graph,
+        positions,
+        ax=axis,
+        node_color=colors,
+        node_size=2600,
+        font_size=8,
+        width=widths,
+        arrowsize=18,
+    )
+    labels = edge_labels or {edge: str(count) for edge, count in frequency.items()}
+    nx.draw_networkx_edge_labels(
+        graph,
+        positions,
+        edge_labels=labels,
+        ax=axis,
+        font_size=7,
+    )
+    axis.set_title(title)
+    axis.axis("off")
+    figure.tight_layout()
+    figure.savefig(path, dpi=180)
+    plt.close(figure)
     return path
+
+
+def _format_duration(seconds: float) -> str:
+    if seconds >= 86400:
+        return f"{seconds / 86400:.1f}d"
+    if seconds >= 3600:
+        return f"{seconds / 3600:.1f}h"
+    return f"{seconds / 60:.1f}m"
 
 
 def _save_variant_summary_chart(df, path: Path) -> Path:
     import matplotlib.pyplot as plt
 
-    variants = Counter(
-        " -> ".join(group.sort_values("timestamp")["activity"].tolist())
-        for _, group in df.groupby("case_id")
-    )
+    variants = variant_counts(df)
     labels = [f"V{i}" for i, _ in enumerate(variants.most_common(10), start=1)]
     values = [count for _, count in variants.most_common(10)]
 

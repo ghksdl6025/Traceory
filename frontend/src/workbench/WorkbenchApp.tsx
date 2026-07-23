@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type DragEvent, type FocusEvent, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type DragEvent, type FocusEvent, type MouseEvent, type ReactNode } from "react";
 import {
   Background,
   BaseEdge,
@@ -13,14 +13,33 @@ import {
   type EdgeProps,
   type NodeProps,
 } from "@xyflow/react";
-import "@xyflow/react/dist/style.css";
+import "@xyflow/react/dist/style.css";import {
+  ArrowUp,
+  Bot,
+  CheckCircle2,
+  Database,
+  FilePlus2,
+  FileText,
+  FolderOpen,
+  LoaderCircle,
+  ShieldCheck,
+  Sparkles,
+} from "lucide-react";
 import { artifactUrl } from "../api/artifacts";
 import { getCaseFilterOptions } from "../api/cases";
 import { getHealth, type HealthResponse } from "../api/health";
-import { getAppSettings, updateAppSettings, type AppSettings } from "../api/settings";
+import {
+  clearRuntimeArtifacts,
+  clearStorageCaches,
+  getAppSettings,
+  getStorageStatus,
+  updateAppSettings,
+  type AppSettings,
+  type StorageAreaStatus,
+} from "../api/settings";
 import { compareVariants } from "../api/variants";
 import { deleteDocument, listDocuments, uploadDocument, type DocumentRecord } from "../api/documents";
-import { artifactRows } from "../adapters/artifactAdapter";
+import { artifactRows, formatBytes } from "../adapters/artifactAdapter";
 import { adaptProcessMap, type WorkbenchFlowNode, type WorkbenchMapEdgeData } from "../adapters/processMapAdapter";
 import { adaptProfile, formatSeconds } from "../adapters/profileAdapter";
 import { runStatusLabel } from "../adapters/runAdapter";
@@ -35,6 +54,7 @@ import type {
   VariantComparisonResponse,
   VariantSummary,
 } from "../types/api";
+import { OnboardingGuide } from "./OnboardingGuide";
 import { useWorkbench } from "./WorkbenchProvider";
 import { type ScreenId } from "./workbenchTypes";
 
@@ -54,6 +74,8 @@ const edgeTypes = {
   processEdge: ProcessEdge,
 };
 
+const ONBOARDING_STORAGE_KEY = "agentic-process-analyst:onboarding-complete";
+
 export function WorkbenchApp() {
   const { screen, setScreen, imported, phase, activeLog, activeRun } = useWorkbench();
   const screenLabel = screen === "map" || screen === "statistics" ? "Overview" :
@@ -61,6 +83,14 @@ export function WorkbenchApp() {
     (screen === "logs" ? "History" : screen === "settings" ? "Settings" : "Run files");
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [healthError, setHealthError] = useState(false);
+  const [showOnboarding, setShowOnboarding] = useState(
+    () => window.localStorage.getItem(ONBOARDING_STORAGE_KEY) !== "true",
+  );
+
+  function finishOnboarding() {
+    window.localStorage.setItem(ONBOARDING_STORAGE_KEY, "true");
+    setShowOnboarding(false);
+  }
 
   function refreshHealth() {
     return getHealth()
@@ -97,7 +127,7 @@ export function WorkbenchApp() {
           <div>
             <p className="eyebrow">{screenLabel}</p>
             <h1>Agentic Process Analyst</h1>
-            <p>{activeLog?.original_filename ?? "Upload a CSV event log to begin"}</p>
+            <p>{activeLog?.original_filename ?? "Upload a CSV or XLSX event log to begin"}</p>
           </div>
           <div className="status-row">
             <StatusPill
@@ -111,10 +141,9 @@ export function WorkbenchApp() {
             {(phase === "queued" || phase === "running") && (
               <StatusPill tone="info" label="Analyzing" />
             )}
-            {activeRun?.approval_id && <span className="pill warning">Approval pending</span>}
+            {activeRun?.approval_id && <span className="pill warning">Approval needed</span>}
             <button className="ghost icon-button" onClick={() => setScreen("logs")} type="button">History</button>
-            {activeRun && <button className="ghost icon-button" onClick={() => setScreen("artifacts")} type="button">Run files</button>}
-            <button className="ghost icon-button" onClick={() => setScreen("settings")} type="button" aria-label="Settings">⚙ Settings</button>
+            <button className="ghost icon-button" onClick={() => setScreen("settings")} type="button" aria-label="Settings">Settings</button>
           </div>
         </header>
 
@@ -126,14 +155,33 @@ export function WorkbenchApp() {
           {screen === "cases" && <CasesScreen />}
           {screen === "agent" && <AgentScreen />}
           {screen === "artifacts" && <ArtifactsScreen />}
-          {screen === "settings" && <SettingsScreen onSaved={refreshHealth} />}
+          {screen === "settings" && (
+            <SettingsScreen onSaved={refreshHealth} onStartOnboarding={() => setShowOnboarding(true)} />
+          )}
         </main>
       </div>
+      {showOnboarding && (
+        <OnboardingGuide
+          aiConfigured={health?.ai_configured}
+          model={health?.ai_model}
+          onFinish={finishOnboarding}
+          onOpenSettings={() => {
+            finishOnboarding();
+            setScreen("settings");
+          }}
+        />
+      )}
     </div>
   );
 }
 
-function SettingsScreen({ onSaved }: { onSaved: () => Promise<void> }) {
+function SettingsScreen({
+  onSaved,
+  onStartOnboarding,
+}: {
+  onSaved: () => Promise<void>;
+  onStartOnboarding: () => void;
+}) {
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [apiKey, setApiKey] = useState("");
   const [model, setModel] = useState("gpt-5.5");
@@ -212,6 +260,64 @@ function SettingsScreen({ onSaved }: { onSaved: () => Promise<void> }) {
         </div>
         {status && <p className="muted">{status}</p>}
       </section>
+      <section className="panel settings-card">
+        <h3>Help & onboarding</h3>
+        <p className="muted">Review the short guide to importing a log and using optional AI features.</p>
+        <button className="ghost" onClick={onStartOnboarding} type="button">Replay guide</button>
+      </section>
+      <StorageMaintenancePanel />
+    </section>
+  );
+}
+
+function StorageMaintenancePanel() {
+  const [areas, setAreas] = useState<StorageAreaStatus[]>([]);
+  const [status, setStatus] = useState("");
+
+  async function refresh() {
+    try {
+      setAreas((await getStorageStatus()).areas);
+    } catch (error) {
+      setStatus(readUiError(error));
+    }
+  }
+
+  useEffect(() => {
+    void refresh();
+  }, []);
+
+  async function clearCaches() {
+    setStatus("Clearing caches...");
+    await clearStorageCaches();
+    await refresh();
+    setStatus("Caches cleared.");
+  }
+
+  async function clearRuntime() {
+    setStatus("Clearing runtime artifacts...");
+    await clearRuntimeArtifacts();
+    await refresh();
+    setStatus("Runtime artifacts cleared. Uploaded logs and documents were kept.");
+  }
+
+  return (
+    <section className="panel settings-card">
+      <h3>Local storage</h3>
+      <p className="muted">Uploaded logs and documents are user data. Caches and run artifacts can be safely rebuilt.</p>
+      <div className="storage-area-list">
+        {areas.map((area) => (
+          <div key={area.name} className="storage-area-row">
+            <span>{area.name}</span>
+            <strong>{formatBytes(area.size_bytes)}</strong>
+            <small>{area.kind.replace("_", " ")}</small>
+          </div>
+        ))}
+      </div>
+      <div className="button-row">
+        <button className="ghost" onClick={() => void clearCaches()} type="button">Clear caches</button>
+        <button className="ghost" onClick={() => void clearRuntime()} type="button">Clear run artifacts</button>
+      </div>
+      {status && <p className="muted">{status}</p>}
     </section>
   );
 }
@@ -228,7 +334,7 @@ function StatusPill({ label, tone }: { label: string; tone: "success" | "warning
 function ImportScreen() {
   const {
     activeLog,
-    uploadCsv,
+    uploadEventLog,
     uploadStatus,
     uploadError,
     preview,
@@ -270,7 +376,7 @@ function ImportScreen() {
 
   async function submitUpload() {
     if (!file || uploading) return;
-    await uploadCsv(file);
+    await uploadEventLog(file);
   }
 
   function acceptDroppedFile(event: DragEvent<HTMLLabelElement>) {
@@ -298,8 +404,8 @@ function ImportScreen() {
   return (
     <section className="import-screen">
       <div className="hero-copy">
-        <h2>Upload a CSV event log</h2>
-        <p>Start with a local event log. The backend profiles the CSV and prepares the process map, cases, and variants.</p>
+        <h2>Upload an event log</h2>
+        <p>Start with a local CSV or XLSX file. The backend profiles the log and prepares the process map, cases, and variants.</p>
       </div>
 
       <div className="import-step-dots" aria-label="Import steps">
@@ -318,16 +424,16 @@ function ImportScreen() {
         <section className="import-step">
           <section className="panel upload-panel">
             <p className="eyebrow">Step 1</p>
-            <h3>Select event log</h3>
+            <h3>Choose a CSV or XLSX file</h3>
             <label
               className="drop-target"
               onDragOver={(event) => event.preventDefault()}
               onDrop={acceptDroppedFile}
             >
-              <strong>{file ? file.name : "Choose a CSV file"}</strong>
-              <span>Drop a CSV here or open the file picker</span>
+              <strong>{file ? file.name : "Drop CSV or XLSX here"}</strong>
+              <span>{file ? "Ready to upload" : "or click to browse your computer"}</span>
               <input
-                accept=".csv,text/csv"
+                accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                 disabled={uploading}
                 onChange={(event) => setFile(event.target.files?.[0] ?? null)}
                 type="file"
@@ -352,7 +458,7 @@ function ImportScreen() {
                 <span>Log id {activeLog.log_id}</span>
               </div>
             ) : (
-              <p className="muted">Upload or open a CSV to see detected columns and preview rows.</p>
+              <p className="muted">Upload or open an event log to see detected columns and preview rows.</p>
             )}
           </section>
           {previewStatus === "loading" && <section className="panel">Loading preview...</section>}
@@ -369,7 +475,7 @@ function ImportScreen() {
                   <p className="eyebrow">Step 3</p>
                   <h3>Confirm event-log columns</h3>
                   <p className="muted">
-                    Before the app builds a process map, confirm which CSV columns mean case, activity, and time.
+                    Before the app builds a process map, confirm which columns mean case, activity, and time.
                   </p>
                 </div>
                 <div className="mapping-grid">
@@ -505,7 +611,7 @@ function LogsScreen() {
                 <summary>{group.logs.length} saved versions</summary>
                 {group.logs.map((log) => (
                   <button key={log.log_id} className="ghost" onClick={() => void openUploadedLog(log.log_id)} type="button">
-                    v{log.version ?? 1} · {formatShortDateTime(log.created_at)}
+                    v{log.version ?? 1} 쨌 {formatShortDateTime(log.created_at)}
                   </button>
                 ))}
               </details>
@@ -565,7 +671,10 @@ function MapScreen() {
   const [processContextDraft, setProcessContextDraft] = useState("");
   const [editingProcessContext, setEditingProcessContext] = useState(false);
   const uiProfile = adaptProfile(profile, activeLog);
-  const uiMap = adaptProcessMap(processMap, processMapMetric, topVariantPaths, variants);
+  const uiMap = useMemo(
+    () => adaptProcessMap(processMap, processMapMetric, topVariantPaths, variants),
+    [processMap, processMapMetric, topVariantPaths, variants],
+  );
   const maxVariantPaths = Math.max(1, Math.min(50, variants?.variants.length ?? processMap?.edges.length ?? 1));
   const loadingProfile = profileStatus === "loading";
   const loadingMap = processMapStatus === "loading" || Boolean(activeLog && !processMap && !processMapError);
@@ -597,7 +706,7 @@ function MapScreen() {
                   {processContextStatus === "loading" ? "Asking AI..." : "Ask AI"}
                 </button>
                 <button className="ghost icon-button" onClick={() => setEditingProcessContext((value) => !value)} type="button">
-                  ✎ Edit
+                  {"\u270E"} Edit
                 </button>
               </div>
             </div>
@@ -701,7 +810,7 @@ function StatisticsScreen() {
 
   if (profileStatus === "loading") return <section className="panel">Loading statistics...</section>;
   if (profileError) return <ErrorMessage message={profileError} onRetry={retryProfile} />;
-  if (!uiProfile) return <section className="panel">Upload a CSV log to view statistics.</section>;
+  if (!uiProfile) return <section className="panel">Upload an event log to view statistics.</section>;
 
   return (
     <div className="screen-grid">
@@ -719,12 +828,12 @@ function StatisticsScreen() {
       </section>
       {calculatedKpis.length > 0 && (
         <section className="panel domain-kpi-panel">
-          <h3>★ Agent-suggested domain KPIs</h3>
+          <h3>{"\u2605"} Agent-suggested domain KPIs</h3>
           <p className="muted">Calculated when the current event log has enough matching evidence. Hover a card to see the calculation reference.</p>
           <div className="domain-kpi-grid">
             {calculatedKpis.map((kpi) => (
               <article className="domain-kpi-card" key={kpi.label}>
-                <span>★ {kpi.label}</span>
+                <span>{"\u2605"} {kpi.label}</span>
                 <strong>{kpi.value}</strong>
                 <div className="domain-kpi-tooltip">
                   <strong>Reference</strong>
@@ -780,7 +889,10 @@ function CasesScreen() {
   const maxPaths = Math.max(1, Math.min(200, processMap?.edges.length ?? 1));
   const [visiblePaths, setVisiblePaths] = useState(maxPaths);
   const selectedVisiblePaths = Math.min(visiblePaths, maxPaths);
-  const uiMap = adaptProcessMap(processMap, processMapMetric, selectedVisiblePaths, null);
+  const uiMap = useMemo(
+    () => adaptProcessMap(processMap, processMapMetric, selectedVisiblePaths, null),
+    [processMap, processMapMetric, selectedVisiblePaths],
+  );
 
   useEffect(() => {
     setVisiblePaths(maxPaths);
@@ -993,67 +1105,131 @@ function AgentScreen() {
     phase,
     activeLog,
     activeRun,
-    runtimeStatus,
     runtimeError,
     pollingError,
     conversation,
     cases,
     caseFilterContext,
+    askAgent,
+    setScreen,
   } = useWorkbench();
+  const feedRef = useRef<HTMLDivElement | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
+  const running = phase === "queued" || phase === "running";
+  const error = runtimeError || pollingError || activeRun?.error?.message;
 
   useEffect(() => {
-    endRef.current?.scrollIntoView({ block: "end" });
-  }, [conversation.length, phase]);
+    const feed = feedRef.current;
+    if (feed) feed.scrollTo({ top: feed.scrollHeight, behavior: "smooth" });
+  }, [conversation.length, phase, error]);
 
   return (
-    <div className="agent-layout">
-      <section className="center-panel">
-        <PageIntro title="Agent analysis" description="Ask plain-language questions about this event log." />
-        <section className="analysis-scope-banner">
-          <div>
-            <span>Analysis scope</span>
-            <strong>{cases ? `${cases.filtered_cases.toLocaleString()} of ${cases.total_cases.toLocaleString()} cases` : "Loading case scope..."}</strong>
-          </div>
-          <ActiveFilterSummary context={caseFilterContext} />
-        </section>
-        <DocumentPanel />
-        <AgentQuestionBox />
-        <section className="panel agent-status-card">
-          <h2>Current analysis</h2>
-          <div className="execution-steps">
-            <Step label="Question received" done={conversation.length > 0} />
-            <Step label="Evidence checked" done={phase === "running" || phase === "completed"} />
-            <Step label="Answer ready" done={phase === "completed"} />
-          </div>
-          {activeRun && <p className="muted">{runStatusLabel(activeRun)}</p>}
-          {runtimeStatus === "loading" && <p className="muted">Submitting runtime query...</p>}
-          {runtimeError && <ErrorMessage message={runtimeError} />}
-          {pollingError && <ErrorMessage message={pollingError} />}
-          {activeRun?.error && <ErrorMessage message={activeRun.error.message} />}
-        </section>
-        <section className="panel conversation-panel">
-          <h2>Conversation</h2>
-          {conversation.length ? (
-            <div className="chat-thread">
-              {conversation.map((message, index) => (
-                <article className={`chat-message ${message.role}`} key={`${message.role}-${index}-${message.runId ?? ""}`}>
-                  <span>{message.role === "user" ? "You" : "Agent"}</span>
-                  <p>{message.text}</p>
-                </article>
-              ))}
-              <div ref={endRef} />
+    <div className="agent-workspace">
+      <section className="agent-chat-surface">
+        <header className="agent-chat-header">
+          <div className="agent-identity">
+            <span className="agent-avatar"><Bot size={22} strokeWidth={1.8} /></span>
+            <div>
+              <span>PROCESS COPILOT</span>
+              <h2>Process Analyst</h2>
+              <p>Answers grounded in the active event log</p>
             </div>
-          ) : (
-            <p className="muted">{activeLog ? "Ask a question to start the analysis." : "Upload a log before asking the agent."}</p>
+          </div>
+          <div className="agent-header-actions">
+            <span className="agent-scope-pill">
+              <Database size={15} />
+              {cases ? `${cases.filtered_cases.toLocaleString()} cases in scope` : "Loading scope"}
+            </span>
+            {activeRun && (
+              <button className="ghost compact-icon-button" onClick={() => setScreen("artifacts")} title="Open run files" type="button">
+                <FolderOpen size={17} />
+                Run files
+              </button>
+            )}
+          </div>
+        </header>
+
+        <div className={`agent-conversation-feed ${conversation.length ? "" : "empty"}`} ref={feedRef}>
+          {!conversation.length && !running && (
+            <AgentWelcome onPrompt={askAgent} processName={activeLog?.process_context?.summary} />
           )}
-        </section>
-        <section className="panel">
-          <h2>How the agent works</h2>
-          <p className="muted">The backend first collects process evidence from MCP tools, then specialist agents interpret the evidence, and the supervisor produces the final answer.</p>
-        </section>
+
+          {conversation.map((message, index) => (
+            <div className={`agent-message-row ${message.role}`} key={`${message.role}-${index}-${message.runId ?? ""}`}>
+              {message.role === "assistant" && <span className="message-avatar"><Bot size={17} /></span>}
+              <article className="agent-message">
+                <span className="message-author">{message.role === "user" ? "You" : "Process Analyst"}</span>
+                <p>{message.text}</p>
+                {message.role === "assistant" && message.runId && (
+                  <span className="message-result-status"><CheckCircle2 size={14} /> Analysis complete</span>
+                )}
+              </article>
+            </div>
+          ))}
+
+          {running && (
+            <div className="agent-message-row assistant">
+              <span className="message-avatar active"><LoaderCircle size={17} /></span>
+              <article className="agent-activity-card">
+                <div>
+                  <strong>{phase === "queued" ? "Preparing your analysis" : "Analyzing your process"}</strong>
+                  <span>
+                    {phase === "queued"
+                      ? "Setting up the run and analysis scope."
+                      : "Collecting evidence and coordinating specialists."}
+                  </span>
+                </div>
+                <div className="agent-activity-steps" aria-label="Analysis in progress">
+                  <span className={phase === "queued" ? "active" : "done"}>Plan</span>
+                  <span className={phase === "running" ? "active" : ""}>Evidence</span>
+                  <span>Answer</span>
+                </div>
+              </article>
+            </div>
+          )}
+
+          {error && (
+            <div className="agent-message-row assistant error">
+              <span className="message-avatar"><Bot size={17} /></span>
+              <article className="agent-message">
+                <span className="message-author">Analysis interrupted</span>
+                <ErrorMessage message={error} />
+              </article>
+            </div>
+          )}
+          <div ref={endRef} />
+        </div>
+
+        <AgentQuestionBox />
       </section>
-      <RightAgentPanel showQuestionBox={false} />
+
+      <RightAgentPanel />
+    </div>
+  );
+}
+
+function AgentWelcome({ onPrompt, processName }: { onPrompt: (prompt: string) => void; processName?: string | null }) {
+  const prompts = [
+    ["Find delays", "What are the main bottlenecks?"],
+    ["Inspect rework", "Where does rework appear?"],
+    ["Prioritize improvements", "Which steps should we improve first?"],
+    ["Explore automation", "What could be safely automated?"],
+  ];
+
+  return (
+    <div className="agent-welcome">
+      <span className="welcome-icon"><Sparkles size={24} /></span>
+      <h3>What would you like to understand?</h3>
+      <p>{processName || "Ask about flow, delays, rework, cases, policy, or safe next actions."}</p>
+      <div className="agent-starter-grid">
+        {prompts.map(([label, prompt]) => (
+          <button className="agent-starter" key={prompt} onClick={() => onPrompt(prompt)} type="button">
+            <strong>{label}</strong>
+            <span>{prompt}</span>
+            <ArrowUp size={16} />
+          </button>
+        ))}
+      </div>
     </div>
   );
 }
@@ -1070,11 +1246,11 @@ function DocumentPanel() {
 
   async function add(file: File | undefined) {
     if (!activeLog || !file) return;
-    setStatus("Uploading document...");
+    setStatus("Adding document...");
     try {
       await uploadDocument(activeLog.log_id, file);
       setDocuments(await listDocuments(activeLog.log_id));
-      setStatus("Document is available to the policy specialist.");
+      setStatus("Available to the policy specialist.");
     } catch (error) {
       setStatus(readUiError(error));
     }
@@ -1087,26 +1263,30 @@ function DocumentPanel() {
   }
 
   return (
-    <section className="panel document-panel">
-      <div>
-        <h2>Process documents</h2>
-        <p className="muted">Add UTF-8 Markdown or text policies, SOPs, and SLAs for this log.</p>
-      </div>
-      <label className="document-upload-button">
-        Add document
-        <input accept=".md,.txt" onChange={(event) => void add(event.target.files?.[0])} type="file" />
-      </label>
-      {documents.length > 0 && (
-        <ul className="document-list">
+    <section className="agent-side-section knowledge-section">
+      <header className="agent-side-heading">
+        <div><FileText size={17} /><h3>Knowledge</h3></div>
+        <label className="side-icon-button" title="Add process document">
+          <FilePlus2 size={17} />
+          <span className="sr-only">Add document</span>
+          <input accept=".md,.txt,.pdf,text/markdown,text/plain,application/pdf" onChange={(event) => void add(event.target.files?.[0])} type="file" />
+        </label>
+      </header>
+      <p className="agent-side-copy">Policies, SOPs, and SLAs. PDF text is extracted once and cached locally; only relevant passages are sent to the agent.</p>
+      {documents.length ? (
+        <ul className="knowledge-list">
           {documents.map((document) => (
             <li key={document.document_id}>
-              <span>{document.filename}</span>
-              <button onClick={() => void remove(document.document_id)} type="button">Remove</button>
+              <FileText size={15} />
+              <span title={document.filename}>{document.filename}</span>
+              <button aria-label={`Remove ${document.filename}`} className="text-button" onClick={() => void remove(document.document_id)} type="button">Remove</button>
             </li>
           ))}
         </ul>
+      ) : (
+        <p className="agent-side-empty">No supporting documents</p>
       )}
-      {status && <p className="muted">{status}</p>}
+      {status && <p className="agent-side-status">{status}</p>}
     </section>
   );
 }
@@ -1145,9 +1325,13 @@ function ArtifactsScreen() {
   );
 }
 
-function RightAgentPanel({ showQuestionBox = true }: { showQuestionBox?: boolean }) {
+function RightAgentPanel() {
   const {
+    activeLog,
     activeRun,
+    phase,
+    cases,
+    caseFilterContext,
     approval,
     approvalStatus,
     approvalError,
@@ -1156,42 +1340,76 @@ function RightAgentPanel({ showQuestionBox = true }: { showQuestionBox?: boolean
     toolProposalStatus,
     toolProposalError,
     submitToolProposalDecision,
+    setScreen,
   } = useWorkbench();
 
   return (
-    <aside className="right-panel">
-      {showQuestionBox && <AgentQuestionBox />}
-      <section className="panel">
-        <h3>Safety boundary</h3>
-        <p className="muted">Approved actions are simulation-only. No emails, ERP writes, database updates, or production RPA triggers.</p>
+    <aside className="agent-context-panel">
+      <header className="agent-context-header">
+        <span>CONTEXT</span>
+        <h2>Analysis workspace</h2>
+      </header>
+
+      <section className="agent-side-section">
+        <div className="agent-side-heading">
+          <div><Database size={17} /><h3>Dataset</h3></div>
+        </div>
+        <strong className="dataset-name" title={activeLog?.original_filename}>{activeLog?.original_filename ?? "No log selected"}</strong>
+        <div className="context-metrics">
+          <div><span>Cases in scope</span><strong>{cases?.filtered_cases.toLocaleString() ?? "..."}</strong></div>
+          <div><span>Events</span><strong>{activeLog?.row_count?.toLocaleString() ?? "..."}</strong></div>
+        </div>
+        <ActiveFilterSummary context={caseFilterContext} />
       </section>
+
+      <DocumentPanel />
+
+      {activeRun && (
+        <section className="agent-side-section">
+          <div className="agent-side-heading">
+            <div>{phase === "queued" || phase === "running" ? <LoaderCircle className="spin" size={17} /> : <CheckCircle2 size={17} />}<h3>Latest analysis</h3></div>
+          </div>
+          <p className="agent-side-copy">{runStatusLabel(activeRun)}</p>
+          <button className="side-link-button" onClick={() => setScreen("artifacts")} type="button">
+            <FolderOpen size={16} /> Open run files
+          </button>
+        </section>
+      )}
+
       {activeRun?.approval_id && (
-        <section className="panel action-card">
+        <section className="agent-side-section decision-section">
           <h3>Approval needed</h3>
-          <p className="muted">Simulation-only decision for {activeRun.approval_id}</p>
-          <p>Status: {approval?.status ?? "pending"}</p>
+          <p className="agent-side-copy">Approve a simulation only. No production action will run.</p>
+          <p>Status: <strong>{approval?.status ?? "pending"}</strong></p>
           {approvalError && <ErrorMessage message={approvalError} />}
-          <div className="button-row">
+          <div className="stacked-actions">
             <button disabled={approvalStatus === "loading"} onClick={() => submitApprovalDecision("approve")} type="button">Approve simulation</button>
             <button className="ghost" disabled={approvalStatus === "loading"} onClick={() => submitApprovalDecision("reject")} type="button">Reject</button>
-            <button className="ghost" disabled={approvalStatus === "loading"} onClick={() => submitApprovalDecision("skip")} type="button">Skip</button>
+            <button className="text-button" disabled={approvalStatus === "loading"} onClick={() => submitApprovalDecision("skip")} type="button">Skip for now</button>
           </div>
         </section>
       )}
+
       {activeRun?.tool_proposal_id && (
-        <section className="panel action-card">
-          <h3>Tool proposal</h3>
-          <p className="muted">The agent proposed a missing read-only analysis capability.</p>
-          <p>Status: {toolProposal?.status ?? "pending"}</p>
-          {toolProposal?.proposal && <JsonDetails title="Proposal details" value={toolProposal.proposal} />}
+        <section className="agent-side-section decision-section">
+          <h3>Analysis capability proposed</h3>
+          <p className="agent-side-copy">A missing read-only analysis capability needs review.</p>
+          <p>Status: <strong>{toolProposal?.status ?? "pending"}</strong></p>
           {toolProposalError && <ErrorMessage message={toolProposalError} />}
-          <div className="button-row">
-            <button disabled={toolProposalStatus === "loading"} onClick={() => submitToolProposalDecision("approve")} type="button">Approve</button>
+          <div className="stacked-actions">
+            <button disabled={toolProposalStatus === "loading"} onClick={() => submitToolProposalDecision("approve")} type="button">Approve proposal</button>
             <button className="ghost" disabled={toolProposalStatus === "loading"} onClick={() => submitToolProposalDecision("reject")} type="button">Reject</button>
-            <button className="ghost" disabled={toolProposalStatus === "loading"} onClick={() => submitToolProposalDecision("skip")} type="button">Skip</button>
+            <button className="text-button" disabled={toolProposalStatus === "loading"} onClick={() => submitToolProposalDecision("skip")} type="button">Skip for now</button>
           </div>
         </section>
       )}
+
+      <section className="agent-side-section safety-section">
+        <div className="agent-side-heading">
+          <div><ShieldCheck size={17} /><h3>Simulation-safe</h3></div>
+        </div>
+        <p className="agent-side-copy">The analyst can inspect data and propose actions. It cannot send emails, update systems, or execute production RPA.</p>
+      </section>
     </aside>
   );
 }
@@ -1302,27 +1520,39 @@ function CaseFilterGroups({
 
 function AgentQuestionBox() {
   const { askAgent, phase, activeLog } = useWorkbench();
-  const [text, setText] = useState("What are the main bottlenecks?");
-  const prompts = [
-    "What are the main bottlenecks?",
-    "Where does rework appear?",
-    "Which steps should we improve first?",
-    "What could be safely automated?",
-  ];
+  const [text, setText] = useState("");
+  const running = phase === "queued" || phase === "running";
+
+  function submit() {
+    const question = text.trim();
+    if (!question || running || !activeLog) return;
+    askAgent(question);
+    setText("");
+  }
 
   return (
-    <section className="panel">
-      <h2>Agent</h2>
-      <textarea value={text} onChange={(event) => setText(event.target.value)} />
-      <div className="prompt-list">
-        {prompts.map((prompt) => (
-          <button className="ghost" key={prompt} onClick={() => setText(prompt)} type="button">{prompt}</button>
-        ))}
+    <form className="agent-composer" onSubmit={(event) => { event.preventDefault(); submit(); }}>
+      <textarea
+        aria-label="Ask the process analyst"
+        disabled={!activeLog}
+        onChange={(event) => setText(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" && !event.shiftKey) {
+            event.preventDefault();
+            submit();
+          }
+        }}
+        placeholder="Ask about bottlenecks, rework, cases, policy, or improvement opportunities..."
+        rows={1}
+        value={text}
+      />
+      <div className="composer-footer">
+        <span>{activeLog ? "Uses this log, active filters, and connected process documents" : "Select an event log to begin"}</span>
+        <button aria-label="Send question" className="send-button" disabled={!activeLog || running || !text.trim()} title="Send question" type="submit">
+          {running ? <LoaderCircle className="spin" size={19} /> : <ArrowUp size={19} />}
+        </button>
       </div>
-      <button disabled={!activeLog || phase === "queued" || phase === "running"} onClick={() => askAgent(text)} type="button">
-        {phase === "queued" || phase === "running" ? "Running..." : "Ask agent"}
-      </button>
-    </section>
+    </form>
   );
 }
 
@@ -1574,7 +1804,7 @@ function TransitionList({ rows }: { rows: string[][] }) {
         <article className="transition-card" key={`${from}-${to}`}>
           <div className="transition-path">
             <span title={from}>{from}</span>
-            <strong>→</strong>
+            <strong>{"\u2192"}</strong>
             <span title={to}>{to}</span>
           </div>
           <div className="transition-meta">
@@ -1692,7 +1922,7 @@ function VariantComparisonCard({
   return (
     <article className="variant-comparison-card">
       <span>{label}</span>
-      <strong>{side.case_count.toLocaleString()} cases · {side.percentage.toFixed(1)}%</strong>
+      <strong>{side.case_count.toLocaleString()} cases 쨌 {side.percentage.toFixed(1)}%</strong>
       <p>Average duration: {formatSeconds(side.average_duration_seconds)}</p>
       <div className="variant-path-preview">{side.activity_sequence.map((activity, index) => <span key={`${activity}-${index}`}>{activity}</span>)}</div>
       <p className="muted">Unique activities: {unique.length ? unique.join(", ") : "None"}</p>

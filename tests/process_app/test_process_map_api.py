@@ -89,9 +89,22 @@ def test_process_map_respects_case_filter_key(tmp_path, monkeypatch):
 2,Reject,2024-01-02T01:00:00Z
 """)
 
-    payload = client.get(f"/api/logs/{log_id}/process-map?filter_key=outcome_approved").json()
+    client.post(
+        f"/api/logs/{log_id}/process-context",
+        json={
+            "summary": "A generic review process.",
+            "suggested_case_filters": [
+                {
+                    "label": "Approved paths",
+                    "include_terms": ["Approve"],
+                    "match": "any",
+                }
+            ],
+        },
+    )
+    payload = client.get(f"/api/logs/{log_id}/process-map?filter_key=ai_0").json()
 
-    assert payload["selected_filter_key"] == "outcome_approved"
+    assert payload["selected_filter_key"] == "ai_0"
     assert payload["summary"]["case_count"] == 1
     assert payload["summary"]["event_count"] == 3
     assert {node["id"] for node in payload["nodes"]} == {"Create", "Approve", "Ship"}
@@ -161,7 +174,7 @@ def test_process_map_empty_csv_returns_clear_error(tmp_path, monkeypatch):
 def test_repository_sample_logs_support_workbench_endpoints(tmp_path, monkeypatch):
     client = configure_tmp_app(tmp_path, monkeypatch)
 
-    for sample_name in ["sample_log.csv", "sample_log2.csv"]:
+    for sample_name in ["sample_log2.csv", "sample_log3.csv"]:
         log_id = upload(client, Path("data", sample_name).read_bytes())
 
         profile = client.get(f"/api/logs/{log_id}/profile").json()

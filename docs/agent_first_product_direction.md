@@ -92,7 +92,7 @@ Users should see an analysis purpose rather than implementation terminology.
 | Case-duration percentile | Unusually slow cases |
 | Custom analysis function | Additional analysis required |
 
-Names such as `pm4py_heuristics`, `directly_follows_graph`, tool identifiers,
+Names such as `directly_follows_graph`, tool identifiers,
 and raw runtime statuses should be hidden from the default UI. They may appear
 in an expandable evidence or technical-details view.
 
@@ -183,7 +183,8 @@ cases whose full start/end interval is inside the selected range; activity and
 attribute filters retain the complete trace of every matching case. Exact
 variant and duration-bound filters follow the same full-case rule. Bottleneck
 evidence is calculated from directly-following event timestamps, and rework
-evidence is based on repeated activities and two-step loops within PM4Py
+evidence is based on repeated activities and two-step loops within complete
+case variants
 variant statistics.
 
 ### Phase 3: Consolidate Agent Orchestration
@@ -196,12 +197,13 @@ variant statistics.
 
 Current Phase 3 implementation produces an explicit plan containing the
 analysis objective, ordered tool steps, expected evidence keys, arguments, and
-the registered process-analysis catalog. The evidence collector executes that
-plan through the existing MCP client instead of independently interpreting
-policy flags. Supervisor and follow-up answers retain structured dataset,
-filter, conversation, prior-finding, tool-call, and evidence-key context. A
-new-tool proposal remains a fallback after the registered catalog and collected
-evidence have been considered.
+the registered process-analysis catalog. A dedicated head-planner agent selects
+from that catalog; backend validation rejects unknown tools and incomplete
+arguments before the evidence collector executes the plan through MCP. Keyword
+routing is not used in the canonical runtime. Supervisor and follow-up answers
+retain structured dataset, filter, conversation, prior-finding, tool-call, and
+evidence-key context. A new-tool proposal remains a fallback after the
+registered catalog and collected evidence have been considered.
 
 ### Phase 4: Strengthen Answer Trust
 
@@ -219,12 +221,23 @@ results are cached by content hash, mapping, context, and filter parameters.
 The runtime still treats numeric process claims as tool evidence, not LLM
 calculation.
 
+Agent-suggested KPIs now use a small, typed backend calculation vocabulary
+(`case_share`, `average_case_duration`, and `average_time_between`). The model
+may select a calculation and exact activity labels, but the backend validates
+and executes it. KPI-title keyword guessing and sample-domain filter presets
+are not part of the runtime contract.
+
 ### Phase 5: Reduce the Interface
 
 - Consolidate the essential Map and Statistics content into Overview.
 - Move Actions and Artifacts into result details or History.
 - Hide runtime and algorithm details by default.
 - Use progressive disclosure for technical evidence.
+
+Current Phase 5 implementation keeps the primary navigation to Import,
+Overview, Agent, and Cases. Generated run files are opened from the active
+agent result rather than the global header, and low-level tool-proposal JSON is
+collapsed behind a technical-details control by default.
 
 ### Phase 6: Add the Minimum Production Foundation
 
@@ -233,6 +246,15 @@ calculation.
 - Add role-based access and dataset-level authorization.
 - Move generated-code execution to a container-level sandbox.
 - Add production secret management and durable audit storage.
+
+Current Phase 6 implementation starts with the storage boundary rather than a
+database migration: user uploads/documents are treated separately from
+rebuildable caches and runtime artifacts, Settings exposes local storage
+status, and development cleanup can clear caches or run artifacts without
+deleting uploaded logs. Phase 6B hardens current file-backed persistence with
+atomic JSON writes for app stores, app settings, and tool proposal records.
+Database, durable job, RBAC, and container sandbox work remain future
+production hardening.
 
 ## Success Criteria
 

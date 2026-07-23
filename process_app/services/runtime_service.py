@@ -15,17 +15,6 @@ from process_app.services.run_service import RunService
 from orchestration.process_intelligence_runtime import run_process_intelligence_runtime
 
 
-WEB_EVIDENCE_KEYWORDS = (
-    "web",
-    "internet",
-    "online",
-    "external",
-    "market",
-    "industry",
-    "benchmark",
-)
-
-
 class RuntimeService:
     def __init__(
         self,
@@ -94,13 +83,8 @@ class RuntimeService:
         self.run_service.mark_run_running(run_id)
         try:
             app_settings = AppSettingsService()
-            use_web_evidence = bool(
-                request.options.get("use_web_evidence")
-                or _question_requests_web_evidence(request.question)
-            )
-            force_web_followup = bool(
-                request.options.get("force_web_followup") or use_web_evidence
-            )
+            use_web_evidence = bool(request.options.get("use_web_evidence", True))
+            force_web_followup = bool(request.options.get("force_web_followup", False))
             runtime_question = _question_with_context(
                 question=request.question,
                 conversation_id=request.conversation_id,
@@ -113,7 +97,7 @@ class RuntimeService:
                 filter_context=request.filter_context,
             )
 
-            event_log_path = Path(uploaded_log.stored_path)
+            event_log_path = Path(uploaded_log.stored_path).resolve()
             active_filter = request.filter_context.model_dump(exclude_none=True)
             if active_filter and active_filter != {"preset": "all"}:
                 filtered = LogProfileService(self.log_service).filtered_events(
@@ -127,15 +111,16 @@ class RuntimeService:
                 analysis_input["case_id"] = events[mapping.case_id_column].astype(str)
                 analysis_input["activity"] = events[mapping.activity_column].astype(str)
                 analysis_input["timestamp"] = events["_ts"]
-                event_log_path = settings.runs_dir / run_id / "analysis_input.csv"
+                event_log_path = (settings.runs_dir / run_id / "analysis_input.csv").resolve()
                 analysis_input.to_csv(event_log_path, index=False)
 
+            documentation_path = DocumentService().corpus_path(request.log_id)
             result = await run_process_intelligence_runtime(
                 user_input=runtime_question,
                 proposal_store_path=settings.proposal_store_path,
                 export_trace_dir=settings.artifacts_dir / run_id,
                 event_log_path=event_log_path,
-                documentation_path=DocumentService().corpus_path(request.log_id),
+                documentation_path=documentation_path.resolve() if documentation_path else None,
                 analysis_context=analysis_context,
                 web_evidence_provider=_build_web_evidence_provider(use_web_evidence),
                 force_web_followup=force_web_followup,
@@ -173,11 +158,6 @@ class RuntimeService:
                     run_id=run_id,
                     status="failed",
                 )
-
-
-def _question_requests_web_evidence(question: str) -> bool:
-    lowered = question.lower()
-    return any(keyword in lowered for keyword in WEB_EVIDENCE_KEYWORDS)
 
 
 def _build_web_evidence_provider(enabled: bool) -> Any | None:

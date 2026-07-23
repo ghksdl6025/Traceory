@@ -1,15 +1,23 @@
 import pytest
 
+from agents import AgentOutputSchema
+
 from pi_agents.multi_agent_agents import (
+    action_planner_agent,
+    analysis_planner_agent,
+    compliance_risk_agent,
     custom_function_implementation_agent,
+    final_answer_agent,
     policy_rag_agent,
     process_analysis_agent,
     supervisor_agent,
 )
-from orchestration.evidence_policy import infer_required_evidence
-from orchestration.tool_planner import create_tool_plan
+from orchestration.evidence_policy import EvidencePolicy
+from orchestration.tool_planner import validate_agent_tool_plan
 from orchestration import evidence_collector
 from pi_schemas.multi_agent import (
+    AnalysisPlanningResult,
+    AnalysisToolRequest,
     MultiAgentDiagnosisAnswer,
     PolicyRetrievalResult,
     ProcessAnalysisResult,
@@ -101,6 +109,7 @@ def test_multi_agent_instructions_cover_follow_up_contracts():
     policy_instructions = policy_rag_agent.instructions.lower()
     supervisor_instructions = supervisor_agent.instructions.lower()
     implementation_instructions = custom_function_implementation_agent.instructions.lower()
+    planner_instructions = analysis_planner_agent.instructions.lower()
 
     assert "needs_new_tool" in process_instructions
     assert "proposed_tool_draft" in process_instructions
@@ -132,27 +141,76 @@ def test_multi_agent_instructions_cover_follow_up_contracts():
     assert "no file" in implementation_instructions or "read or write files" in implementation_instructions
     assert "no network" in implementation_instructions or "network access" in implementation_instructions
     assert "do not claim registration or execution" in implementation_instructions
+    assert "registered_tool_catalog" in planner_instructions
+    assert "do not calculate metrics" in planner_instructions
 
 
-def test_problem_question_collects_process_overview_evidence():
-    policy = infer_required_evidence("Is there any problem in this log?")
-    plan = create_tool_plan("Is there any problem in this log?", policy)
+def test_runtime_agent_definitions_are_model_compatible():
+    agents = (
+        analysis_planner_agent,
+        process_analysis_agent,
+        policy_rag_agent,
+        action_planner_agent,
+        compliance_risk_agent,
+        supervisor_agent,
+        final_answer_agent,
+        custom_function_implementation_agent,
+    )
 
-    assert policy.needs_event_log is True
-    assert policy.needs_waiting_time is True
-    assert "get_average_waiting_times" in plan.recommended_tools
-    assert "get_activity_statistics" in plan.recommended_tools
+    for agent in agents:
+        output_schema = (
+            AgentOutputSchema(agent.output_type)
+            if isinstance(agent.output_type, type)
+            else agent.output_type
+        )
+        assert output_schema.json_schema()
+        assert agent.model_settings.temperature is None
 
 
-def test_tool_plan_is_explicit_and_uses_registered_catalog():
-    policy = infer_required_evidence("Where does rework appear?")
-    plan = create_tool_plan("Where does rework appear?", policy)
+def test_head_planner_accepts_only_registered_tools_and_complete_arguments():
+    plan = validate_agent_tool_plan(
+        "Where is approval delayed?",
+        AnalysisPlanningResult(
+            objective="Measure the requested delay.",
+            tool_requests=[
+                AnalysisToolRequest(
+                    tool_name="get_transition_waiting_times",
+                    purpose="Measure one direct transition.",
+                    arguments={"from_activity": "Review", "to_activity": "Approve"},
+                ),
+                AnalysisToolRequest(
+                    tool_name="invent_metric",
+                    purpose="Not registered.",
+                ),
+                AnalysisToolRequest(
+                    tool_name="find_transitions_by_keyword",
+                    purpose="Missing required keyword.",
+                ),
+            ],
+        ),
+    )
 
-    assert plan.objective
-    assert plan.steps
-    assert "detect_repeated_activities" in plan.registered_tool_catalog
-    assert all(step.tool_name in plan.registered_tool_catalog for step in plan.steps)
-    assert {step.evidence_key for step in plan.steps} >= {"case_durations", "rework_loops"}
+    assert [step.tool_name for step in plan.steps] == ["get_transition_waiting_times"]
+    assert plan.steps[0].arguments == {"from_activity": "Review", "to_activity": "Approve"}
+
+
+def test_head_planner_normalizes_policy_retrieval_arguments():
+    plan = validate_agent_tool_plan(
+        "What does our policy say?",
+        AnalysisPlanningResult(
+            objective="Retrieve policy evidence.",
+            tool_requests=[
+                AnalysisToolRequest(
+                    tool_name="retrieve_process_policy",
+                    purpose="Check internal policy.",
+                    arguments={"top_k": "not-a-number"},
+                )
+            ],
+        ),
+    )
+
+    policy_step = next(step for step in plan.steps if step.tool_name == "retrieve_process_policy")
+    assert policy_step.arguments == {"query": "What does our policy say?", "top_k": 3}
 
 
 @pytest.mark.asyncio
@@ -174,8 +232,19 @@ async def test_evidence_collector_executes_only_planned_registered_tools(monkeyp
             return [{"activity": "Review", "count": 2}]
 
     monkeypatch.setattr(evidence_collector, "ProcessMiningMCPClient", FakeClient)
-    policy = infer_required_evidence("Describe this event log")
-    plan = create_tool_plan("Describe this event log", policy)
+    policy = EvidencePolicy(True, False, False, False, False, "Planner selected event-log evidence.")
+    plan = validate_agent_tool_plan(
+        "Describe this event log",
+        AnalysisPlanningResult(
+            objective="Summarize the event log.",
+            tool_requests=[
+                AnalysisToolRequest(
+                    tool_name="get_activity_statistics",
+                    purpose="Summarize activity frequencies.",
+                )
+            ],
+        ),
+    )
 
     result = await evidence_collector.collect_evidence(
         "Describe this event log",

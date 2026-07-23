@@ -86,6 +86,12 @@ async def _call_planned_tool(
         return await client.get_activity_statistics(event_log_path=event_log_path)
     if tool_name == "get_case_durations":
         return await client.get_case_durations(event_log_path=event_log_path)
+    if tool_name == "get_transition_waiting_times":
+        return await client.get_transition_waiting_times(
+            arguments["from_activity"],
+            arguments["to_activity"],
+            event_log_path=event_log_path,
+        )
     if tool_name == "detect_repeated_activities":
         return await client.detect_rework_loops(event_log_path=event_log_path)
     if tool_name == "retrieve_process_policy":

@@ -52,4 +52,4 @@ Outputs are written under `logs/evals/<timestamp>/`:
 - `eval_summary.csv`
 - `<scenario_name>/result.json`
 - per-scenario runtime trace files, including `runtime_events.csv`
-- PM4Py visualization files when available
+- DFG visualization files when available

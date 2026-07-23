@@ -12,6 +12,17 @@ from tool_registry.schemas import (
     ToolProposalStatus
 )
 
+
+def _write_json_atomic(path: Path, payload: object) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f".{path.name}.{uuid4().hex}.tmp")
+    try:
+        temporary.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 class ToolProposalStore:
     """File-backed store for proposed process analysis tool specifications.
     
@@ -131,14 +142,9 @@ class ToolProposalStore:
     def _write_records(self, records: list[StoredToolProposal]) -> None:
         """Persist proposal records as JSON."""
 
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-
         payload = [
             record.model_dump(mode="json")
             for record in records
         ]
 
-        self.path.write_text(
-            json.dumps(payload, indent=2),
-            encoding="utf-8",
-        )
+        _write_json_atomic(self.path, payload)

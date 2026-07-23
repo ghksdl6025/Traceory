@@ -160,6 +160,6 @@ def _good_payload(tmp_path):
         "runtime_events": [{"activity": "MCP tool called", "evidence_type": "event_log"}],
         "exported_files": {
             "csv": str(csv_path),
-            "pm4py_frequency_png": str(png_path),
+            "process_model_frequency_png": str(png_path),
         },
     }

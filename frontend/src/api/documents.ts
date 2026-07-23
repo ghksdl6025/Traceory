@@ -6,6 +6,8 @@ export type DocumentRecord = {
   filename: string;
   size_bytes: number;
   created_at: string;
+  document_type: string;
+  text_char_count: number | null;
 };
 
 export async function listDocuments(logId: string): Promise<DocumentRecord[]> {

@@ -21,7 +21,7 @@
       ],
       "file_exists": [
         "exported_files.csv",
-        "exported_files.pm4py_frequency_png"
+        "exported_files.process_model_frequency_png"
       ],
       "activity_exists": [
         "MCP tool called"
@@ -46,7 +46,7 @@
       ],
       "file_exists": [
         "exported_files.csv",
-        "exported_files.pm4py_frequency_png"
+        "exported_files.process_model_frequency_png"
       ],
       "no_web_evidence_as_event_log": true
     }

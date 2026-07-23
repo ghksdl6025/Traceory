@@ -14,7 +14,7 @@ from process_app.schemas.api_process_map import (
 from process_app.services.log_profile_service import (
     _detect_mapping,
     _apply_case_filter_context,
-    _read_csv,
+    _read_event_log,
 )
 from process_app.services.analysis_cache import AnalysisCache
 from process_app.services.log_service import LogService
@@ -48,7 +48,7 @@ class ProcessMapService:
         cached = self.cache.get(log, "process_map", cache_parameters, ProcessMapResponse)
         if cached is not None:
             return cached
-        df = _read_csv(Path(log.stored_path))
+        df = _read_event_log(Path(log.stored_path))
         mapping = log.column_mapping or _detect_mapping(list(df.columns))
         warnings = _mapping_warnings(df, mapping)
         if df.empty:
@@ -88,10 +88,9 @@ class ProcessMapService:
             )
             return self.cache.set(log, "process_map", cache_parameters, result)
 
-        discovered_dfg = _discover_directly_follows(work, mapping)
         starts, ends = _case_boundaries(work, mapping)
         nodes, _, _, case_count = _nodes(work, mapping, starts=starts, ends=ends)
-        edges = _edges(work, mapping, timestamp_ok, discovered_dfg)
+        edges = _edges(work, mapping, timestamp_ok)
         nodes = sorted(nodes, key=lambda node: (-node.count, node.label))[:max_nodes]
         allowed = {node.id for node in nodes}
         edges = [
@@ -185,59 +184,46 @@ def _edges(
     df: pd.DataFrame,
     mapping: LogColumnMapping,
     timestamp_ok: bool,
-    discovered_dfg: dict[tuple[str, str], int],
 ) -> list[ProcessMapEdge]:
     case_col = mapping.case_id_column
     activity_col = mapping.activity_column
-    rows = []
-    for case_id, case_df in df.groupby(case_col, sort=False):
-        events = case_df.to_dict(orient="records")
-        for current, nxt in zip(events, events[1:]):
-            waiting = None
-            if timestamp_ok and pd.notna(current.get("_ts")) and pd.notna(nxt.get("_ts")):
-                waiting = (nxt["_ts"] - current["_ts"]).total_seconds()
-            rows.append({
-                "case_id": case_id,
-                "source": current[activity_col],
-                "target": nxt[activity_col],
-                "waiting_seconds": waiting,
-            })
-    if not rows and not discovered_dfg:
+    transitions = df[[case_col, activity_col, "_ts"]].copy()
+    grouped = transitions.groupby(case_col, sort=False)
+    transitions["target"] = grouped[activity_col].shift(-1)
+    transitions["_next_ts"] = grouped["_ts"].shift(-1)
+    transitions = transitions.dropna(subset=["target"])
+    if transitions.empty:
         return []
 
-    manual_edges = {}
-    edges = []
-    if rows:
-        edge_df = pd.DataFrame(rows)
-        for (source, target), group in edge_df.groupby(["source", "target"], sort=False):
-            waits = group["waiting_seconds"].dropna()
-            manual_edges[(str(source), str(target))] = {
-                "case_count": int(group["case_id"].nunique()),
-                "avg_waiting_seconds": float(waits.mean()) if not waits.empty else None,
-                "median_waiting_seconds": float(waits.median()) if not waits.empty else None,
-            }
-
-    for (source, target), count in discovered_dfg.items():
-        metrics = manual_edges.get((str(source), str(target)), {})
-        edges.append(ProcessMapEdge(
+    transitions["source"] = transitions[activity_col].astype(str)
+    transitions["target"] = transitions["target"].astype(str)
+    transitions["waiting_seconds"] = (
+        (transitions["_next_ts"] - transitions["_ts"]).dt.total_seconds()
+        if timestamp_ok
+        else float("nan")
+    )
+    summary = transitions.groupby(["source", "target"], sort=False).agg(
+        count=(case_col, "size"),
+        case_count=(case_col, "nunique"),
+        avg_waiting_seconds=("waiting_seconds", "mean"),
+        median_waiting_seconds=("waiting_seconds", "median"),
+    )
+    return [
+        ProcessMapEdge(
             source=str(source),
             target=str(target),
-            count=int(count),
-            case_count=int(metrics.get("case_count", 0)),
-            avg_waiting_seconds=metrics.get("avg_waiting_seconds"),
-            median_waiting_seconds=metrics.get("median_waiting_seconds"),
-        ))
-    return edges
-
-
-def _discover_directly_follows(
-    df: pd.DataFrame,
-    mapping: LogColumnMapping,
-) -> dict[tuple[str, str], int]:
-    grouped = df.groupby(mapping.case_id_column, sort=False)[mapping.activity_column]
-    dfg: dict[tuple[str, str], int] = {}
-    for _case_id, activities in grouped:
-        sequence = list(activities.astype(str))
-        for source, target in zip(sequence, sequence[1:]):
-            dfg[(source, target)] = dfg.get((source, target), 0) + 1
-    return dfg
+            count=int(row["count"]),
+            case_count=int(row["case_count"]),
+            avg_waiting_seconds=(
+                float(row["avg_waiting_seconds"])
+                if pd.notna(row["avg_waiting_seconds"])
+                else None
+            ),
+            median_waiting_seconds=(
+                float(row["median_waiting_seconds"])
+                if pd.notna(row["median_waiting_seconds"])
+                else None
+            ),
+        )
+        for (source, target), row in summary.iterrows()
+    ]

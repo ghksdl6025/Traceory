@@ -13,8 +13,8 @@ import numpy as np
 from openai import OpenAI
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_POLICY_PATH = PROJECT_ROOT / "data" / "process_policy.md"
-DEFAULT_INDEX_PATH = PROJECT_ROOT / "data" / "process_policy_vector_index.json"
+DEFAULT_POLICY_PATH = PROJECT_ROOT / "resources" / "process_policy.md"
+DEFAULT_INDEX_PATH = PROJECT_ROOT / "data" / "analysis_cache" / "process_policy_vector_index.json"
 
 EMBEDDING_MODEL = "text-embedding-3-small"
 
@@ -239,6 +239,18 @@ def retrieve_policy_chunks(
     """Retrieve the top matching policy chunks for a user query."""
     if not query.strip():
         return []
+
+    query_cache_path = (
+        index_path.with_name("corpus_query_cache.json")
+        if index_path.name == "corpus_index.json"
+        else None
+    )
+    cache_key = hashlib.sha256(
+        f"{EMBEDDING_MODEL}\0{top_k}\0{query.strip().casefold()}".encode("utf-8")
+    ).hexdigest()
+    query_cache = _load_query_cache(query_cache_path)
+    if cache_key in query_cache:
+        return query_cache[cache_key]
     
     indexed = build_policy_vector_index(
         policy_path=policy_path,
@@ -273,4 +285,31 @@ def retrieve_policy_chunks(
                 "metadata": item.chunk.metadata,
             }
         )
+    if query_cache_path is not None:
+        query_cache[cache_key] = results
+        _write_query_cache(query_cache_path, query_cache)
     return results
+
+
+def _load_query_cache(path: Path | None) -> dict[str, list[dict[str, Any]]]:
+    if path is None or not path.exists():
+        return {}
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        return payload if isinstance(payload, dict) else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def _write_query_cache(
+    path: Path,
+    payload: dict[str, list[dict[str, Any]]],
+) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    trimmed = dict(list(payload.items())[-100:])
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(
+        json.dumps(trimmed, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    temporary.replace(path)

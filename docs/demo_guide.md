@@ -30,8 +30,7 @@ On Windows, use `npm.cmd run dev` if PowerShell blocks `npm` scripts. If port
 ### Walkthrough
 
 1. Open the URL printed by Vite.
-2. Import one of `data/sample_log.csv`, `data/sample_log2.csv`, or
-   `data/sample_log3.csv`.
+2. Import either `data/sample_log2.csv` or `data/sample_log3.csv`.
 3. Review and confirm the detected case, activity, timestamp, and optional
    resource columns.
 4. Inspect the process map, statistics, and case filters.
@@ -76,7 +75,7 @@ Merge and visualize exported runtime traces:
 
 ```bash
 python scripts/export_runtime_event_log.py
-python scripts/visualize_runtime_event_log_pm4py.py
+python scripts/visualize_runtime_event_log.py
 ```
 
 Run the default golden evaluation:

@@ -71,7 +71,7 @@ def make_action_answer(
     )
 
 
-def test_governance_corrects_approval_sla_overstatement():
+def test_governance_does_not_rewrite_domain_findings():
     answer = make_answer().model_copy(
         update={
             "summary": (
@@ -89,9 +89,7 @@ def test_governance_corrects_approval_sla_overstatement():
 
     corrected = enforce_governance_and_consistency(answer)
 
-    assert corrected.summary.startswith("No, the approval step itself does not exceed")
-    assert "19.0h" in corrected.summary
-    assert "24h approval target" in corrected.summary
+    assert corrected.summary == answer.summary
 
 
 @pytest.mark.asyncio
@@ -569,6 +567,13 @@ async def test_runtime_reject_path_generates_no_custom_code(monkeypatch, tmp_pat
 @pytest.mark.asyncio
 async def test_runtime_approve_registers_and_executes_custom_function(monkeypatch, tmp_path: Path):
     proposal_store_path = tmp_path / "proposals.json"
+    event_log_path = tmp_path / "event_log.csv"
+    event_log_path.write_text(
+        "case_id,activity,timestamp\n"
+        "1,Review,2025-01-01T09:00:00\n"
+        "1,Review,2025-01-01T10:00:00\n",
+        encoding="utf-8",
+    )
     stored = ToolProposalStore(proposal_store_path).submit_proposal(
         make_backend_proposed_analysis_tool_spec(),
         build_process_analysis_tool_registry(),
@@ -610,6 +615,7 @@ async def test_runtime_approve_registers_and_executes_custom_function(monkeypatc
         allow_custom_function_generation=True,
         custom_function_generation_decision="approve",
         custom_function_artifact_root=tmp_path / "custom_functions",
+        event_log_path=event_log_path,
     )
 
     activities = [event.activity for event in result.runtime_events]

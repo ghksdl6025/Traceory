@@ -23,8 +23,19 @@ export type LogUploadResponse = {
   process_context?: {
     summary: string;
     suggested_kpis?: string[];
+    suggested_kpi_definitions?: SuggestedKpiDefinition[];
     suggested_case_filters?: SuggestedCaseFilter[];
   } | null;
+};
+
+export type SuggestedKpiDefinition = {
+  label: string;
+  calculation: "case_share" | "average_case_duration" | "average_time_between";
+  include_activities: string[];
+  match: "any" | "all";
+  from_activity?: string | null;
+  to_activity?: string | null;
+  description?: string;
 };
 
 export type LogValidationIssue = {
@@ -158,6 +169,7 @@ export type SuggestedCaseFilter = {
   group: string;
   description: string;
   include_terms: string[];
+  match?: "any" | "all";
 };
 
 export type CaseDetailResponse = CaseSummary & {

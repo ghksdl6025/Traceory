@@ -21,13 +21,17 @@ class AppSettings(BaseModel):
     artifacts_dir: Path = Path("data/artifacts")
     conversations_dir: Path = Path("data/conversations")
     documents_dir: Path = Path("data/documents")
+    document_text_cache_dir: Path = Path("data/document_text_cache")
     web_evidence_cache_dir: Path = Path("data/web_evidence_cache")
     web_evidence_cache_ttl_seconds: int = int(os.getenv("PROCESS_APP_WEB_CACHE_TTL_SECONDS", "86400"))
     app_settings_path: Path = Path("data/app_settings.json")
     proposal_store_path: Path = Path("data/runs/process_intelligence_tool_proposals.json")
     max_upload_size_mb: int = int(os.getenv("PROCESS_APP_MAX_UPLOAD_SIZE_MB", "50"))
     allowed_upload_extensions: list[str] = Field(
-        default_factory=lambda: _csv_env("PROCESS_APP_ALLOWED_UPLOAD_EXTENSIONS", [".csv"])
+        default_factory=lambda: _csv_env(
+            "PROCESS_APP_ALLOWED_UPLOAD_EXTENSIONS",
+            [".csv", ".xlsx"],
+        )
     )
     cors_allow_origins: list[str] = Field(
         default_factory=lambda: _csv_env(

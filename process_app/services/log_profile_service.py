@@ -3,7 +3,6 @@ import re
 from typing import Any
 
 import pandas as pd
-from pandas.errors import EmptyDataError, ParserError
 
 from process_app.schemas.api_log_profile import (
     LogColumnMapping,
@@ -25,9 +24,10 @@ from process_app.schemas.api_cases import (
     VariantComparisonSide,
     VariantSummary,
 )
-from process_app.schemas.api_logs import SuggestedCaseFilter
+from process_app.schemas.api_logs import SuggestedCaseFilter, SuggestedKpiDefinition
 from process_app.services.analysis_cache import AnalysisCache
 from process_app.services.log_service import LogService
+from tools.event_log_io import read_event_log
 
 
 CASE_CANDIDATES = ["case_id", "case:concept:name", "Case ID", "case", "id"]
@@ -46,7 +46,7 @@ class LogProfileService:
         if log is None:
             return None
         limit = max(1, min(limit, 100))
-        df = _read_csv(Path(log.stored_path))
+        df = _read_event_log(Path(log.stored_path))
         return LogPreviewResponse(
             log_id=log_id,
             columns=list(df.columns),
@@ -64,12 +64,14 @@ class LogProfileService:
         if cached is not None:
             return cached
 
-        df = _read_csv(Path(log.stored_path))
+        df = _read_event_log(Path(log.stored_path))
         mapping = log.column_mapping or _detect_mapping(list(df.columns))
         issues = _validate(df, mapping)
         valid = not any(issue.severity == "error" for issue in issues)
-        suggested_kpis = log.process_context.suggested_kpis if log.process_context else []
-        stats = _profile_stats(df, mapping, suggested_kpis) if valid else {}
+        kpi_definitions = (
+            log.process_context.suggested_kpi_definitions if log.process_context else []
+        )
+        stats = _profile_stats(df, mapping, kpi_definitions) if valid else {}
 
         result = LogProfileResponse(
             log_id=log_id,
@@ -107,7 +109,7 @@ class LogProfileService:
         cached = self.cache.get(log, "cases", cache_parameters, CaseListResponse)
         if cached is not None:
             return cached
-        df = _read_csv(Path(log.stored_path))
+        df = _read_event_log(Path(log.stored_path))
         mapping = log.column_mapping or _detect_mapping(list(df.columns))
         work = _case_work(df, mapping)
         summaries = _case_summaries(work, mapping)
@@ -133,7 +135,7 @@ class LogProfileService:
         log = self.log_service.get_log(log_id)
         if log is None:
             return None
-        df = _read_csv(Path(log.stored_path))
+        df = _read_event_log(Path(log.stored_path))
         mapping = log.column_mapping or _detect_mapping(list(df.columns))
         work = _case_work(df, mapping)
         case_df = work[work[mapping.case_id_column].astype(str) == case_id]
@@ -172,7 +174,7 @@ class LogProfileService:
         cached = self.cache.get(log, "variants", cache_parameters, VariantListResponse)
         if cached is not None:
             return cached
-        df = _read_csv(Path(log.stored_path))
+        df = _read_event_log(Path(log.stored_path))
         mapping = log.column_mapping or _detect_mapping(list(df.columns))
         work = _case_work(df, mapping)
         if filter_context:
@@ -199,7 +201,7 @@ class LogProfileService:
         log = self.log_service.get_log(log_id)
         if log is None:
             return None
-        df = _read_csv(Path(log.stored_path))
+        df = _read_event_log(Path(log.stored_path))
         mapping = log.column_mapping or _detect_mapping(list(df.columns))
         work = _case_work(df, mapping)
         suggested_filters = log.process_context.suggested_case_filters if log.process_context else []
@@ -215,7 +217,7 @@ class LogProfileService:
         log = self.log_service.get_log(log_id)
         if log is None:
             return None
-        df = _read_csv(Path(log.stored_path))
+        df = _read_event_log(Path(log.stored_path))
         mapping = log.column_mapping or _detect_mapping(list(df.columns))
         work = _case_work(df, mapping)
         summaries = _case_summaries(work, mapping)
@@ -291,7 +293,7 @@ class LogProfileService:
         log = self.log_service.get_log(log_id)
         if log is None:
             return None
-        df = _read_csv(Path(log.stored_path))
+        df = _read_event_log(Path(log.stored_path))
         mapping = log.column_mapping or _detect_mapping(list(df.columns))
         summaries = _case_summaries(_case_work(df, mapping), mapping)
         left_cases = [case for case in summaries if case.variant == left_variant]
@@ -322,17 +324,17 @@ class LogProfileService:
         )
 
 
-def _read_csv(path: Path) -> pd.DataFrame:
+def _read_event_log(path: Path) -> pd.DataFrame:
     try:
-        return pd.read_csv(path, on_bad_lines="error")
+        return read_event_log(path)
     except UnicodeDecodeError as exc:
-        raise ValueError("Could not decode CSV as UTF-8.") from exc
-    except EmptyDataError as exc:
-        raise ValueError("CSV file is empty or has no columns.") from exc
-    except ParserError as exc:
-        raise ValueError(f"Malformed CSV: {exc}") from exc
+        raise ValueError("Could not decode event log as UTF-8.") from exc
+    except pd.errors.EmptyDataError as exc:
+        raise ValueError("Event-log file is empty or has no columns.") from exc
+    except pd.errors.ParserError as exc:
+        raise ValueError(f"Malformed event log: {exc}") from exc
     except Exception as exc:
-        raise ValueError(f"Could not parse CSV: {exc}") from exc
+        raise ValueError(f"Could not parse event log: {exc}") from exc
 
 
 def _detect_mapping(columns: list[str]) -> LogColumnMapping:
@@ -392,7 +394,7 @@ def _validate(df: pd.DataFrame, mapping: LogColumnMapping) -> list[LogValidation
 def _profile_stats(
     df: pd.DataFrame,
     mapping: LogColumnMapping,
-    suggested_kpis: list[str] | None = None,
+    kpi_definitions: list[SuggestedKpiDefinition] | None = None,
 ) -> dict[str, Any]:
     case_col = mapping.case_id_column
     activity_col = mapping.activity_column
@@ -407,7 +409,8 @@ def _profile_stats(
     ends = grouped[activity_col].last().value_counts().head(10)
     variants = grouped[activity_col].apply(lambda values: " -> ".join(map(str, values))).value_counts().head(10)
     durations = (grouped["_ts"].max() - grouped["_ts"].min()).dt.total_seconds()
-    bottlenecks = _transition_waits(work, case_col, activity_col)
+    transitions = _direct_transitions(work, case_col, activity_col)
+    bottlenecks = _transition_waits(transitions)
     cases = _case_summaries(work, mapping)
 
     return {
@@ -425,7 +428,7 @@ def _profile_stats(
         "average_case_duration_seconds": float(durations.mean()) if not durations.empty else None,
         "median_case_duration_seconds": float(durations.median()) if not durations.empty else None,
         "simple_bottleneck_candidates": bottlenecks,
-        "domain_kpis": _domain_kpis(suggested_kpis or [], cases, bottlenecks, durations),
+        "domain_kpis": _domain_kpis(kpi_definitions or [], cases, transitions),
     }
 
 
@@ -433,146 +436,108 @@ def _counts(series) -> list[dict[str, Any]]:
     return [{"name": str(key), "count": int(value)} for key, value in series.items()]
 
 
-def _transition_waits(df: pd.DataFrame, case_col: str, activity_col: str) -> list[dict[str, Any]]:
-    rows = []
-    for _case_id, case_df in df.groupby(case_col):
-        events = case_df.sort_values("_ts").to_dict(orient="records")
-        for current, nxt in zip(events, events[1:]):
-            rows.append({
-                "transition": f"{current[activity_col]} -> {nxt[activity_col]}",
-                "waiting_seconds": (nxt["_ts"] - current["_ts"]).total_seconds(),
-            })
-    if not rows:
-        return []
-    waits = pd.DataFrame(rows)
-    result = waits.groupby("transition")["waiting_seconds"].mean().sort_values(ascending=False).head(10)
-    return [{"transition": key, "average_waiting_seconds": float(value)} for key, value in result.items()]
+def _direct_transitions(df: pd.DataFrame, case_col: str, activity_col: str) -> pd.DataFrame:
+    transitions = df[[case_col, activity_col, "_ts"]].copy()
+    grouped = transitions.groupby(case_col, sort=False)
+    transitions["target"] = grouped[activity_col].shift(-1)
+    transitions["_next_ts"] = grouped["_ts"].shift(-1)
+    transitions = transitions.dropna(subset=["target"])
+    transitions["source"] = transitions[activity_col].astype(str)
+    transitions["target"] = transitions["target"].astype(str)
+    transitions["waiting_seconds"] = (
+        transitions["_next_ts"] - transitions["_ts"]
+    ).dt.total_seconds()
+    return transitions[[case_col, "source", "target", "waiting_seconds"]]
 
+
+def _transition_waits(transitions: pd.DataFrame) -> list[dict[str, Any]]:
+    waits = transitions.dropna(subset=["waiting_seconds"])
+    if waits.empty:
+        return []
+    result = (
+        waits.groupby(["source", "target"])["waiting_seconds"]
+        .mean()
+        .sort_values(ascending=False)
+        .head(10)
+    )
+    return [
+        {"transition": f"{source} -> {target}", "average_waiting_seconds": float(value)}
+        for (source, target), value in result.items()
+    ]
 
 def _domain_kpis(
-    suggested_kpis: list[str],
+    definitions: list[SuggestedKpiDefinition],
     cases: list[CaseSummary],
-    bottlenecks: list[dict[str, Any]],
-    durations: pd.Series,
+    transitions: pd.DataFrame,
 ) -> list[dict[str, str]]:
-    total_cases = len(cases)
-    if not total_cases:
+    if not cases:
         return []
 
     result: list[dict[str, str]] = []
-    for label in suggested_kpis:
-        key = label.lower()
-        before = len(result)
-        if "approval rate" in key:
-            count = _count_cases(cases, includes=["approve", "approved"], excludes=["reject", "rejected"])
-            result.append(_percent_kpi(label, count, total_cases, "Approved cases divided by total cases."))
-        elif "rework" in key or "return-to-applicant" in key:
-            count = _count_cases(cases, includes=["return", "updated", "rework"])
-            result.append(_percent_kpi(label, count, total_cases, "Cases whose path contains return/update/rework-like activity names."))
-        elif "risk" in key and "waiting" in key:
-            risk_wait = next(
-                (row for row in bottlenecks if "risk" in str(row.get("transition", "")).lower()),
-                None,
+    for definition in definitions:
+        if definition.calculation == "case_share":
+            count = sum(_case_matches(case, definition) for case in cases)
+            result.append({
+                "label": definition.label,
+                "value": f"{count / len(cases) * 100:.1f}%",
+                "reference": (
+                    f"{count:,} of {len(cases):,} cases matched the registered "
+                    f"activity rule ({definition.match})."
+                ),
+                "source": "backend_registered_operator",
+            })
+        elif definition.calculation == "average_case_duration":
+            durations = [
+                case.duration_seconds
+                for case in cases
+                if case.duration_seconds is not None and _case_matches(case, definition)
+            ]
+            if durations:
+                result.append({
+                    "label": definition.label,
+                    "value": _format_duration(sum(durations) / len(durations)),
+                    "reference": f"Average elapsed duration across {len(durations):,} matching cases.",
+                    "source": "backend_registered_operator",
+                })
+        elif definition.calculation == "average_time_between":
+            waits = _average_direct_wait(
+                transitions,
+                definition.from_activity,
+                definition.to_activity,
             )
-            if risk_wait:
+            if waits is not None:
                 result.append({
-                    "label": label,
-                    "value": _format_duration(float(risk_wait["average_waiting_seconds"])),
-                    "reference": f"Average waiting time from bottleneck candidate '{risk_wait['transition']}'.",
-                    "source": "backend",
+                    "label": definition.label,
+                    "value": _format_duration(waits),
+                    "reference": (
+                        f"Average direct waiting time from '{definition.from_activity}' "
+                        f"to '{definition.to_activity}'."
+                    ),
+                    "source": "backend_registered_operator",
                 })
-        elif any(term in key for term in ["cycle time", "order-to-ship", "invoice-to-payment"]):
-            if not durations.empty:
-                result.append({
-                    "label": label,
-                    "value": _format_duration(float(durations.mean())),
-                    "reference": "Average case duration from the uploaded event log.",
-                    "source": "backend",
-                })
-        if len(result) == before:
-            kpi = _temporary_domain_kpi(label, cases, durations)
-            if kpi is not None:
-                result.append(kpi)
     return result
 
 
-def _temporary_domain_kpi(
-    label: str,
-    cases: list[CaseSummary],
-    durations: pd.Series,
-) -> dict[str, str] | None:
-    key = label.lower()
-    terms = _kpi_terms(key)
-    matched = [
-        case for case in cases
-        if terms and any(term in case.variant.lower() for term in terms)
-    ]
-    if any(term in key for term in ["rate", "share", "percent", "percentage", "handoff"]):
-        count = len(matched)
-        return {
-            "label": label,
-            "value": f"{(count / len(cases) * 100):.1f}%",
-            "reference": f"Temporary KPI function: cases matching {terms or ['no terms']} divided by total cases. {count:,} of {len(cases):,} cases matched.",
-            "source": "temporary_function",
-        }
-
-    if "time" in key or "duration" in key:
-        matched_durations = [
-            case.duration_seconds for case in matched
-            if case.duration_seconds is not None
-        ]
-        if matched_durations:
-            return {
-                "label": label,
-                "value": _format_duration(sum(matched_durations) / len(matched_durations)),
-                "reference": f"Temporary KPI function: average case duration for cases matching {terms}.",
-                "source": "temporary_function",
-            }
-        if not durations.empty:
-            return {
-                "label": label,
-                "value": _format_duration(float(durations.mean())),
-                "reference": "Temporary KPI function: average case duration; no label-specific matching cases found.",
-                "source": "temporary_function",
-            }
-
-    return None
+def _case_matches(case: CaseSummary, definition: SuggestedKpiDefinition) -> bool:
+    terms = {term.casefold() for term in definition.include_activities if term.strip()}
+    if not terms:
+        return True
+    activities = {item.strip().casefold() for item in case.variant.split(" -> ")}
+    return terms <= activities if definition.match == "all" else bool(terms & activities)
 
 
-def _kpi_terms(label: str) -> list[str]:
-    stopwords = {
-        "rate", "cycle", "time", "duration", "average", "avg", "case", "cases",
-        "to", "from", "of", "the", "and", "or", "kpi", "handoff",
-    }
-    return [
-        token
-        for token in re.findall(r"[a-z0-9]+", label)
-        if len(token) > 2 and token not in stopwords
-    ]
-
-
-def _count_cases(
-    cases: list[CaseSummary],
-    includes: list[str],
-    excludes: list[str] | None = None,
-) -> int:
-    excluded = excludes or []
-    count = 0
-    for case in cases:
-        text = case.variant.lower()
-        if any(term in text for term in includes) and not any(term in text for term in excluded):
-            count += 1
-    return count
-
-
-def _percent_kpi(label: str, count: int, total: int, reference: str) -> dict[str, str]:
-    return {
-        "label": label,
-        "value": f"{(count / total * 100):.1f}%",
-        "reference": f"{reference} {count:,} of {total:,} cases matched.",
-        "source": "backend",
-    }
-
+def _average_direct_wait(
+    transitions: pd.DataFrame,
+    from_activity: str | None,
+    to_activity: str | None,
+) -> float | None:
+    if not from_activity or not to_activity:
+        return None
+    matches = transitions[
+        transitions["source"].str.casefold().eq(from_activity.casefold())
+        & transitions["target"].str.casefold().eq(to_activity.casefold())
+    ]["waiting_seconds"].dropna()
+    return float(matches.mean()) if not matches.empty else None
 
 def _format_duration(seconds: float) -> str:
     if seconds < 172800:
@@ -601,12 +566,29 @@ def _case_work(df: pd.DataFrame, mapping: LogColumnMapping) -> pd.DataFrame:
 
 
 def _case_summaries(work: pd.DataFrame, mapping: LogColumnMapping) -> list[CaseSummary]:
+    grouped = work.groupby(mapping.case_id_column, sort=False)
+    rows = grouped.agg(
+        event_count=(mapping.activity_column, "size"),
+        start=("_ts", "min"),
+        end=("_ts", "max"),
+        variant=(mapping.activity_column, lambda values: " -> ".join(map(str, values))),
+    )
     summaries = [
-        _case_summary(str(case_id), case_df, mapping)
-        for case_id, case_df in work.groupby(mapping.case_id_column, sort=False)
+        CaseSummary(
+            case_id=str(case_id),
+            event_count=int(row.event_count),
+            start_timestamp=_iso_or_none(row.start),
+            end_timestamp=_iso_or_none(row.end),
+            duration_seconds=(
+                float((row.end - row.start).total_seconds())
+                if pd.notna(row.start) and pd.notna(row.end)
+                else None
+            ),
+            variant=str(row.variant),
+        )
+        for case_id, row in rows.iterrows()
     ]
     return sorted(summaries, key=lambda item: item.case_id)
-
 
 def _case_summary(case_id: str, case_df: pd.DataFrame, mapping: LogColumnMapping) -> CaseSummary:
     activities = [str(value) for value in case_df[mapping.activity_column].tolist()]
@@ -629,11 +611,6 @@ def _case_filter_options(
 ) -> list[CaseFilterOption]:
     filters = [
         _filter_option("all", "All cases", "Overview", "No case-level filter.", cases, "process_mining_default"),
-        _filter_option("outcome_approved", "Approved", "Outcome", "Cases whose path contains approval but not rejection.", cases, "agent_suggestion"),
-        _filter_option("outcome_rejected", "Rejected", "Outcome", "Cases whose path contains rejection.", cases, "agent_suggestion"),
-        _filter_option("rework_return", "Returned / reworked", "Rework", "Cases with return, update, or rework-like steps.", cases, "agent_suggestion"),
-        _filter_option("path_risk", "Risk assessment", "Path contains", "Cases that include risk assessment steps.", cases, "agent_suggestion"),
-        _filter_option("path_credit", "Credit check", "Path contains", "Cases that include credit check steps.", cases, "agent_suggestion"),
         _filter_option("performance_slow", "Slow cases", "Performance", "Cases in the slowest 20% by elapsed case duration.", cases, "process_mining_default"),
         _filter_option("behavior_many_events", "Many events", "Behavior", "Cases in the highest 20% by number of events.", cases, "process_mining_default"),
     ]
@@ -684,8 +661,17 @@ def _filter_cases(
             suggested = (suggested_filters or [])[int(key.removeprefix("ai_"))]
         except (IndexError, ValueError):
             return []
-        terms = [term.lower() for term in suggested.include_terms if term.strip()]
-        return [case for case in cases if terms and any(term in case.variant.lower() for term in terms)]
+        terms = {term.casefold() for term in suggested.include_terms if term.strip()}
+        return [
+            case
+            for case in cases
+            if terms
+            and (
+                terms <= {item.strip().casefold() for item in case.variant.split(" -> ")}
+                if suggested.match == "all"
+                else bool(terms & {item.strip().casefold() for item in case.variant.split(" -> ")})
+            )
+        ]
     if key == "performance_slow":
         durations = sorted(
             (case.duration_seconds for case in cases if case.duration_seconds is not None),
@@ -698,18 +684,7 @@ def _filter_cases(
         threshold = counts[max(0, min(len(counts) - 1, len(counts) // 5))] if counts else None
         return [case for case in cases if threshold is not None and case.event_count >= threshold]
 
-    def text(case: CaseSummary) -> str:
-        return case.variant.lower()
-
-    checks = {
-        "outcome_approved": lambda case: "approve" in text(case) and "reject" not in text(case),
-        "outcome_rejected": lambda case: "reject" in text(case),
-        "rework_return": lambda case: any(term in text(case) for term in ["return", "updated", "rework"]),
-        "path_risk": lambda case: "risk" in text(case),
-        "path_credit": lambda case: "credit" in text(case),
-    }
-    check = checks.get(key)
-    return [case for case in cases if check and check(case)]
+    return []
 
 
 def _apply_case_filter_context(

@@ -1,10 +1,11 @@
 """Agents used by the main process improvement flow and supervisor tools."""
 
-from agents import Agent, AgentOutputSchema, ModelSettings
+from agents import Agent, AgentOutputSchema
 
 
 from pi_schemas.multi_agent import (
     ActionProposal,
+    AnalysisPlanningResult,
     MultiAgentDiagnosisAnswer,
     PolicyRetrievalResult,
     ProcessAnalysisResult,
@@ -12,15 +13,20 @@ from pi_schemas.multi_agent import (
 )
 from tool_registry.custom_function_schemas import GeneratedCustomFunction
 
-ROLE_MODEL_SETTINGS = {
-    "process_analysis": ModelSettings(temperature=0.0),
-    "policy_rag": ModelSettings(temperature=0.0),
-    "action_planner": ModelSettings(temperature=0.3),
-    "compliance_risk": ModelSettings(temperature=0.0),
-    "supervisor": ModelSettings(temperature=0.1),
-    "final_answer": ModelSettings(temperature=0.2),
-    "custom_function": ModelSettings(temperature=0.0),
-}
+
+analysis_planner_agent = Agent(
+    name="Head Process Analysis Planner",
+    instructions=(
+        "Create the initial evidence-collection plan for a process intelligence question. "
+        "Use only tool names and JSON arguments from the registered_tool_catalog in the input. "
+        "Choose the smallest set of tools that can answer the question. "
+        "Use event-log tools for claims about the uploaded log and retrieve_process_policy only "
+        "for internal documents. Do not treat external web evidence as an MCP process tool. "
+        "Do not calculate metrics, answer the question, invent tools, or execute actions. "
+        "Return only the structured AnalysisPlanningResult."
+    ),
+    output_type=AgentOutputSchema(AnalysisPlanningResult, strict_json_schema=False),
+)
 
 process_analysis_agent = Agent(
     name = "process Analyst Agent",
@@ -38,9 +44,8 @@ process_analysis_agent = Agent(
         "log overview questions such as what the log is about. "
         "If a new read-only process-analysis function would be useful, set status to "
         "'needs_new_tool', fill tool_gap, and include a proposed_tool_draft. "
-        "Use needs_new_tool for requests such as detecting rework loops, repeated "
-        "activities per case, repeated approval loops, or repeated activities before "
-        "shipment when the currently provided tools/evidence cannot perform that analysis. "
+        "Use needs_new_tool only when the registered tools and collected evidence cannot "
+        "perform the requested process analysis. "
         "The proposed tool must be read-only, require event-log evidence, and must not "
         "execute business actions, modify source logs, or register itself. "
         "Do not invent an algorithm from intuition. For every proposed tool, fill "
@@ -53,7 +58,6 @@ process_analysis_agent = Agent(
         "Return only the structured ProcessAnalysisResult."
     ),
     output_type=ProcessAnalysisResult,
-    model_settings=ROLE_MODEL_SETTINGS["process_analysis"],
 )
 
 policy_rag_agent = Agent(
@@ -64,8 +68,8 @@ policy_rag_agent = Agent(
         "Do not calculate event-log metrics. "
         "Do not propose operational actions. "
         "Use internal documentation for internal rules, SOPs, SLAs, and policy facts only. "
-        "If the user asks for external, current, industry, benchmark, market, supplier, "
-        "carrier, logistics, warehouse-fulfillment, or general common-cause evidence, "
+        "If the user asks for external, current, industry, benchmark, market, or general "
+        "common-cause evidence, "
         "do not answer from internal documents alone. "
         "Set status to 'needs_web_evidence' and fill web_evidence_request with "
         "needs_web_evidence=true, a clear search_objective, why internal evidence is "
@@ -74,7 +78,6 @@ policy_rag_agent = Agent(
         "Return only the structured PolicyRetrievalResult."
     ),
     output_type=PolicyRetrievalResult,
-    model_settings=ROLE_MODEL_SETTINGS["policy_rag"],
 )
 
 action_planner_agent = Agent(
@@ -87,8 +90,8 @@ action_planner_agent = Agent(
         "If the user asks whether a follow-up action can be triggered, prefer proposing "
         "'create_follow_up_task' unless the evidence is insufficient or the risk is high. "
 
-        "For shipment-delay questions, the preferred target_object is 'shipment' or "
-        "'delayed_shipment_cases'. Do not use the execution trace id as the business target object. "
+        "Choose a target_object only when the supplied evidence identifies one. "
+        "Do not use the execution trace id as the business target object. "
 
         "Use 'open_manual_review' only when the user did not ask for an operational follow-up "
         "or when the evidence is too insufficient to identify a target. "
@@ -101,7 +104,6 @@ action_planner_agent = Agent(
         "Return only the structured ActionProposal."
     ),
     output_type=ActionProposal,
-    model_settings=ROLE_MODEL_SETTINGS["action_planner"],
 )
 
 
@@ -115,9 +117,9 @@ compliance_risk_agent = Agent(
         "contains personal identifiers, customer names, addresses, emails, phone numbers, "
         "or tracking information linked to a person. "
 
-        "For order-level or shipment-level operational data, set customer_or_order_data_exposed "
-        "to true, and require permission, human approval, and audit logging when an operational "
-        "follow-up action is proposed. "
+        "Set customer_or_order_data_exposed only when the supplied evidence identifies "
+        "customer-level or business-object-level operational data. Require permission, human "
+        "approval, and audit logging when an operational follow-up action has side effects. "
         "Distinguish read-only analysis from simulation-only action and from real business "
         "action. Flag external side effects and require approval for customer-impacting or "
         "operational actions. "
@@ -125,7 +127,6 @@ compliance_risk_agent = Agent(
         "Return only the structured RiskAssessment."
     ),
     output_type=RiskAssessment,
-    model_settings=ROLE_MODEL_SETTINGS["compliance_risk"],
 )
 
 supervisor_agent = Agent(
@@ -143,7 +144,7 @@ supervisor_agent = Agent(
 
         "Do not use execution_trace_id as the target object of an operational action. "
         "The trace id is only for auditability. The target object should be a business object "
-        "such as shipment, order, invoice, case, or delayed_shipment_cases. "
+        "identified in the supplied evidence. "
 
         "If the user asks to trigger an action, do not claim it has been executed. "
         "Instead, summarize the proposed action and whether approval is required. "
@@ -164,7 +165,7 @@ supervisor_agent = Agent(
         "Preserve process and policy findings already collected, but keep web evidence separate "
         "from process and policy evidence. "
         "Do not claim internal process evidence proves external, current, industry, market, "
-        "supplier, carrier, logistics, warehouse-fulfillment, or general common causes. "
+        "industry, market, or general common causes. "
         "If a specialist returns structured output, preserve the relevant specialist result "
         "in specialist_outputs. "
 
@@ -208,8 +209,7 @@ supervisor_agent = Agent(
             )
         ),
     ],
-    output_type=MultiAgentDiagnosisAnswer,
-    model_settings=ROLE_MODEL_SETTINGS["supervisor"],
+    output_type=AgentOutputSchema(MultiAgentDiagnosisAnswer, strict_json_schema=False),
 )
 
 final_answer_agent = Agent(
@@ -256,13 +256,10 @@ final_answer_agent = Agent(
         "such as: 'No event-log root-cause analysis was provided in this step.' Do not leave "
         "the distinction implicit. "
 
-        "When recommending the next check, connect it to both the internal policy and the "
-        "external_web evidence, for example checking warehouse handoff, inventory availability, "
-        "carrier pickup, customs/documentation status, or address data only as hypotheses to "
-        "verify against event-log or operational data."
+        "When recommending the next check, connect it to the supplied internal and external "
+        "evidence and label hypotheses that still require event-log or operational verification."
     ),
-    output_type=MultiAgentDiagnosisAnswer,
-    model_settings=ROLE_MODEL_SETTINGS["final_answer"],
+    output_type=AgentOutputSchema(MultiAgentDiagnosisAnswer, strict_json_schema=False),
 )
 
 custom_function_implementation_agent = Agent(
@@ -284,7 +281,6 @@ custom_function_implementation_agent = Agent(
         "registration or execution; you only produce candidate code and tests."
     ),
     output_type=AgentOutputSchema(GeneratedCustomFunction, strict_json_schema=False),
-    model_settings=ROLE_MODEL_SETTINGS["custom_function"],
 )
 
 
@@ -308,3 +304,9 @@ def build_supervisor_agent(model: str | None = None) -> Agent:
         for agent, name, description in specialists
     ]
     return agent_for_model(supervisor_agent, model).clone(tools=tools)
+
+
+def build_analysis_planner_agent(model: str | None = None) -> Agent:
+    """Build the head planner for the selected model."""
+
+    return agent_for_model(analysis_planner_agent, model)

@@ -147,12 +147,12 @@ Runtime export can write:
 - `runtime_events.jsonl`
 - `runtime_events.csv`
 - `activity_summary.csv`
-- PM4Py frequency, performance, and variant visualizations
+- Frequency, performance, and variant visualizations
 - optional Mermaid and HTML diagnostics
 
 Artifacts are generated under `logs/` and ignored by git. Merge runtime cases
 with `scripts/export_runtime_event_log.py` and visualize them with
-`scripts/visualize_runtime_event_log_pm4py.py`.
+`scripts/visualize_runtime_event_log.py`.
 
 ## Canonical Entrypoints
 

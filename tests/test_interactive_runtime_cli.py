@@ -7,7 +7,7 @@ import pytest
 import orchestration.process_intelligence_runtime as runtime
 import scripts.export_runtime_event_log as export_cli
 import scripts.interactive_process_intelligence_runtime as cli
-import scripts.visualize_runtime_event_log_pm4py as visualize_cli
+import scripts.visualize_runtime_event_log as visualize_cli
 from orchestration.process_intelligence_runtime import (
     ApprovalDecisionPrompt,
     CustomFunctionGenerationDecisionPrompt,
@@ -149,11 +149,11 @@ def test_export_runtime_event_log_help_exits_without_export(monkeypatch, capsys)
 
 
 def test_visualize_runtime_event_log_help_exits_without_visualization(monkeypatch, capsys):
-    monkeypatch.setattr(sys, "argv", ["visualize_runtime_event_log_pm4py.py", "--help"])
+    monkeypatch.setattr(sys, "argv", ["visualize_runtime_event_log.py", "--help"])
     monkeypatch.setattr(visualize_cli, "analyze_event_log_summary", lambda _path: pytest.fail("visualization ran"))
 
     with pytest.raises(SystemExit) as exc:
         visualize_cli.main()
 
     assert exc.value.code == 0
-    assert "Create PM4Py runtime event-log visualizations" in capsys.readouterr().out
+    assert "Create runtime event-log DFG visualizations" in capsys.readouterr().out

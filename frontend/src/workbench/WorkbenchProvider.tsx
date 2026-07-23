@@ -46,7 +46,7 @@ type WorkbenchContextValue = {
   activeLog: LogUploadResponse | null;
   uploadStatus: LoadStatus;
   uploadError: string;
-  uploadCsv: (file: File) => Promise<void>;
+  uploadEventLog: (file: File) => Promise<void>;
   recentLogs: LogUploadResponse[];
   recentLogsStatus: LoadStatus;
   recentLogsError: string;
@@ -224,7 +224,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     activeLogIdRef.current = activeLog?.log_id ?? null;
   }, [activeLog?.log_id]);
 
-  async function uploadCsv(file: File) {
+  async function uploadEventLog(file: File) {
     setUploadStatus("loading");
     setUploadError("");
     setPreview(null);
@@ -333,7 +333,6 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
         await Promise.all([
           loadProfile(log.log_id),
           loadCases(log.log_id, 0, { preset: "all" }),
-          loadProcessMap(log.log_id, processMapMetric, { preset: "all" }),
         ]);
         setProcessContextStatus("loaded");
       } catch (error) {
@@ -371,7 +370,6 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
       await Promise.all([
         loadProfile(log.log_id),
         loadCases(log.log_id, 0, { preset: "all" }),
-        loadProcessMap(log.log_id, processMapMetric, { preset: "all" }),
       ]);
       setProcessContextStatus("loaded");
     } catch (error) {
@@ -641,7 +639,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
       activeLog,
       uploadStatus,
       uploadError,
-      uploadCsv,
+      uploadEventLog,
       recentLogs,
       recentLogsStatus,
       recentLogsError,
