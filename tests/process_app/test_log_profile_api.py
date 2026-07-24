@@ -260,12 +260,18 @@ def test_process_context_inference_uses_llm_result(tmp_path, monkeypatch):
 
 
 def test_process_context_prompt_requests_four_kpis_and_filters():
-    prompt = _build_prompt(filename="sample.csv", columns=["case", "activity"], activities=["A (2)"])
+    prompt = _build_prompt(
+        filename="sample.csv",
+        columns=["case", "activity"],
+        activities=["A (2)"],
+        language="German",
+    )
 
     assert "at least 4 suggested_kpis" in prompt
     assert "at least 4 suggested_case_filters" in prompt
     assert "supported calculation" in prompt
     assert "exact activity labels" in prompt
+    assert "user-facing JSON values in German" in prompt
 
 
 def test_profile_and_process_map_are_cached_by_uploaded_content(tmp_path, monkeypatch):

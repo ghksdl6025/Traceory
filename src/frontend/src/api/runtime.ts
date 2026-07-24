@@ -1,4 +1,5 @@
 import { apiFetch } from "./client";
+import { getAppLocale } from "../locale";
 import type { CaseFilterContext, RuntimeQueryResponse } from "../types/api";
 
 export function submitRuntimeQuery(
@@ -18,6 +19,7 @@ export function submitRuntimeQuery(
       filter_context: filterContext,
       options: {
         use_web_evidence: true,
+        response_language: getAppLocale() === "de" ? "German" : "English",
       },
     }),
   });

@@ -90,6 +90,7 @@ class RuntimeService:
                 conversation_id=request.conversation_id,
                 uploaded_log=uploaded_log,
                 filter_context=request.filter_context,
+                response_language=request.options.get("response_language"),
             )
             analysis_context = _analysis_context(
                 conversation_id=request.conversation_id,
@@ -180,6 +181,7 @@ def _question_with_context(
     conversation_id: str | None,
     uploaded_log: Any,
     filter_context: Any | None = None,
+    response_language: str | None = None,
 ) -> str:
     recent_messages = ConversationService().recent(conversation_id, limit=8) if conversation_id else []
     recent_turns = [
@@ -202,6 +204,8 @@ def _question_with_context(
     active_filter = filter_context.model_dump(exclude_none=True) if filter_context else {}
     if active_filter and active_filter != {"preset": "all"}:
         context.append(f"Active case filter: {active_filter}")
+    if response_language in {"English", "German"}:
+        context.append(f"Respond in {response_language}.")
     context.append(f"Current question: {question}")
     return "\n".join(context)
 

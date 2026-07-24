@@ -26,7 +26,13 @@ class ProcessContextService:
         self.settings_service = settings_service or AppSettingsService()
         self.client = client
 
-    def infer(self, log_id: str, *, force: bool = False) -> LogUploadResponse | None:
+    def infer(
+        self,
+        log_id: str,
+        *,
+        force: bool = False,
+        language: str = "English",
+    ) -> LogUploadResponse | None:
         log = self.log_service.get_log(log_id)
         if log is None:
             return None
@@ -42,6 +48,7 @@ class ProcessContextService:
             filename=log.original_filename,
             columns=log.columns,
             activities=_top_activities(log),
+            language="German" if language == "German" else "English",
         )
         client = self.client or OpenAI(api_key=api_key)
         response = client.responses.create(
@@ -91,7 +98,13 @@ def _top_activities(log: LogUploadResponse) -> list[str]:
     return [f"{label} ({count})" for label, count in counts.most_common(30)]
 
 
-def _build_prompt(*, filename: str, columns: list[str], activities: list[str]) -> str:
+def _build_prompt(
+    *,
+    filename: str,
+    columns: list[str],
+    activities: list[str],
+    language: str = "English",
+) -> str:
     return (
         "You are a process mining analyst. Infer what business process an uploaded event log likely represents.\n"
         "Use only the filename, column names, and activity labels below. If uncertain, say so.\n\n"
@@ -114,6 +127,7 @@ def _build_prompt(*, filename: str, columns: list[str], activities: list[str]) -
         "case_share, average_case_duration, or average_time_between. Use only exact activity labels present above. "
         "For average_time_between provide from_activity and to_activity. "
         "Suggested case filters must use exact activity labels present in the log."
+        f"\nWrite all user-facing JSON values in {language}."
     )
 
 

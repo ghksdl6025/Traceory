@@ -1,4 +1,5 @@
 import { apiFetch } from "./client";
+import { getAppLocale } from "../locale";
 import type {
   LogColumnMapping,
   CaseFilterContext,
@@ -45,8 +46,11 @@ export function saveProcessContext(
 }
 
 export function inferProcessContext(logId: string, force = false): Promise<LogUploadResponse> {
-  const query = force ? "?force=true" : "";
-  return apiFetch<LogUploadResponse>(`/api/logs/${logId}/infer-process-context${query}`, {
+  const params = new URLSearchParams({
+    language: getAppLocale() === "de" ? "German" : "English",
+  });
+  if (force) params.set("force", "true");
+  return apiFetch<LogUploadResponse>(`/api/logs/${logId}/infer-process-context?${params}`, {
     method: "POST",
   });
 }

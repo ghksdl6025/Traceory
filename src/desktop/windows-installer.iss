@@ -1,5 +1,5 @@
 #define AppName "Agentic Process Analyst"
-#define AppVersion "0.5.3"
+#define AppVersion "0.6.0"
 #define AppExeName "AgenticProcessAnalyst.exe"
 
 [Setup]

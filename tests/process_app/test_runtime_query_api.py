@@ -52,7 +52,11 @@ def test_runtime_query_api_uses_runtime_service(tmp_path, monkeypatch):
 
     response = client.post(
         "/api/runtime/query",
-        json={"log_id": upload["log_id"], "question": "is approval slow?"},
+        json={
+            "log_id": upload["log_id"],
+            "question": "is approval slow?",
+            "options": {"response_language": "German"},
+        },
     )
 
     assert response.status_code == 200
@@ -62,6 +66,7 @@ def test_runtime_query_api_uses_runtime_service(tmp_path, monkeypatch):
     assert payload["runtime_status"] == "answered_without_followup"
     assert payload["answer"] == "Approval is within SLA."
     assert runtime_calls["event_log_path"] == (tmp_path / upload["stored_path"]).resolve()
+    assert "Respond in German." in runtime_calls["user_input"]
 
     run_response = client.get(f"/api/runs/{payload['run_id']}")
     assert run_response.status_code == 200

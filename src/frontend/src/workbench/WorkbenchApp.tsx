@@ -43,6 +43,7 @@ import { artifactRows, formatBytes } from "../adapters/artifactAdapter";
 import { adaptProcessMap, type WorkbenchFlowNode, type WorkbenchMapEdgeData } from "../adapters/processMapAdapter";
 import { adaptProfile, formatSeconds } from "../adapters/profileAdapter";
 import { runStatusLabel } from "../adapters/runAdapter";
+import { getAppLocale, localeTag, setAppLocale, tr, type AppLocale } from "../locale";
 import type {
   CaseFilterContext,
   CaseFilterMetadataResponse,
@@ -58,12 +59,22 @@ import { OnboardingGuide } from "./OnboardingGuide";
 import { useWorkbench } from "./WorkbenchProvider";
 import { type ScreenId } from "./workbenchTypes";
 
-const primaryScreens: Array<[ScreenId, string]> = [
-  ["import", "Import"],
-  ["map", "Overview"],
-  ["agent", "Agent"],
-  ["cases", "Cases"],
-];
+const primaryScreens: ScreenId[] = ["import", "map", "agent", "cases"];
+
+function screenName(screen: ScreenId): string {
+  const labels: Partial<Record<ScreenId, [string, string]>> = {
+    import: ["Import", "Import"],
+    map: ["Overview", "Übersicht"],
+    statistics: ["Overview", "Übersicht"],
+    agent: ["Agent", "Agent"],
+    cases: ["Cases", "Fälle"],
+    logs: ["History", "Verlauf"],
+    settings: ["Settings", "Einstellungen"],
+    artifacts: ["Run files", "Analysedateien"],
+  };
+  const [english, german] = labels[screen] ?? ["Traceory", "Traceory"];
+  return tr(english, german);
+}
 
 const nodeTypes = {
   processActivity: ProcessActivityNode,
@@ -78,9 +89,8 @@ const ONBOARDING_STORAGE_KEY = "agentic-process-analyst:onboarding-complete";
 
 export function WorkbenchApp() {
   const { screen, setScreen, imported, phase, activeLog, activeRun } = useWorkbench();
-  const screenLabel = screen === "map" || screen === "statistics" ? "Overview" :
-    primaryScreens.find(([id]) => id === screen)?.[1] ??
-    (screen === "logs" ? "History" : screen === "settings" ? "Settings" : "Run files");
+  const [locale, setLocale] = useState<AppLocale>(getAppLocale);
+  const screenLabel = screenName(screen);
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [healthError, setHealthError] = useState(false);
   const [showOnboarding, setShowOnboarding] = useState(
@@ -90,6 +100,11 @@ export function WorkbenchApp() {
   function finishOnboarding() {
     window.localStorage.setItem(ONBOARDING_STORAGE_KEY, "true");
     setShowOnboarding(false);
+  }
+
+  function changeLocale(nextLocale: AppLocale) {
+    setAppLocale(nextLocale);
+    setLocale(nextLocale);
   }
 
   function refreshHealth() {
@@ -109,7 +124,7 @@ export function WorkbenchApp() {
     <div className="workbench-shell">
       <aside className="nav-rail">
         <img className="brand-mark" src="/traceory-icon.svg" alt="Traceory" title="Traceory" />
-        {primaryScreens.map(([id, label]) => (
+        {primaryScreens.map((id) => (
           <button
             className={screen === id || (id === "map" && screen === "statistics") ? "nav-item active" : "nav-item"}
             disabled={!imported && id !== "import"}
@@ -117,7 +132,7 @@ export function WorkbenchApp() {
             onClick={() => setScreen(id)}
             type="button"
           >
-            {label}
+            {screenName(id)}
           </button>
         ))}
       </aside>
@@ -127,23 +142,30 @@ export function WorkbenchApp() {
           <div>
             <p className="eyebrow">{screenLabel}</p>
             <h1>Agentic Process Analyst</h1>
-            <p>{activeLog?.original_filename ?? "Upload a CSV or XLSX event log to begin"}</p>
+            <p>{activeLog?.original_filename ?? tr("Upload a CSV or XLSX event log to begin", "Laden Sie zum Start ein CSV- oder XLSX-Event-Log hoch")}</p>
           </div>
           <div className="status-row">
             <StatusPill
               tone={healthError ? "danger" : "success"}
-              label={healthError ? "System offline" : "System online"}
+              label={healthError ? tr("System offline", "System offline") : tr("System online", "System online")}
             />
             <StatusPill
               tone={health?.ai_configured ? "success" : "warning"}
-              label={health?.ai_configured ? `AI ready: ${health.ai_model}` : "AI key not set"}
+              label={health?.ai_configured ? `${tr("AI ready", "KI bereit")}: ${health.ai_model}` : tr("AI key not set", "KI-Schlüssel fehlt")}
             />
             {(phase === "queued" || phase === "running") && (
-              <StatusPill tone="info" label="Analyzing" />
+              <StatusPill tone="info" label={tr("Analyzing", "Analyse läuft")} />
             )}
-            {activeRun?.approval_id && <span className="pill warning">Approval needed</span>}
-            <button className="ghost icon-button" onClick={() => setScreen("logs")} type="button">History</button>
-            <button className="ghost icon-button" onClick={() => setScreen("settings")} type="button" aria-label="Settings">Settings</button>
+            {activeRun?.approval_id && <span className="pill warning">{tr("Approval needed", "Freigabe erforderlich")}</span>}
+            <label className="language-select">
+              <span className="sr-only">{tr("Language", "Sprache")}</span>
+              <select aria-label={tr("Language", "Sprache")} onChange={(event) => changeLocale(event.target.value as AppLocale)} value={locale}>
+                <option value="en">EN</option>
+                <option value="de">DE</option>
+              </select>
+            </label>
+            <button className="ghost icon-button" onClick={() => setScreen("logs")} type="button">{tr("History", "Verlauf")}</button>
+            <button className="ghost icon-button" onClick={() => setScreen("settings")} type="button" aria-label={tr("Settings", "Einstellungen")}>{tr("Settings", "Einstellungen")}</button>
           </div>
         </header>
 
@@ -195,7 +217,7 @@ function SettingsScreen({
   }, []);
 
   async function saveSettings() {
-    setStatus("Saving...");
+    setStatus(tr("Saving...", "Wird gespeichert..."));
     try {
       const next = await updateAppSettings({
         openai_api_key: apiKey || undefined,
@@ -205,19 +227,19 @@ function SettingsScreen({
       setModel(next.openai_model);
       setApiKey("");
       await onSaved();
-      setStatus("Settings saved.");
+      setStatus(tr("Settings saved.", "Einstellungen gespeichert."));
     } catch (error) {
       setStatus(readUiError(error));
     }
   }
 
   async function clearKey() {
-    setStatus("Clearing key...");
+    setStatus(tr("Clearing key...", "Schlüssel wird gelöscht..."));
     try {
       const next = await updateAppSettings({ clear_openai_api_key: true, openai_model: model });
       setSettings(next);
       await onSaved();
-      setStatus("API key cleared.");
+      setStatus(tr("API key cleared.", "API-Schlüssel gelöscht."));
     } catch (error) {
       setStatus(readUiError(error));
     }
@@ -225,24 +247,24 @@ function SettingsScreen({
 
   return (
     <section className="settings-layout">
-      <PageIntro title="Settings" description="Configure the AI provider used for web evidence and agent follow-up." />
+      <PageIntro title={tr("Settings", "Einstellungen")} description={tr("Configure the AI provider used for web evidence and agent follow-up.", "Konfigurieren Sie den KI-Anbieter für Webquellen und Agentenantworten.")} />
       <section className="panel settings-card">
-        <h3>AI provider</h3>
+        <h3>{tr("AI provider", "KI-Anbieter")}</h3>
         <p className="muted">
-          API keys are stored locally with Windows DPAPI encryption. The key is never shown after saving.
+          {tr("API keys are stored locally with Windows DPAPI encryption. The key is never shown after saving.", "API-Schlüssel werden lokal mit Windows DPAPI verschlüsselt. Nach dem Speichern wird der Schlüssel nicht mehr angezeigt.")}
         </p>
         <label>
-          OpenAI API key
+          {tr("OpenAI API key", "OpenAI API-Schlüssel")}
           <input
             autoComplete="off"
             onChange={(event) => setApiKey(event.target.value)}
-            placeholder={settings?.openai_api_key_configured ? "Key is saved. Enter a new key to replace it." : "sk-..."}
+            placeholder={settings?.openai_api_key_configured ? tr("Key is saved. Enter a new key to replace it.", "Schlüssel gespeichert. Zum Ersetzen neuen Schlüssel eingeben.") : "sk-..."}
             type="password"
             value={apiKey}
           />
         </label>
         <label>
-          Model
+          {tr("Model", "Modell")}
           <select onChange={(event) => setModel(event.target.value)} value={model}>
             {(settings?.openai_model_choices ?? [model]).map((choice) => (
               <option key={choice} value={choice}>{choice}</option>
@@ -250,20 +272,20 @@ function SettingsScreen({
           </select>
         </label>
         <div className="button-row">
-          <button onClick={saveSettings} type="button">Save settings</button>
-          <button className="ghost" disabled={!settings?.openai_api_key_configured} onClick={clearKey} type="button">Clear API key</button>
+          <button onClick={saveSettings} type="button">{tr("Save settings", "Einstellungen speichern")}</button>
+          <button className="ghost" disabled={!settings?.openai_api_key_configured} onClick={clearKey} type="button">{tr("Clear API key", "API-Schlüssel löschen")}</button>
         </div>
         <div className="settings-summary">
-          <Metric label="API key" value={settings?.openai_api_key_configured ? "Configured" : "Not set"} />
-          <Metric label="Encryption" value={settings?.encryption ?? "windows_dpapi"} />
-          <Metric label="Model" value={settings?.openai_model ?? model} />
+          <Metric label={tr("API key", "API-Schlüssel")} value={settings?.openai_api_key_configured ? tr("Configured", "Konfiguriert") : tr("Not set", "Nicht gesetzt")} />
+          <Metric label={tr("Encryption", "Verschlüsselung")} value={settings?.encryption ?? "windows_dpapi"} />
+          <Metric label={tr("Model", "Modell")} value={settings?.openai_model ?? model} />
         </div>
         {status && <p className="muted">{status}</p>}
       </section>
       <section className="panel settings-card">
-        <h3>Help & onboarding</h3>
-        <p className="muted">Review the short guide to importing a log and using optional AI features.</p>
-        <button className="ghost" onClick={onStartOnboarding} type="button">Replay guide</button>
+        <h3>{tr("Help & onboarding", "Hilfe & Einführung")}</h3>
+        <p className="muted">{tr("Review the short guide to importing a log and using optional AI features.", "Öffnen Sie die Kurzanleitung zum Log-Import und zu optionalen KI-Funktionen.")}</p>
+        <button className="ghost" onClick={onStartOnboarding} type="button">{tr("Replay guide", "Anleitung erneut anzeigen")}</button>
       </section>
       <StorageMaintenancePanel />
     </section>
@@ -287,23 +309,23 @@ function StorageMaintenancePanel() {
   }, []);
 
   async function clearCaches() {
-    setStatus("Clearing caches...");
+    setStatus(tr("Clearing caches...", "Caches werden gelöscht..."));
     await clearStorageCaches();
     await refresh();
-    setStatus("Caches cleared.");
+    setStatus(tr("Caches cleared.", "Caches gelöscht."));
   }
 
   async function clearRuntime() {
-    setStatus("Clearing runtime artifacts...");
+    setStatus(tr("Clearing runtime artifacts...", "Analysedateien werden gelöscht..."));
     await clearRuntimeArtifacts();
     await refresh();
-    setStatus("Runtime artifacts cleared. Uploaded logs and documents were kept.");
+    setStatus(tr("Runtime artifacts cleared. Uploaded logs and documents were kept.", "Analysedateien gelöscht. Hochgeladene Logs und Dokumente bleiben erhalten."));
   }
 
   return (
     <section className="panel settings-card">
-      <h3>Local storage</h3>
-      <p className="muted">Uploaded logs and documents are user data. Caches and run artifacts can be safely rebuilt.</p>
+      <h3>{tr("Local storage", "Lokaler Speicher")}</h3>
+      <p className="muted">{tr("Uploaded logs and documents are user data. Caches and run artifacts can be safely rebuilt.", "Hochgeladene Logs und Dokumente sind Nutzerdaten. Caches und Analysedateien können neu erstellt werden.")}</p>
       <div className="storage-area-list">
         {areas.map((area) => (
           <div key={area.name} className="storage-area-row">
@@ -314,8 +336,8 @@ function StorageMaintenancePanel() {
         ))}
       </div>
       <div className="button-row">
-        <button className="ghost" onClick={() => void clearCaches()} type="button">Clear caches</button>
-        <button className="ghost" onClick={() => void clearRuntime()} type="button">Clear run artifacts</button>
+        <button className="ghost" onClick={() => void clearCaches()} type="button">{tr("Clear caches", "Caches löschen")}</button>
+        <button className="ghost" onClick={() => void clearRuntime()} type="button">{tr("Clear run artifacts", "Analysedateien löschen")}</button>
       </div>
       {status && <p className="muted">{status}</p>}
     </section>
@@ -404,14 +426,14 @@ function ImportScreen() {
   return (
     <section className="import-screen">
       <div className="hero-copy">
-        <h2>Upload an event log</h2>
-        <p>Start with a local CSV or XLSX file. The backend profiles the log and prepares the process map, cases, and variants.</p>
+        <h2>{tr("Upload an event log", "Event Log hochladen")}</h2>
+        <p>{tr("Start with a local CSV or XLSX file. The backend profiles the log and prepares the process map, cases, and variants.", "Beginnen Sie mit einer lokalen CSV- oder XLSX-Datei. Traceory erstellt daraus Prozesskarte, Fälle und Varianten.")}</p>
       </div>
 
-      <div className="import-step-dots" aria-label="Import steps">
+      <div className="import-step-dots" aria-label={tr("Import steps", "Importschritte")}>
         {[1, 2, 3].map((step) => (
           <button
-            aria-label={`Go to import step ${step}`}
+            aria-label={tr(`Go to import step ${step}`, `Zu Importschritt ${step}`)}
             className={activeImportStep === step ? "active" : ""}
             key={step}
             onClick={() => scrollImportStep(step)}
@@ -423,15 +445,15 @@ function ImportScreen() {
       <div className="import-step-track" onScroll={syncImportStep} ref={stepTrackRef}>
         <section className="import-step">
           <section className="panel upload-panel">
-            <p className="eyebrow">Step 1</p>
-            <h3>Choose a CSV or XLSX file</h3>
+            <p className="eyebrow">{tr("Step 1", "Schritt 1")}</p>
+            <h3>{tr("Choose a CSV or XLSX file", "CSV- oder XLSX-Datei auswählen")}</h3>
             <label
               className="drop-target"
               onDragOver={(event) => event.preventDefault()}
               onDrop={acceptDroppedFile}
             >
-              <strong>{file ? file.name : "Drop CSV or XLSX here"}</strong>
-              <span>{file ? "Ready to upload" : "or click to browse your computer"}</span>
+              <strong>{file ? file.name : tr("Drop CSV or XLSX here", "CSV oder XLSX hier ablegen")}</strong>
+              <span>{file ? tr("Ready to upload", "Bereit zum Hochladen") : tr("or click to browse your computer", "oder klicken, um eine Datei auszuwählen")}</span>
               <input
                 accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                 disabled={uploading}
@@ -440,7 +462,7 @@ function ImportScreen() {
               />
             </label>
             <button disabled={!file || uploading} onClick={submitUpload} type="button">
-              {uploading ? "Uploading..." : "Upload and profile"}
+              {uploading ? tr("Uploading...", "Wird hochgeladen...") : tr("Upload and profile", "Hochladen und analysieren")}
             </button>
             {uploadError && <ErrorMessage message={uploadError} />}
           </section>
@@ -448,20 +470,20 @@ function ImportScreen() {
 
         <section className="import-step">
           <section className="panel">
-            <p className="eyebrow">Step 2</p>
-            <h3>Review detected structure</h3>
+            <p className="eyebrow">{tr("Step 2", "Schritt 2")}</p>
+            <h3>{tr("Review detected structure", "Erkannte Struktur prüfen")}</h3>
             {activeLog ? (
               <div className="summary-list">
                 <span>{activeLog.original_filename}</span>
-                <strong>{activeLog.row_count ?? "Unknown"} rows</strong>
-                <span>{activeLog.columns.length} columns</span>
-                <span>Log id {activeLog.log_id}</span>
+                <strong>{activeLog.row_count ?? tr("Unknown", "Unbekannt")} {tr("rows", "Zeilen")}</strong>
+                <span>{activeLog.columns.length} {tr("columns", "Spalten")}</span>
+                <span>Log-ID {activeLog.log_id}</span>
               </div>
             ) : (
-              <p className="muted">Upload or open an event log to see detected columns and preview rows.</p>
+              <p className="muted">{tr("Upload or open an event log to see detected columns and preview rows.", "Laden oder öffnen Sie ein Event Log, um erkannte Spalten und eine Vorschau zu sehen.")}</p>
             )}
           </section>
-          {previewStatus === "loading" && <section className="panel">Loading preview...</section>}
+          {previewStatus === "loading" && <section className="panel">{tr("Loading preview...", "Vorschau wird geladen...")}</section>}
           {previewError && <ErrorMessage message={previewError} />}
           {preview && <PreviewTable columns={preview.columns} rows={preview.rows} />}
         </section>
@@ -472,37 +494,37 @@ function ImportScreen() {
             <>
               <section className="panel mapping-panel" ref={mappingRef}>
                 <div>
-                  <p className="eyebrow">Step 3</p>
-                  <h3>Confirm event-log columns</h3>
+                  <p className="eyebrow">{tr("Step 3", "Schritt 3")}</p>
+                  <h3>{tr("Confirm event-log columns", "Event-Log-Spalten bestätigen")}</h3>
                   <p className="muted">
-                    Before the app builds a process map, confirm which columns mean case, activity, and time.
+                    {tr("Before the app builds a process map, confirm which columns mean case, activity, and time.", "Bestätigen Sie vor der Erstellung der Prozesskarte die Spalten für Fall, Aktivität und Zeit.")}
                   </p>
                 </div>
                 <div className="mapping-grid">
                   <MappingSelect
                     columns={previewColumns}
-                    label="Case ID"
+                    label={tr("Case ID", "Fall-ID")}
                     required
                     value={mapping.case_id_column}
                     onChange={(value) => setMappingColumn("case_id_column", value)}
                   />
                   <MappingSelect
                     columns={previewColumns}
-                    label="Activity"
+                    label={tr("Activity", "Aktivität")}
                     required
                     value={mapping.activity_column}
                     onChange={(value) => setMappingColumn("activity_column", value)}
                   />
                   <MappingSelect
                     columns={previewColumns}
-                    label="Timestamp"
+                    label={tr("Timestamp", "Zeitstempel")}
                     required
                     value={mapping.timestamp_column}
                     onChange={(value) => setMappingColumn("timestamp_column", value)}
                   />
                   <MappingSelect
                     columns={previewColumns}
-                    label="Resource"
+                    label={tr("Resource", "Ressource")}
                     value={mapping.resource_column}
                     onChange={(value) => setMappingColumn("resource_column", value)}
                   />
@@ -512,30 +534,30 @@ function ImportScreen() {
                   onClick={() => void confirmColumnMapping(mapping)}
                   type="button"
                 >
-                  {savingMapping ? "Opening map..." : "Confirm mapping and build workbench"}
+                  {savingMapping ? tr("Opening map...", "Karte wird geöffnet...") : tr("Confirm mapping and build workbench", "Zuordnung bestätigen und Arbeitsbereich erstellen")}
                 </button>
               </section>
               <Table
-                title="Detected columns"
-                columns={["Column", "Detected role"]}
+                title={tr("Detected columns", "Erkannte Spalten")}
+                columns={[tr("Column", "Spalte"), tr("Detected role", "Erkannte Rolle")]}
                 rows={activeLog.columns.map((column) => [column, roleForUploadColumn(column, activeLog, mapping)])}
               />
               {profile && (
                 <section className="panel">
-                  <h3>Validation</h3>
+                  <h3>{tr("Validation", "Validierung")}</h3>
                   {profile.validation_issues.length ? (
                     <ul>{profile.validation_issues.map((issue) => <li key={issue.code + issue.message}>{issue.severity}: {issue.message}</li>)}</ul>
                   ) : (
-                    <p className="muted">No validation issues reported.</p>
+                    <p className="muted">{tr("No validation issues reported.", "Keine Validierungsprobleme gefunden.")}</p>
                   )}
                 </section>
               )}
             </>
           ) : (
             <section className="panel">
-              <p className="eyebrow">Step 3</p>
-              <h3>Confirm event-log columns</h3>
-              <p className="muted">Upload or open a saved log first.</p>
+              <p className="eyebrow">{tr("Step 3", "Schritt 3")}</p>
+              <h3>{tr("Confirm event-log columns", "Event-Log-Spalten bestätigen")}</h3>
+              <p className="muted">{tr("Upload or open a saved log first.", "Laden oder öffnen Sie zuerst ein gespeichertes Log.")}</p>
             </section>
           )}
         </div>
@@ -557,14 +579,14 @@ function LogsScreen() {
   const groupedLogs = groupLogsByFilename(recentLogs);
 
   async function deleteGroup(group: LogGroup) {
-    if (!window.confirm(`Delete ${group.logs.length} saved upload(s) for ${group.filename}?`)) return;
+    if (!window.confirm(tr(`Delete ${group.logs.length} saved upload(s) for ${group.filename}?`, `${group.logs.length} gespeicherte Upload(s) für ${group.filename} löschen?`))) return;
     for (const log of group.logs) await deleteUploadedLog(log.log_id);
     await loadRecentLogs();
   }
 
   async function deleteAllLogs() {
     if (!recentLogs.length) return;
-    if (!window.confirm(`Delete all ${recentLogs.length} saved upload(s)?`)) return;
+    if (!window.confirm(tr(`Delete all ${recentLogs.length} saved upload(s)?`, `Alle ${recentLogs.length} gespeicherten Uploads löschen?`))) return;
     for (const log of recentLogs) await deleteUploadedLog(log.log_id);
     await loadRecentLogs();
   }
@@ -573,21 +595,21 @@ function LogsScreen() {
     <section className="screen-grid">
       <section className="panel">
         <div className="table-heading">
-          <PageIntro title="Saved logs" description="Open an uploaded log without uploading it again." />
+          <PageIntro title={tr("Saved logs", "Gespeicherte Logs")} description={tr("Open an uploaded log without uploading it again.", "Öffnen Sie ein bereits hochgeladenes Log ohne erneuten Upload.")} />
           <div className="button-row">
-            <button className="ghost" onClick={() => void loadRecentLogs()} type="button">Refresh</button>
+            <button className="ghost" onClick={() => void loadRecentLogs()} type="button">{tr("Refresh", "Aktualisieren")}</button>
             <button
               className="ghost recent-log-delete"
               disabled={!recentLogs.length || recentLogsStatus === "loading"}
               onClick={() => void deleteAllLogs()}
               type="button"
             >
-              Delete all
+              {tr("Delete all", "Alle löschen")}
             </button>
           </div>
         </div>
       </section>
-      {recentLogsStatus === "loading" && <section className="panel">Loading saved logs...</section>}
+      {recentLogsStatus === "loading" && <section className="panel">{tr("Loading saved logs...", "Gespeicherte Logs werden geladen...")}</section>}
       {recentLogsError && <ErrorMessage message={recentLogsError} />}
       <section className="recent-log-list">
         {groupedLogs.map((group) => (
@@ -601,14 +623,14 @@ function LogsScreen() {
             </div>
             <span>{fourWordContext(group.latest)}</span>
             <small>{formatShortDateTime(group.latest.created_at)}</small>
-            <span className="muted">{group.latest.row_count ?? "Unknown"} rows / {group.latest.columns.length} columns</span>
+            <span className="muted">{group.latest.row_count ?? tr("Unknown", "Unbekannt")} {tr("rows", "Zeilen")} / {group.latest.columns.length} {tr("columns", "Spalten")}</span>
             <div className="button-row">
-              <button onClick={() => void openUploadedLog(group.latest.log_id)} type="button">Open latest</button>
-              <button className="ghost recent-log-delete" onClick={() => void deleteGroup(group)} type="button">Delete</button>
+              <button onClick={() => void openUploadedLog(group.latest.log_id)} type="button">{tr("Open latest", "Neueste öffnen")}</button>
+              <button className="ghost recent-log-delete" onClick={() => void deleteGroup(group)} type="button">{tr("Delete", "Löschen")}</button>
             </div>
             {group.logs.length > 1 && (
               <details className="saved-log-versions">
-                <summary>{group.logs.length} saved versions</summary>
+                <summary>{group.logs.length} {tr("saved versions", "gespeicherte Versionen")}</summary>
                 {group.logs.map((log) => (
                   <button key={log.log_id} className="ghost" onClick={() => void openUploadedLog(log.log_id)} type="button">
                     v{log.version ?? 1} 쨌 {formatShortDateTime(log.created_at)}
@@ -619,7 +641,7 @@ function LogsScreen() {
           </article>
         ))}
         {!groupedLogs.length && recentLogsStatus !== "loading" && (
-          <section className="panel"><p className="muted">No saved uploads yet.</p></section>
+          <section className="panel"><p className="muted">{tr("No saved uploads yet.", "Noch keine gespeicherten Uploads.")}</p></section>
         )}
       </section>
     </section>
@@ -687,14 +709,14 @@ function MapScreen() {
   return (
     <div className="map-layout">
       <section className="center-panel">
-        <PageIntro title="Overview" description="Understand the process flow, context, and core performance evidence." />
+        <PageIntro title={tr("Overview", "Übersicht")} description={tr("Understand the process flow, context, and core performance evidence.", "Verstehen Sie Prozessablauf, Kontext und zentrale Leistungskennzahlen.")} />
         <OverviewTabs active="map" onChange={setScreen} />
         {activeLog && (
           <section className="process-context-card">
             <div className="process-context-heading">
               <div>
-                <h3>Estimated process context</h3>
-                <p className="muted">Used as metadata for later agent questions and domain-specific KPI ideas.</p>
+                <h3>{tr("Estimated process context", "Geschätzter Prozesskontext")}</h3>
+                <p className="muted">{tr("Used as metadata for later agent questions and domain-specific KPI ideas.", "Wird als Kontext für spätere Agentenfragen und domänenspezifische KPI-Ideen verwendet.")}</p>
               </div>
               <div className="button-row">
                 <button
@@ -703,17 +725,17 @@ function MapScreen() {
                   onClick={() => void inferLogProcessContext()}
                   type="button"
                 >
-                  {processContextStatus === "loading" ? "Asking AI..." : "Ask AI"}
+                  {processContextStatus === "loading" ? tr("Asking AI...", "KI wird gefragt...") : tr("Ask AI", "KI fragen")}
                 </button>
                 <button className="ghost icon-button" onClick={() => setEditingProcessContext((value) => !value)} type="button">
-                  {"\u270E"} Edit
+                  {"\u270E"} {tr("Edit", "Bearbeiten")}
                 </button>
               </div>
             </div>
             {editingProcessContext ? (
               <>
                 <textarea
-                  aria-label="Process context"
+                  aria-label={tr("Process context", "Prozesskontext")}
                   onChange={(event) => setProcessContextDraft(event.target.value)}
                   value={processContextDraft}
                 />
@@ -726,26 +748,26 @@ function MapScreen() {
                     }}
                     type="button"
                   >
-                    {processContextStatus === "loading" ? "Saving..." : "Save context"}
+                    {processContextStatus === "loading" ? tr("Saving...", "Wird gespeichert...") : tr("Save context", "Kontext speichern")}
                   </button>
                   {processContextError && <span className="error-text">{processContextError}</span>}
                 </div>
               </>
             ) : loadingContext ? (
-              <LoadingPanel title="Asking AI..." text="Inspecting activity names and log metadata." />
+              <LoadingPanel title={tr("Asking AI...", "KI wird gefragt...")} text={tr("Inspecting activity names and log metadata.", "Aktivitätsnamen und Log-Metadaten werden geprüft.")} />
             ) : (
-              <p className="process-context-summary">{activeLog.process_context?.summary ?? "No process context yet."}</p>
+              <p className="process-context-summary">{activeLog.process_context?.summary ?? tr("No process context yet.", "Noch kein Prozesskontext vorhanden.")}</p>
             )}
             {processContextError && <span className="error-text">{processContextError}</span>}
           </section>
         )}
-        <div className="page-toolbar" aria-label="Process map controls">
+        <div className="page-toolbar" aria-label={tr("Process map controls", "Steuerung der Prozesskarte")}>
           <div className="segmented">
             <MetricToggle metric="frequency" active={processMapMetric} onSelect={setProcessMapMetric} />
             <MetricToggle metric="performance" active={processMapMetric} onSelect={setProcessMapMetric} />
           </div>
           <label className="inline-slider">
-            Variant paths <strong>{Math.min(topVariantPaths, maxVariantPaths)}</strong>
+            {tr("Variant paths", "Variantenpfade")} <strong>{Math.min(topVariantPaths, maxVariantPaths)}</strong>
             <input
               max={maxVariantPaths}
               min={1}
@@ -759,7 +781,7 @@ function MapScreen() {
         {processMapError && <ErrorMessage message={processMapError} onRetry={retryProcessMap} />}
 
         <div className="map-canvas">
-          {loadingMap && <MapLoadingOverlay label="Building process map..." />}
+          {loadingMap && <MapLoadingOverlay label={tr("Building process map...", "Prozesskarte wird erstellt...")} />}
           {uiMap.nodes.length ? (
             <ReactFlow
               edges={uiMap.flowEdges}
@@ -779,21 +801,21 @@ function MapScreen() {
               <Controls />
             </ReactFlow>
           ) : !loadingMap && (
-            <p className="empty-state">No process map data available.</p>
+            <p className="empty-state">{tr("No process map data available.", "Keine Prozesskartendaten verfügbar.")}</p>
           )}
         </div>
       </section>
       <aside className="right-panel inspector-panel">
-        <h2>Inspector</h2>
-        {loadingProfile ? <LoadingMetric label="Cases" /> : <Metric label="Cases" value={uiProfile?.caseCount ?? "Not available"} />}
-        {loadingProfile ? <LoadingMetric label="Events" /> : <Metric label="Events" value={uiProfile?.eventCount ?? "Not available"} />}
-        {loadingProfile ? <LoadingMetric label="Activities" /> : <Metric label="Activities" value={uiProfile?.activityCount ?? "Not available"} />}
-        {loadingMap ? <LoadingMetric label="Edges" /> : <Metric label="Edges" value={String(processMap?.summary.edge_count ?? 0)} />}
-        {loadingMap ? <LoadingMetric label="Start activities" /> : <Metric label="Start activities" value={String(processMap?.summary.start_activity_count ?? 0)} />}
-        {loadingMap ? <LoadingMetric label="End activities" /> : <Metric label="End activities" value={String(processMap?.summary.end_activity_count ?? 0)} />}
+        <h2>{tr("Inspector", "Details")}</h2>
+        {loadingProfile ? <LoadingMetric label={tr("Cases", "Fälle")} /> : <Metric label={tr("Cases", "Fälle")} value={uiProfile?.caseCount ?? tr("Not available", "Nicht verfügbar")} />}
+        {loadingProfile ? <LoadingMetric label={tr("Events", "Events")} /> : <Metric label={tr("Events", "Events")} value={uiProfile?.eventCount ?? tr("Not available", "Nicht verfügbar")} />}
+        {loadingProfile ? <LoadingMetric label={tr("Activities", "Aktivitäten")} /> : <Metric label={tr("Activities", "Aktivitäten")} value={uiProfile?.activityCount ?? tr("Not available", "Nicht verfügbar")} />}
+        {loadingMap ? <LoadingMetric label={tr("Edges", "Kanten")} /> : <Metric label={tr("Edges", "Kanten")} value={String(processMap?.summary.edge_count ?? 0)} />}
+        {loadingMap ? <LoadingMetric label={tr("Start activities", "Startaktivitäten")} /> : <Metric label={tr("Start activities", "Startaktivitäten")} value={String(processMap?.summary.start_activity_count ?? 0)} />}
+        {loadingMap ? <LoadingMetric label={tr("End activities", "Endaktivitäten")} /> : <Metric label={tr("End activities", "Endaktivitäten")} value={String(processMap?.summary.end_activity_count ?? 0)} />}
         {uiMap.warnings.length > 0 && (
           <section className="warning-panel">
-            <h3>Map warnings</h3>
+            <h3>{tr("Map warnings", "Hinweise zur Karte")}</h3>
             <ul>{uiMap.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>
           </section>
         )}
@@ -808,35 +830,35 @@ function StatisticsScreen() {
   const uiProfile = adaptProfile(profile, activeLog);
   const calculatedKpis = profile?.domain_kpis ?? [];
 
-  if (profileStatus === "loading") return <section className="panel">Loading statistics...</section>;
+  if (profileStatus === "loading") return <section className="panel">{tr("Loading statistics...", "Kennzahlen werden geladen...")}</section>;
   if (profileError) return <ErrorMessage message={profileError} onRetry={retryProfile} />;
-  if (!uiProfile) return <section className="panel">Upload an event log to view statistics.</section>;
+  if (!uiProfile) return <section className="panel">{tr("Upload an event log to view statistics.", "Laden Sie ein Event Log hoch, um Kennzahlen anzuzeigen.")}</section>;
 
   return (
     <div className="screen-grid">
       <div>
-        <PageIntro title="Overview" description="Review the core process measures and most common execution paths." />
+        <PageIntro title={tr("Overview", "Übersicht")} description={tr("Review the core process measures and most common execution paths.", "Prüfen Sie zentrale Prozesskennzahlen und die häufigsten Ablaufpfade.")} />
         <OverviewTabs active="statistics" onChange={setScreen} />
       </div>
       <section className="panel kpi-grid">
-        <Metric className="primary-kpi" label="Cases" value={uiProfile.caseCount} />
+        <Metric className="primary-kpi" label={tr("Cases", "Fälle")} value={uiProfile.caseCount} />
         <Metric className="primary-kpi" label="Events" value={uiProfile.eventCount} />
-        <Metric className="primary-kpi" label="Activities" value={uiProfile.activityCount} />
-        <Metric className="primary-kpi time-range-kpi" label="Time range" value={uiProfile.timeRange} />
-        <Metric className="primary-kpi" label="Avg duration" value={uiProfile.averageDuration} />
-        <Metric className="primary-kpi" label="Median duration" value={uiProfile.medianDuration} />
+        <Metric className="primary-kpi" label={tr("Activities", "Aktivitäten")} value={uiProfile.activityCount} />
+        <Metric className="primary-kpi time-range-kpi" label={tr("Time range", "Zeitraum")} value={uiProfile.timeRange} />
+        <Metric className="primary-kpi" label={tr("Avg duration", "Ø Dauer")} value={uiProfile.averageDuration} />
+        <Metric className="primary-kpi" label={tr("Median duration", "Median-Dauer")} value={uiProfile.medianDuration} />
       </section>
       {calculatedKpis.length > 0 && (
         <section className="panel domain-kpi-panel">
-          <h3>{"\u2605"} Agent-suggested domain KPIs</h3>
-          <p className="muted">Calculated when the current event log has enough matching evidence. Hover a card to see the calculation reference.</p>
+          <h3>{"\u2605"} {tr("Agent-suggested domain KPIs", "Vom Agenten vorgeschlagene Domänen-KPIs")}</h3>
+          <p className="muted">{tr("Calculated when the current event log has enough matching evidence. Hover a card to see the calculation reference.", "Werden berechnet, wenn das Event Log genügend passende Evidenz enthält. Bewegen Sie den Mauszeiger über eine Karte, um die Berechnungsgrundlage zu sehen.")}</p>
           <div className="domain-kpi-grid">
             {calculatedKpis.map((kpi) => (
               <article className="domain-kpi-card" key={kpi.label}>
                 <span>{"\u2605"} {kpi.label}</span>
                 <strong>{kpi.value}</strong>
                 <div className="domain-kpi-tooltip">
-                  <strong>Reference</strong>
+                  <strong>{tr("Reference", "Referenz")}</strong>
                   <p>{kpi.reference}</p>
                 </div>
               </article>
@@ -844,24 +866,24 @@ function StatisticsScreen() {
           </div>
         </section>
       )}
-      <Collapsible title="Top activities" open>
-        <Table title="" columns={["Activity", "Events"]} rows={uiProfile.topActivities.slice(0, 5)} />
+      <Collapsible title={tr("Top activities", "Häufigste Aktivitäten")} open>
+        <Table title="" columns={[tr("Activity", "Aktivität"), "Events"]} rows={uiProfile.topActivities.slice(0, 5)} />
       </Collapsible>
       {variantsError && <ErrorMessage message={variantsError} onRetry={retryVariants} />}
-      <Collapsible title="Variants">
+      <Collapsible title={tr("Variants", "Varianten")}>
         {variantsStatus === "loading" ? (
-          <section className="panel">Loading variants...</section>
+          <section className="panel">{tr("Loading variants...", "Varianten werden geladen...")}</section>
         ) : variants ? (
           <VariantTable variants={variants} limit={5} />
         ) : (
-          <Table title="" columns={["Sequence", "Cases"]} rows={uiProfile.topVariants.slice(0, 5)} />
+          <Table title="" columns={[tr("Sequence", "Sequenz"), tr("Cases", "Fälle")]} rows={uiProfile.topVariants.slice(0, 5)} />
         )}
       </Collapsible>
-      <Collapsible title="Compare variants">
+      <Collapsible title={tr("Compare variants", "Varianten vergleichen")}>
         <VariantComparisonPanel logId={activeLog?.log_id ?? null} variants={variants} />
       </Collapsible>
-      <Collapsible title="Bottleneck candidates">
-        <Table title="" columns={["Transition", "Avg waiting"]} rows={uiProfile.bottlenecks.slice(0, 5)} />
+      <Collapsible title={tr("Bottleneck candidates", "Engpasskandidaten")}>
+        <Table title="" columns={[tr("Transition", "Übergang"), tr("Avg waiting", "Ø Wartezeit")]} rows={uiProfile.bottlenecks.slice(0, 5)} />
       </Collapsible>
     </div>
   );
@@ -901,9 +923,9 @@ function CasesScreen() {
   return (
     <div className="cases-layout">
       <section className="panel table-panel">
-        <PageIntro title="Cases" description="Filter case groups and inspect the filtered process map." />
+        <PageIntro title={tr("Cases", "Fälle")} description={tr("Filter case groups and inspect the filtered process map.", "Filtern Sie Fallgruppen und untersuchen Sie die gefilterte Prozesskarte.")} />
         <div className="case-filter-card">
-          <h3>Filter cases</h3>
+          <h3>{tr("Filter cases", "Fälle filtern")}</h3>
           <CaseFilterGroups
             filters={cases?.available_filters ?? []}
             selected={selectedCaseFilterKey}
@@ -915,24 +937,24 @@ function CasesScreen() {
             onApply={applyCaseFilterContext}
           />
         </div>
-        {casesStatus === "loading" && <p className="muted">Loading cases...</p>}
+        {casesStatus === "loading" && <p className="muted">{tr("Loading cases...", "Fälle werden geladen...")}</p>}
         {casesError && <ErrorMessage message={casesError} />}
         <section className="case-filter-summary">
-          <h3>{selectedFilter?.label ?? (selectedCaseFilterKey === "custom" ? "Custom filter" : "All cases")}</h3>
+          <h3>{selectedFilter?.label ?? (selectedCaseFilterKey === "custom" ? tr("Custom filter", "Benutzerdefinierter Filter") : tr("All cases", "Alle Fälle"))}</h3>
           <strong>{(cases?.filtered_cases ?? 0).toLocaleString()}</strong>
-          <p className="muted">matching cases from {(cases?.total_cases ?? 0).toLocaleString()} total cases</p>
+          <p className="muted">{tr("matching cases from", "passende Fälle von")} {(cases?.total_cases ?? 0).toLocaleString(localeTag())} {tr("total cases", "Fällen insgesamt")}</p>
           {selectedFilter && <p>{selectedFilter.description}</p>}
           <ActiveFilterSummary context={caseFilterContext} />
           {casesStatus === "loaded" && cases?.filtered_cases === 0 && (
-            <p className="empty-guidance">No cases match these filters. Widen the date or duration range, or clear one condition.</p>
+            <p className="empty-guidance">{tr("No cases match these filters. Widen the date or duration range, or clear one condition.", "Keine Fälle entsprechen diesen Filtern. Erweitern Sie den Datums- oder Dauerbereich oder entfernen Sie eine Bedingung.")}</p>
           )}
         </section>
       </section>
       <section className="panel case-detail">
         <div className="page-toolbar">
           <div>
-            <h3>{selectedFilter?.label ?? (selectedCaseFilterKey === "custom" ? "Custom filter" : "All cases")} process map</h3>
-            <p className="muted">This map reflects the selected case filter.</p>
+            <h3>{selectedFilter?.label ?? (selectedCaseFilterKey === "custom" ? tr("Custom filter", "Benutzerdefinierter Filter") : tr("All cases", "Alle Fälle"))} {tr("process map", "Prozesskarte")}</h3>
+            <p className="muted">{tr("This map reflects the selected case filter.", "Diese Karte berücksichtigt den ausgewählten Fallfilter.")}</p>
           </div>
           <div className="segmented">
             <MetricToggle metric="frequency" active={processMapMetric} onSelect={setProcessMapMetric} />
@@ -951,7 +973,7 @@ function CasesScreen() {
         </div>
         {processMapError && <ErrorMessage message={processMapError} onRetry={retryProcessMap} />}
         <div className="case-map">
-          {processMapStatus === "loading" && <MapLoadingOverlay label="Updating filtered map..." />}
+          {processMapStatus === "loading" && <MapLoadingOverlay label={tr("Updating filtered map...", "Gefilterte Karte wird aktualisiert...")} />}
           {uiMap.nodes.length ? (
             <ReactFlow
               edges={uiMap.flowEdges}
@@ -970,7 +992,7 @@ function CasesScreen() {
               <Controls />
             </ReactFlow>
         ) : (
-            <p className="muted">No process map available for this filter.</p>
+            <p className="muted">{tr("No process map available for this filter.", "Für diesen Filter ist keine Prozesskarte verfügbar.")}</p>
           )}
         </div>
       </section>
@@ -1047,29 +1069,29 @@ function CaseFilterForm({
 
   return (
     <details className="advanced-case-filters">
-      <summary>More filters</summary>
-      <p className="filter-help">Choices and limits come from this event log.</p>
+      <summary>{tr("More filters", "Weitere Filter")}</summary>
+      <p className="filter-help">{tr("Choices and limits come from this event log.", "Auswahl und Grenzen stammen aus diesem Event Log.")}</p>
       {metadataError && <ErrorMessage message={metadataError} />}
       <div className="case-filter-fields">
-        <label>From<input max={timeMax} min={timeMin} type="datetime-local" value={draft.startTime} onChange={(event) => setDraft({ ...draft, startTime: event.target.value })} /></label>
-        <label>To<input max={timeMax} min={timeMin} type="datetime-local" value={draft.endTime} onChange={(event) => setDraft({ ...draft, endTime: event.target.value })} /></label>
-        <label>Activity<select value={draft.activity} onChange={(event) => setDraft({ ...draft, activity: event.target.value })}><option value="">Any activity</option>{metadata?.activities.map((item) => <option key={item.value} value={item.value}>{item.value} ({item.case_count})</option>)}</select></label>
-        <label>Variant<select value={draft.variant} onChange={(event) => setDraft({ ...draft, variant: event.target.value })}><option value="">Any execution path</option>{metadata?.variants.map((item) => <option key={item.value} value={item.value}>{shortVariant(item.value)} ({item.case_count})</option>)}</select></label>
-        <label>Minimum duration (hours)<input max={durationMaxHours} min={durationMinHours} step="0.1" type="number" value={draft.minHours} onChange={(event) => setDraft({ ...draft, minHours: event.target.value })} /></label>
-        <label>Maximum duration (hours)<input max={durationMaxHours} min={durationMinHours} step="0.1" type="number" value={draft.maxHours} onChange={(event) => setDraft({ ...draft, maxHours: event.target.value })} /></label>
-        <label>Attribute<select value={draft.attributeColumn} onChange={(event) => setDraft({ ...draft, attributeColumn: event.target.value, attributeValue: "" })}><option value="">No attribute</option>{metadata?.attribute_columns.map((column) => <option key={column}>{column}</option>)}</select></label>
-        <label>Attribute value<select disabled={!draft.attributeColumn} value={draft.attributeValue} onChange={(event) => setDraft({ ...draft, attributeValue: event.target.value })}><option value="">Choose a value</option>{metadata?.attribute_values.map((item) => <option key={item.value} value={item.value}>{item.value} ({item.case_count})</option>)}</select></label>
+        <label>{tr("From", "Von")}<input max={timeMax} min={timeMin} type="datetime-local" value={draft.startTime} onChange={(event) => setDraft({ ...draft, startTime: event.target.value })} /></label>
+        <label>{tr("To", "Bis")}<input max={timeMax} min={timeMin} type="datetime-local" value={draft.endTime} onChange={(event) => setDraft({ ...draft, endTime: event.target.value })} /></label>
+        <label>{tr("Activity", "Aktivität")}<select value={draft.activity} onChange={(event) => setDraft({ ...draft, activity: event.target.value })}><option value="">{tr("Any activity", "Beliebige Aktivität")}</option>{metadata?.activities.map((item) => <option key={item.value} value={item.value}>{item.value} ({item.case_count})</option>)}</select></label>
+        <label>{tr("Variant", "Variante")}<select value={draft.variant} onChange={(event) => setDraft({ ...draft, variant: event.target.value })}><option value="">{tr("Any execution path", "Beliebiger Ablaufpfad")}</option>{metadata?.variants.map((item) => <option key={item.value} value={item.value}>{shortVariant(item.value)} ({item.case_count})</option>)}</select></label>
+        <label>{tr("Minimum duration (hours)", "Mindestdauer (Stunden)")}<input max={durationMaxHours} min={durationMinHours} step="0.1" type="number" value={draft.minHours} onChange={(event) => setDraft({ ...draft, minHours: event.target.value })} /></label>
+        <label>{tr("Maximum duration (hours)", "Höchstdauer (Stunden)")}<input max={durationMaxHours} min={durationMinHours} step="0.1" type="number" value={draft.maxHours} onChange={(event) => setDraft({ ...draft, maxHours: event.target.value })} /></label>
+        <label>{tr("Attribute", "Attribut")}<select value={draft.attributeColumn} onChange={(event) => setDraft({ ...draft, attributeColumn: event.target.value, attributeValue: "" })}><option value="">{tr("No attribute", "Kein Attribut")}</option>{metadata?.attribute_columns.map((column) => <option key={column}>{column}</option>)}</select></label>
+        <label>{tr("Attribute value", "Attributwert")}<select disabled={!draft.attributeColumn} value={draft.attributeValue} onChange={(event) => setDraft({ ...draft, attributeValue: event.target.value })}><option value="">{tr("Choose a value", "Wert auswählen")}</option>{metadata?.attribute_values.map((item) => <option key={item.value} value={item.value}>{item.value} ({item.case_count})</option>)}</select></label>
       </div>
       <div className="filter-presets">
-        <button onClick={() => setDraft({ ...draft, startTime: timeMin, endTime: timeMax })} type="button">Entire log</button>
-        {metadata?.duration_p50_seconds != null && <button onClick={() => setDraft({ ...draft, minHours: secondsToHours(metadata.duration_p50_seconds) })} type="button">At least median</button>}
-        {metadata?.duration_p80_seconds != null && <button onClick={() => setDraft({ ...draft, minHours: secondsToHours(metadata.duration_p80_seconds) })} type="button">Slowest 20%</button>}
-        {metadata?.duration_p95_seconds != null && <button onClick={() => setDraft({ ...draft, minHours: secondsToHours(metadata.duration_p95_seconds) })} type="button">Slowest 5%</button>}
+        <button onClick={() => setDraft({ ...draft, startTime: timeMin, endTime: timeMax })} type="button">{tr("Entire log", "Gesamtes Log")}</button>
+        {metadata?.duration_p50_seconds != null && <button onClick={() => setDraft({ ...draft, minHours: secondsToHours(metadata.duration_p50_seconds) })} type="button">{tr("At least median", "Mindestens Median")}</button>}
+        {metadata?.duration_p80_seconds != null && <button onClick={() => setDraft({ ...draft, minHours: secondsToHours(metadata.duration_p80_seconds) })} type="button">{tr("Slowest 20%", "Langsamste 20 %")}</button>}
+        {metadata?.duration_p95_seconds != null && <button onClick={() => setDraft({ ...draft, minHours: secondsToHours(metadata.duration_p95_seconds) })} type="button">{tr("Slowest 5%", "Langsamste 5 %")}</button>}
       </div>
-      {invalid && <p className="filter-validation">Check the selected range and complete the attribute value.</p>}
+      {invalid && <p className="filter-validation">{tr("Check the selected range and complete the attribute value.", "Prüfen Sie den ausgewählten Bereich und ergänzen Sie den Attributwert.")}</p>}
       <div className="filter-actions">
-        <button className="primary-button" disabled={invalid} onClick={apply} type="button">Apply filters</button>
-        <button onClick={clear} type="button">Clear</button>
+        <button className="primary-button" disabled={invalid} onClick={apply} type="button">{tr("Apply filters", "Filter anwenden")}</button>
+        <button onClick={clear} type="button">{tr("Clear", "Zurücksetzen")}</button>
       </div>
     </details>
   );
@@ -1130,20 +1152,20 @@ function AgentScreen() {
           <div className="agent-identity">
             <span className="agent-avatar"><Bot size={22} strokeWidth={1.8} /></span>
             <div>
-              <span>PROCESS COPILOT</span>
-              <h2>Process Analyst</h2>
-              <p>Answers grounded in the active event log</p>
+              <span>{tr("PROCESS COPILOT", "PROZESS-COPILOT")}</span>
+              <h2>{tr("Process Analyst", "Prozessanalyst")}</h2>
+              <p>{tr("Answers grounded in the active event log", "Antworten auf Grundlage des aktiven Event Logs")}</p>
             </div>
           </div>
           <div className="agent-header-actions">
             <span className="agent-scope-pill">
               <Database size={15} />
-              {cases ? `${cases.filtered_cases.toLocaleString()} cases in scope` : "Loading scope"}
+              {cases ? `${cases.filtered_cases.toLocaleString(localeTag())} ${tr("cases in scope", "Fälle im Umfang")}` : tr("Loading scope", "Umfang wird geladen")}
             </span>
             {activeRun && (
-              <button className="ghost compact-icon-button" onClick={() => setScreen("artifacts")} title="Open run files" type="button">
+              <button className="ghost compact-icon-button" onClick={() => setScreen("artifacts")} title={tr("Open run files", "Analysedateien öffnen")} type="button">
                 <FolderOpen size={17} />
-                Run files
+                {tr("Run files", "Analysedateien")}
               </button>
             )}
           </div>
@@ -1158,10 +1180,10 @@ function AgentScreen() {
             <div className={`agent-message-row ${message.role}`} key={`${message.role}-${index}-${message.runId ?? ""}`}>
               {message.role === "assistant" && <span className="message-avatar"><Bot size={17} /></span>}
               <article className="agent-message">
-                <span className="message-author">{message.role === "user" ? "You" : "Process Analyst"}</span>
+                <span className="message-author">{message.role === "user" ? tr("You", "Sie") : tr("Process Analyst", "Prozessanalyst")}</span>
                 <p>{message.text}</p>
                 {message.role === "assistant" && message.runId && (
-                  <span className="message-result-status"><CheckCircle2 size={14} /> Analysis complete</span>
+                  <span className="message-result-status"><CheckCircle2 size={14} /> {tr("Analysis complete", "Analyse abgeschlossen")}</span>
                 )}
               </article>
             </div>
@@ -1172,17 +1194,17 @@ function AgentScreen() {
               <span className="message-avatar active"><LoaderCircle size={17} /></span>
               <article className="agent-activity-card">
                 <div>
-                  <strong>{phase === "queued" ? "Preparing your analysis" : "Analyzing your process"}</strong>
+                  <strong>{phase === "queued" ? tr("Preparing your analysis", "Analyse wird vorbereitet") : tr("Analyzing your process", "Ihr Prozess wird analysiert")}</strong>
                   <span>
                     {phase === "queued"
-                      ? "Setting up the run and analysis scope."
-                      : "Collecting evidence and coordinating specialists."}
+                      ? tr("Setting up the run and analysis scope.", "Analyse und Umfang werden vorbereitet.")
+                      : tr("Collecting evidence and coordinating specialists.", "Evidenz wird gesammelt und Spezialisten werden koordiniert.")}
                   </span>
                 </div>
-                <div className="agent-activity-steps" aria-label="Analysis in progress">
-                  <span className={phase === "queued" ? "active" : "done"}>Plan</span>
-                  <span className={phase === "running" ? "active" : ""}>Evidence</span>
-                  <span>Answer</span>
+                <div className="agent-activity-steps" aria-label={tr("Analysis in progress", "Analyse läuft")}>
+                  <span className={phase === "queued" ? "active" : "done"}>{tr("Plan", "Plan")}</span>
+                  <span className={phase === "running" ? "active" : ""}>{tr("Evidence", "Evidenz")}</span>
+                  <span>{tr("Answer", "Antwort")}</span>
                 </div>
               </article>
             </div>
@@ -1192,7 +1214,7 @@ function AgentScreen() {
             <div className="agent-message-row assistant error">
               <span className="message-avatar"><Bot size={17} /></span>
               <article className="agent-message">
-                <span className="message-author">Analysis interrupted</span>
+                <span className="message-author">{tr("Analysis interrupted", "Analyse unterbrochen")}</span>
                 <ErrorMessage message={error} />
               </article>
             </div>
@@ -1209,18 +1231,25 @@ function AgentScreen() {
 }
 
 function AgentWelcome({ onPrompt, processName }: { onPrompt: (prompt: string) => void; processName?: string | null }) {
-  const prompts = [
-    ["Find delays", "What are the main bottlenecks?"],
-    ["Inspect rework", "Where does rework appear?"],
-    ["Prioritize improvements", "Which steps should we improve first?"],
-    ["Explore automation", "What could be safely automated?"],
-  ];
+  const prompts = getAppLocale() === "de"
+    ? [
+        ["Verzögerungen finden", "Was sind die wichtigsten Engpässe?"],
+        ["Nacharbeit prüfen", "Wo tritt Nacharbeit auf?"],
+        ["Verbesserungen priorisieren", "Welche Schritte sollten wir zuerst verbessern?"],
+        ["Automatisierung prüfen", "Was könnte sicher automatisiert werden?"],
+      ]
+    : [
+        ["Find delays", "What are the main bottlenecks?"],
+        ["Inspect rework", "Where does rework appear?"],
+        ["Prioritize improvements", "Which steps should we improve first?"],
+        ["Explore automation", "What could be safely automated?"],
+      ];
 
   return (
     <div className="agent-welcome">
       <span className="welcome-icon"><Sparkles size={24} /></span>
-      <h3>What would you like to understand?</h3>
-      <p>{processName || "Ask about flow, delays, rework, cases, policy, or safe next actions."}</p>
+      <h3>{tr("What would you like to understand?", "Was möchten Sie verstehen?")}</h3>
+      <p>{processName || tr("Ask about flow, delays, rework, cases, policy, or safe next actions.", "Fragen Sie nach Ablauf, Verzögerungen, Nacharbeit, Fällen, Richtlinien oder sicheren nächsten Schritten.")}</p>
       <div className="agent-starter-grid">
         {prompts.map(([label, prompt]) => (
           <button className="agent-starter" key={prompt} onClick={() => onPrompt(prompt)} type="button">
@@ -1246,11 +1275,11 @@ function DocumentPanel() {
 
   async function add(file: File | undefined) {
     if (!activeLog || !file) return;
-    setStatus("Adding document...");
+    setStatus(tr("Adding document...", "Dokument wird hinzugefügt..."));
     try {
       await uploadDocument(activeLog.log_id, file);
       setDocuments(await listDocuments(activeLog.log_id));
-      setStatus("Available to the policy specialist.");
+      setStatus(tr("Available to the policy specialist.", "Für den Richtlinienspezialisten verfügbar."));
     } catch (error) {
       setStatus(readUiError(error));
     }
@@ -1265,26 +1294,26 @@ function DocumentPanel() {
   return (
     <section className="agent-side-section knowledge-section">
       <header className="agent-side-heading">
-        <div><FileText size={17} /><h3>Knowledge</h3></div>
-        <label className="side-icon-button" title="Add process document">
+        <div><FileText size={17} /><h3>{tr("Knowledge", "Wissensbasis")}</h3></div>
+        <label className="side-icon-button" title={tr("Add process document", "Prozessdokument hinzufügen")}>
           <FilePlus2 size={17} />
-          <span className="sr-only">Add document</span>
+          <span className="sr-only">{tr("Add document", "Dokument hinzufügen")}</span>
           <input accept=".md,.txt,.pdf,text/markdown,text/plain,application/pdf" onChange={(event) => void add(event.target.files?.[0])} type="file" />
         </label>
       </header>
-      <p className="agent-side-copy">Policies, SOPs, and SLAs. PDF text is extracted once and cached locally; only relevant passages are sent to the agent.</p>
+      <p className="agent-side-copy">{tr("Policies, SOPs, and SLAs. PDF text is extracted once and cached locally; only relevant passages are sent to the agent.", "Richtlinien, SOPs und SLAs. PDF-Text wird einmal extrahiert und lokal zwischengespeichert; nur relevante Abschnitte werden an den Agenten gesendet.")}</p>
       {documents.length ? (
         <ul className="knowledge-list">
           {documents.map((document) => (
             <li key={document.document_id}>
               <FileText size={15} />
               <span title={document.filename}>{document.filename}</span>
-              <button aria-label={`Remove ${document.filename}`} className="text-button" onClick={() => void remove(document.document_id)} type="button">Remove</button>
+              <button aria-label={tr(`Remove ${document.filename}`, `${document.filename} entfernen`)} className="text-button" onClick={() => void remove(document.document_id)} type="button">{tr("Remove", "Entfernen")}</button>
             </li>
           ))}
         </ul>
       ) : (
-        <p className="agent-side-empty">No supporting documents</p>
+        <p className="agent-side-empty">{tr("No supporting documents", "Keine unterstützenden Dokumente")}</p>
       )}
       {status && <p className="agent-side-status">{status}</p>}
     </section>
@@ -1298,27 +1327,27 @@ function ArtifactsScreen() {
   return (
     <div className="screen-grid">
       <section className="panel">
-        <PageIntro title="Artifacts" description="Open generated run files, traces, and visualization artifacts." />
-        <p className="muted">{activeRun ? `Artifacts for run ${activeRun.run_id}` : "Run the agent before opening artifacts."}</p>
+        <PageIntro title={tr("Artifacts", "Analysedateien")} description={tr("Open generated run files, traces, and visualization artifacts.", "Öffnen Sie erzeugte Ergebnisdateien, Traces und Visualisierungen.")} />
+        <p className="muted">{activeRun ? tr(`Artifacts for run ${activeRun.run_id}`, `Dateien für Analyse ${activeRun.run_id}`) : tr("Run the agent before opening artifacts.", "Führen Sie zuerst eine Agentenanalyse aus.")}</p>
       </section>
-      {artifactsStatus === "loading" && <section className="panel">Loading artifacts...</section>}
+      {artifactsStatus === "loading" && <section className="panel">{tr("Loading artifacts...", "Analysedateien werden geladen...")}</section>}
       {artifactsError && <ErrorMessage message={artifactsError} onRetry={retryArtifacts} />}
       <section className="panel table-panel">
-        <h3>Run artifacts</h3>
+        <h3>{tr("Run artifacts", "Analysedateien")}</h3>
         {rows.length ? (
           <table>
-            <thead><tr>{["File", "Kind", "Size", "Created", "Download"].map((column) => <th key={column}>{column}</th>)}</tr></thead>
+            <thead><tr>{[tr("File", "Datei"), tr("Kind", "Typ"), tr("Size", "Größe"), tr("Created", "Erstellt"), tr("Download", "Öffnen")].map((column) => <th key={column}>{column}</th>)}</tr></thead>
             <tbody>
               {artifacts.map((artifact, index) => (
                 <tr key={artifact.artifact_id}>
                   {rows[index].map((cell, cellIndex) => <td key={`${artifact.artifact_id}-${cellIndex}`}>{cell}</td>)}
-                  <td><a href={artifactUrl(artifact.run_id, artifact.artifact_id)}>Open</a></td>
+                  <td><a href={artifactUrl(artifact.run_id, artifact.artifact_id)}>{tr("Open", "Öffnen")}</a></td>
                 </tr>
               ))}
             </tbody>
           </table>
         ) : (
-          <p className="muted">No artifacts available for the active run.</p>
+          <p className="muted">{tr("No artifacts available for the active run.", "Für die aktive Analyse sind keine Dateien verfügbar.")}</p>
         )}
       </section>
     </div>
@@ -1346,17 +1375,17 @@ function RightAgentPanel() {
   return (
     <aside className="agent-context-panel">
       <header className="agent-context-header">
-        <span>CONTEXT</span>
-        <h2>Analysis workspace</h2>
+        <span>{tr("CONTEXT", "KONTEXT")}</span>
+        <h2>{tr("Analysis workspace", "Analysebereich")}</h2>
       </header>
 
       <section className="agent-side-section">
         <div className="agent-side-heading">
-          <div><Database size={17} /><h3>Dataset</h3></div>
+          <div><Database size={17} /><h3>{tr("Dataset", "Datensatz")}</h3></div>
         </div>
-        <strong className="dataset-name" title={activeLog?.original_filename}>{activeLog?.original_filename ?? "No log selected"}</strong>
+        <strong className="dataset-name" title={activeLog?.original_filename}>{activeLog?.original_filename ?? tr("No log selected", "Kein Log ausgewählt")}</strong>
         <div className="context-metrics">
-          <div><span>Cases in scope</span><strong>{cases?.filtered_cases.toLocaleString() ?? "..."}</strong></div>
+          <div><span>{tr("Cases in scope", "Fälle im Umfang")}</span><strong>{cases?.filtered_cases.toLocaleString(localeTag()) ?? "..."}</strong></div>
           <div><span>Events</span><strong>{activeLog?.row_count?.toLocaleString() ?? "..."}</strong></div>
         </div>
         <ActiveFilterSummary context={caseFilterContext} />
@@ -1367,48 +1396,48 @@ function RightAgentPanel() {
       {activeRun && (
         <section className="agent-side-section">
           <div className="agent-side-heading">
-            <div>{phase === "queued" || phase === "running" ? <LoaderCircle className="spin" size={17} /> : <CheckCircle2 size={17} />}<h3>Latest analysis</h3></div>
+            <div>{phase === "queued" || phase === "running" ? <LoaderCircle className="spin" size={17} /> : <CheckCircle2 size={17} />}<h3>{tr("Latest analysis", "Letzte Analyse")}</h3></div>
           </div>
           <p className="agent-side-copy">{runStatusLabel(activeRun)}</p>
           <button className="side-link-button" onClick={() => setScreen("artifacts")} type="button">
-            <FolderOpen size={16} /> Open run files
+            <FolderOpen size={16} /> {tr("Open run files", "Analysedateien öffnen")}
           </button>
         </section>
       )}
 
       {activeRun?.approval_id && (
         <section className="agent-side-section decision-section">
-          <h3>Approval needed</h3>
-          <p className="agent-side-copy">Approve a simulation only. No production action will run.</p>
-          <p>Status: <strong>{approval?.status ?? "pending"}</strong></p>
+          <h3>{tr("Approval needed", "Freigabe erforderlich")}</h3>
+          <p className="agent-side-copy">{tr("Approve a simulation only. No production action will run.", "Es wird nur eine Simulation freigegeben. Es erfolgt keine Produktivaktion.")}</p>
+          <p>{tr("Status", "Status")}: <strong>{approval?.status ?? tr("pending", "ausstehend")}</strong></p>
           {approvalError && <ErrorMessage message={approvalError} />}
           <div className="stacked-actions">
-            <button disabled={approvalStatus === "loading"} onClick={() => submitApprovalDecision("approve")} type="button">Approve simulation</button>
-            <button className="ghost" disabled={approvalStatus === "loading"} onClick={() => submitApprovalDecision("reject")} type="button">Reject</button>
-            <button className="text-button" disabled={approvalStatus === "loading"} onClick={() => submitApprovalDecision("skip")} type="button">Skip for now</button>
+            <button disabled={approvalStatus === "loading"} onClick={() => submitApprovalDecision("approve")} type="button">{tr("Approve simulation", "Simulation freigeben")}</button>
+            <button className="ghost" disabled={approvalStatus === "loading"} onClick={() => submitApprovalDecision("reject")} type="button">{tr("Reject", "Ablehnen")}</button>
+            <button className="text-button" disabled={approvalStatus === "loading"} onClick={() => submitApprovalDecision("skip")} type="button">{tr("Skip for now", "Vorerst überspringen")}</button>
           </div>
         </section>
       )}
 
       {activeRun?.tool_proposal_id && (
         <section className="agent-side-section decision-section">
-          <h3>Analysis capability proposed</h3>
-          <p className="agent-side-copy">A missing read-only analysis capability needs review.</p>
-          <p>Status: <strong>{toolProposal?.status ?? "pending"}</strong></p>
+          <h3>{tr("Analysis capability proposed", "Analysefunktion vorgeschlagen")}</h3>
+          <p className="agent-side-copy">{tr("A missing read-only analysis capability needs review.", "Eine fehlende schreibgeschützte Analysefunktion muss geprüft werden.")}</p>
+          <p>{tr("Status", "Status")}: <strong>{toolProposal?.status ?? tr("pending", "ausstehend")}</strong></p>
           {toolProposalError && <ErrorMessage message={toolProposalError} />}
           <div className="stacked-actions">
-            <button disabled={toolProposalStatus === "loading"} onClick={() => submitToolProposalDecision("approve")} type="button">Approve proposal</button>
-            <button className="ghost" disabled={toolProposalStatus === "loading"} onClick={() => submitToolProposalDecision("reject")} type="button">Reject</button>
-            <button className="text-button" disabled={toolProposalStatus === "loading"} onClick={() => submitToolProposalDecision("skip")} type="button">Skip for now</button>
+            <button disabled={toolProposalStatus === "loading"} onClick={() => submitToolProposalDecision("approve")} type="button">{tr("Approve proposal", "Vorschlag freigeben")}</button>
+            <button className="ghost" disabled={toolProposalStatus === "loading"} onClick={() => submitToolProposalDecision("reject")} type="button">{tr("Reject", "Ablehnen")}</button>
+            <button className="text-button" disabled={toolProposalStatus === "loading"} onClick={() => submitToolProposalDecision("skip")} type="button">{tr("Skip for now", "Vorerst überspringen")}</button>
           </div>
         </section>
       )}
 
       <section className="agent-side-section safety-section">
         <div className="agent-side-heading">
-          <div><ShieldCheck size={17} /><h3>Simulation-safe</h3></div>
+          <div><ShieldCheck size={17} /><h3>{tr("Simulation-safe", "Sichere Simulation")}</h3></div>
         </div>
-        <p className="agent-side-copy">The analyst can inspect data and propose actions. It cannot send emails, update systems, or execute production RPA.</p>
+        <p className="agent-side-copy">{tr("The analyst can inspect data and propose actions. It cannot send emails, update systems, or execute production RPA.", "Der Analyst kann Daten prüfen und Aktionen vorschlagen. Er kann keine E-Mails senden, Systeme ändern oder produktive RPA ausführen.")}</p>
       </section>
     </aside>
   );
@@ -1418,7 +1447,7 @@ function PageIntro({ title, description }: { title: string; description: string 
   return (
     <div className="page-intro">
       <div>
-        <p className="eyebrow">Workspace</p>
+        <p className="eyebrow">{tr("Workspace", "Arbeitsbereich")}</p>
         <h2>{title}</h2>
         <p>{description}</p>
       </div>
@@ -1428,9 +1457,9 @@ function PageIntro({ title, description }: { title: string; description: string 
 
 function OverviewTabs({ active, onChange }: { active: "map" | "statistics"; onChange: (screen: ScreenId) => void }) {
   return (
-    <nav aria-label="Overview sections" className="segmented overview-tabs">
-      <button className={active === "map" ? "active" : ""} onClick={() => onChange("map")} type="button">Process</button>
-      <button className={active === "statistics" ? "active" : ""} onClick={() => onChange("statistics")} type="button">Measures</button>
+    <nav aria-label={tr("Overview sections", "Bereiche der Übersicht")} className="segmented overview-tabs">
+      <button className={active === "map" ? "active" : ""} onClick={() => onChange("map")} type="button">{tr("Process", "Prozess")}</button>
+      <button className={active === "statistics" ? "active" : ""} onClick={() => onChange("statistics")} type="button">{tr("Measures", "Kennzahlen")}</button>
     </nav>
   );
 }
@@ -1533,7 +1562,7 @@ function AgentQuestionBox() {
   return (
     <form className="agent-composer" onSubmit={(event) => { event.preventDefault(); submit(); }}>
       <textarea
-        aria-label="Ask the process analyst"
+        aria-label={tr("Ask the process analyst", "Prozessanalysten fragen")}
         disabled={!activeLog}
         onChange={(event) => setText(event.target.value)}
         onKeyDown={(event) => {
@@ -1542,13 +1571,13 @@ function AgentQuestionBox() {
             submit();
           }
         }}
-        placeholder="Ask about bottlenecks, rework, cases, policy, or improvement opportunities..."
+        placeholder={tr("Ask about bottlenecks, rework, cases, policy, or improvement opportunities...", "Fragen Sie nach Engpässen, Nacharbeit, Fällen, Richtlinien oder Verbesserungsmöglichkeiten...")}
         rows={1}
         value={text}
       />
       <div className="composer-footer">
-        <span>{activeLog ? "Uses this log, active filters, and connected process documents" : "Select an event log to begin"}</span>
-        <button aria-label="Send question" className="send-button" disabled={!activeLog || running || !text.trim()} title="Send question" type="submit">
+        <span>{activeLog ? tr("Uses this log, active filters, and connected process documents", "Verwendet dieses Log, aktive Filter und verknüpfte Prozessdokumente") : tr("Select an event log to begin", "Wählen Sie zum Start ein Event Log")}</span>
+        <button aria-label={tr("Send question", "Frage senden")} className="send-button" disabled={!activeLog || running || !text.trim()} title={tr("Send question", "Frage senden")} type="submit">
           {running ? <LoaderCircle className="spin" size={19} /> : <ArrowUp size={19} />}
         </button>
       </div>
@@ -1572,7 +1601,7 @@ function MetricToggle({
       onClick={() => onSelect(metric)}
       type="button"
     >
-      {metric === "frequency" ? "Frequency" : "Performance"}
+      {metric === "frequency" ? tr("Frequency", "Häufigkeit") : tr("Performance", "Leistung")}
     </button>
   );
 }
@@ -1585,7 +1614,7 @@ function LoadingMetric({ label }: { label: string }) {
   return (
     <div className="metric loading-metric">
       <span>{label}</span>
-      <strong>Loading</strong>
+      <strong>{tr("Loading", "Wird geladen")}</strong>
     </div>
   );
 }
@@ -1607,7 +1636,7 @@ function MapLoadingOverlay({ label }: { label: string }) {
     <div className="map-loading-overlay" role="status" aria-live="polite">
       <span className="loading-spinner" aria-hidden="true" />
       <strong>{label}</strong>
-      <span>Calculating nodes, paths, and transition metrics.</span>
+      <span>{tr("Calculating nodes, paths, and transition metrics.", "Knoten, Pfade und Übergangskennzahlen werden berechnet.")}</span>
     </div>
   );
 }
@@ -1618,12 +1647,12 @@ function ProcessActivityNode({ data }: NodeProps<WorkbenchFlowNode>) {
       <Handle type="target" position={Position.Top} isConnectable={false} />
       <strong>{data.label}</strong>
       <div className="process-tooltip">
-        <strong>Activity Info</strong>
+        <strong>{tr("Activity Info", "Aktivitätsdetails")}</strong>
         <strong>{data.label}</strong>
-        <span><b>Events</b>{data.count.toLocaleString()}</span>
-        <span><b>Cases</b>{data.caseCount.toLocaleString()}</span>
-        {data.isStart && <em>Start activity</em>}
-        {data.isEnd && <em>End activity</em>}
+        <span><b>Events</b>{data.count.toLocaleString(localeTag())}</span>
+        <span><b>{tr("Cases", "Fälle")}</b>{data.caseCount.toLocaleString(localeTag())}</span>
+        {data.isStart && <em>{tr("Start activity", "Startaktivität")}</em>}
+        {data.isEnd && <em>{tr("End activity", "Endaktivität")}</em>}
       </div>
       <Handle type="source" position={Position.Bottom} isConnectable={false} />
     </div>
@@ -1694,13 +1723,13 @@ function ProcessEdge({
           {labelText}
           {edgeData && (
             <div className="process-edge-tooltip">
-              <strong>Transition</strong>
-              <span><b>From</b>{edgeData.sourceLabel}</span>
-              <span><b>To</b>{edgeData.targetLabel}</span>
-              <span><b>Events</b>{edgeData.count.toLocaleString()}</span>
-              <span><b>Cases</b>{edgeData.caseCount.toLocaleString()}</span>
-              <span><b>Avg waiting</b>{edgeData.avgWaitingLabel}</span>
-              <span><b>Median waiting</b>{edgeData.medianWaitingLabel}</span>
+              <strong>{tr("Transition", "Übergang")}</strong>
+              <span><b>{tr("From", "Von")}</b>{edgeData.sourceLabel}</span>
+              <span><b>{tr("To", "Nach")}</b>{edgeData.targetLabel}</span>
+              <span><b>Events</b>{edgeData.count.toLocaleString(localeTag())}</span>
+              <span><b>{tr("Cases", "Fälle")}</b>{edgeData.caseCount.toLocaleString(localeTag())}</span>
+              <span><b>{tr("Avg waiting", "Ø Wartezeit")}</b>{edgeData.avgWaitingLabel}</span>
+              <span><b>{tr("Median waiting", "Median-Wartezeit")}</b>{edgeData.medianWaitingLabel}</span>
             </div>
           )}
         </div>
@@ -1733,7 +1762,7 @@ function MappingSelect({
     <label className="mapping-field">
       <span>{label}{required ? " *" : ""}</span>
       <select onChange={(event) => onChange(event.target.value)} value={value ?? ""}>
-        <option value="">Select column</option>
+        <option value="">{tr("Select column", "Spalte auswählen")}</option>
         {columns.map((column) => (
           <option key={column} value={column}>{column}</option>
         ))}
@@ -1746,7 +1775,7 @@ function PreviewTable({ columns, rows }: { columns: string[]; rows: Array<Record
   return (
     <section className="panel table-panel preview-panel">
       <div className="table-heading">
-        <h3>Log preview</h3>
+        <h3>{tr("Log preview", "Log-Vorschau")}</h3>
         <span className="muted">First {rows.length} rows</span>
       </div>
       <div className="preview-table-wrap">
@@ -1781,7 +1810,7 @@ function Table({ title, columns, rows }: { title: string; columns: string[]; row
           </tbody>
         </table>
       ) : (
-        <p className="muted">No data available.</p>
+        <p className="muted">{tr("No data available.", "Keine Daten verfügbar.")}</p>
       )}
     </section>
   );
@@ -1799,7 +1828,7 @@ function Collapsible({ title, children, open = false }: { title: string; childre
 function TransitionList({ rows }: { rows: string[][] }) {
   return (
     <section className="transition-list">
-      <h3>Top transitions</h3>
+      <h3>{tr("Top transitions", "Häufigste Übergänge")}</h3>
       {rows.length ? rows.map(([from, to, count, avgWaiting]) => (
         <article className="transition-card" key={`${from}-${to}`}>
           <div className="transition-path">
@@ -1812,7 +1841,7 @@ function TransitionList({ rows }: { rows: string[][] }) {
             <span>{avgWaiting}</span>
           </div>
         </article>
-      )) : <p className="muted">No transitions available.</p>}
+      )) : <p className="muted">{tr("No transitions available.", "Keine Übergänge verfügbar.")}</p>}
     </section>
   );
 }
@@ -1968,12 +1997,12 @@ function formatVariantDuration(seconds: number | null): string {
 
 function formatShortDateTime(value: string): string {
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString(localeTag());
 }
 
 function fourWordContext(log: LogUploadResponse): string {
   const summary = log.process_context?.summary?.replace(/^agent estimate:\s*/i, "").trim();
-  if (!summary || !hasUsefulContext(log)) return "Context not inferred";
+  if (!summary || !hasUsefulContext(log)) return tr("Context not inferred", "Kontext nicht erkannt");
   return summary.split(/\s+/).slice(0, 4).join(" ");
 }
 
@@ -1997,16 +2026,16 @@ function JsonDetails({ title, value }: { title: string; value: unknown }) {
 function ErrorMessage({ message, onRetry }: { message: string; onRetry?: () => void | Promise<void> }) {
   return (
     <section className="panel error-panel" role="alert">
-      <h3>Request failed</h3>
+      <h3>{tr("Request failed", "Anfrage fehlgeschlagen")}</h3>
       <p>{message}</p>
-      {onRetry && <button className="ghost" onClick={() => void onRetry()} type="button">Retry</button>}
+      {onRetry && <button className="ghost" onClick={() => void onRetry()} type="button">{tr("Retry", "Erneut versuchen")}</button>}
     </section>
   );
 }
 
 function readUiError(error: unknown): string {
   if (error instanceof Error) return error.message;
-  return "Request failed.";
+  return tr("Request failed.", "Anfrage fehlgeschlagen.");
 }
 
 function roleForUploadColumn(

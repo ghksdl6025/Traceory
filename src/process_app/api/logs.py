@@ -234,9 +234,13 @@ def save_process_context(log_id: str, context: LogProcessContext) -> LogUploadRe
 
 
 @router.post("/{log_id}/infer-process-context", response_model=LogUploadResponse)
-def infer_process_context(log_id: str, force: bool = False) -> LogUploadResponse:
+def infer_process_context(
+    log_id: str,
+    force: bool = False,
+    language: str = "English",
+) -> LogUploadResponse:
     try:
-        log = ProcessContextService().infer(log_id, force=force)
+        log = ProcessContextService().infer(log_id, force=force, language=language)
     except ProcessContextInferenceError as exc:
         raise HTTPException(status_code=400, detail=error_detail("process_context_inference_failed", str(exc))) from exc
     if log is None:

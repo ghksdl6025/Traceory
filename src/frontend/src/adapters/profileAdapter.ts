@@ -1,4 +1,5 @@
 import type { LogProfileResponse, LogUploadResponse } from "../types/api";
+import { localeTag, tr } from "../locale";
 
 export type WorkbenchProfile = {
   logName: string;
@@ -32,15 +33,15 @@ export function adaptProfile(
     validationIssues: profile.validation_issues.map((issue) => `${issue.severity}: ${issue.message}`),
     detectedColumns: profile.columns.map((column) => [columnRole(column, profile), column, ""]),
     topActivities: profile.top_activities.map((row) => [
-      String(row.name ?? "Unknown"),
+      String(row.name ?? tr("Unknown", "Unbekannt")),
       formatNumber(row.count),
     ]),
     topVariants: profile.top_variants.map((row) => [
-      String(row.variant ?? "Unknown"),
+      String(row.variant ?? tr("Unknown", "Unbekannt")),
       formatNumber(row.count),
     ]),
     bottlenecks: profile.simple_bottleneck_candidates.map((row) => [
-      String(row.transition ?? "Unknown transition"),
+      String(row.transition ?? tr("Unknown transition", "Unbekannter Übergang")),
       formatSeconds(row.average_waiting_seconds),
     ]),
   };
@@ -48,27 +49,27 @@ export function adaptProfile(
 
 function columnRole(column: string, profile: LogProfileResponse): string {
   const mapping = profile.detected_mapping;
-  if (column === mapping.case_id_column) return "Case ID";
-  if (column === mapping.activity_column) return "Activity";
-  if (column === mapping.timestamp_column) return "Timestamp";
-  if (column === mapping.resource_column) return "Resource";
-  return "Attribute";
+  if (column === mapping.case_id_column) return tr("Case ID", "Fall-ID");
+  if (column === mapping.activity_column) return tr("Activity", "Aktivität");
+  if (column === mapping.timestamp_column) return tr("Timestamp", "Zeitstempel");
+  if (column === mapping.resource_column) return tr("Resource", "Ressource");
+  return tr("Attribute", "Attribut");
 }
 
 function formatNumber(value: number | null | undefined): string {
-  return value == null ? "Not available" : value.toLocaleString();
+  return value == null ? tr("Not available", "Nicht verfügbar") : value.toLocaleString(localeTag());
 }
 
 export function formatSeconds(value: number | null | undefined): string {
-  if (value == null || Number.isNaN(value)) return "Not available";
+  if (value == null || Number.isNaN(value)) return tr("Not available", "Nicht verfügbar");
   const hours = value / 3600;
   if (hours < 48) return `${hours.toFixed(1)}h`;
   return `${(hours / 24).toFixed(1)}d`;
 }
 
 function formatRange(start?: string | null, end?: string | null): string {
-  if (!start && !end) return "Not available";
-  return `${formatLogTimestamp(start) ?? "unknown"}\n${formatLogTimestamp(end) ?? "unknown"}`;
+  if (!start && !end) return tr("Not available", "Nicht verfügbar");
+  return `${formatLogTimestamp(start) ?? tr("unknown", "unbekannt")}\n${formatLogTimestamp(end) ?? tr("unknown", "unbekannt")}`;
 }
 
 function formatLogTimestamp(value?: string | null): string | null {
