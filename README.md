@@ -1,5 +1,5 @@
 <p align="center">
-  <img src=".github/assets/traceory-icon.png" alt="Traceory logo" width="180">
+  <img src="src/resources/traceory-icon.png" alt="Traceory logo" width="180">
 </p>
 
 <h1 align="center">🧭 Traceory</h1>
