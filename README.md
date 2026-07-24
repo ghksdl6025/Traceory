@@ -2,7 +2,7 @@
   <img src=".github/assets/readme-banner.png" alt="Traceory process analyst" width="900">
 </p>
 
-<h1 align="center">Traceory</h1>
+<h1 align="center">🧭 Traceory</h1>
 
 <p align="center">
   A friendly process analyst for your event logs.
@@ -19,30 +19,30 @@
 <p align="center">
   <strong>
     <a href="https://github.com/ghksdl6025/Traceory/releases/download/v0.5.3-preview/AgenticProcessAnalyst-Setup-0.5.3.exe">
-      Download for Windows
+      🪟 Download for Windows
     </a>
   </strong>
   &nbsp; | &nbsp;
   <a href="https://github.com/ghksdl6025/Traceory/releases">All releases</a>
 </p>
 
-## What can it do?
+## ✨ What can it do?
 
 Traceory is a local desktop app for people who want process-mining insight
 without learning a query language first.
 
 | Explore | Understand |
 | --- | --- |
-| Process maps | See activities, paths, frequency, and waiting time |
-| Cases and variants | Compare common routes and inspect unusual cases |
-| AI process analyst | Ask about delays, rework, risk, and improvements |
-| Process documents | Add PDF, Markdown, or text policies for grounded answers |
+| 🗺️ Process maps | See activities, paths, frequency, and waiting time |
+| 🔎 Cases and variants | Compare common routes and inspect unusual cases |
+| 💬 AI process analyst | Ask about delays, rework, risk, and improvements |
+| 📚 Process documents | Add PDF, Markdown, or text policies for grounded answers |
 
 <p align="center">
   <img src=".github/assets/agent-workspace.png" alt="Traceory analysis workspace" width="900">
 </p>
 
-## Getting started
+## 🚀 Getting started
 
 1. Download and install the latest Windows release.
 2. Import a `.csv` or `.xlsx` event log.
@@ -50,10 +50,10 @@ without learning a query language first.
 4. Explore the map, statistics, variants, and cases.
 5. Optionally add your own OpenAI API key and ask the analyst a question.
 
-> No API key? The process map, statistics, variants, and case explorer still
+> 💡 **No API key?** The process map, statistics, variants, and case explorer still
 > work. AI features are optional.
 
-## Local by default
+## 🔒 Local by default
 
 Your event logs, settings, and generated files stay on your computer. Traceory
 does not ship with an API key and does not perform real ERP, email, database,
@@ -99,7 +99,7 @@ repository root.
 
 </details>
 
-## License
+## 📄 License
 
 Traceory is available under the [MIT License](LICENSE).
 See [Privacy](PRIVACY.md) and [Security](SECURITY.md) for details.
