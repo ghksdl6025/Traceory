@@ -108,7 +108,7 @@ export function WorkbenchApp() {
   return (
     <div className="workbench-shell">
       <aside className="nav-rail">
-        <div className="brand-mark">AP</div>
+        <img className="brand-mark" src="/traceory-icon.svg" alt="Traceory" title="Traceory" />
         {primaryScreens.map(([id, label]) => (
           <button
             className={screen === id || (id === "map" && screen === "statistics") ? "nav-item active" : "nav-item"}

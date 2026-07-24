@@ -46,6 +46,7 @@ exe = EXE(
     [],
     exclude_binaries=True,
     name="AgenticProcessAnalyst",
+    icon=str(source_root / "resources" / "traceory.ico"),
     console=False,
 )
 collection = COLLECT(

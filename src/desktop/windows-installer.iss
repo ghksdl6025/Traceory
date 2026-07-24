@@ -16,6 +16,7 @@ PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 WizardStyle=modern
+SetupIconFile=..\resources\traceory.ico
 UninstallDisplayIcon={app}\{#AppExeName}
 LicenseFile=..\..\LICENSE
 

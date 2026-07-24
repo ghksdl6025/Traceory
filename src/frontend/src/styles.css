@@ -177,16 +177,10 @@ h3 {
 }
 
 .brand-mark {
-  align-items: center;
-  background: var(--color-text);
   border-radius: var(--radius-md);
-  color: #fff;
-  display: flex;
-  font-size: 13px;
-  font-weight: 700;
   height: 40px;
-  justify-content: center;
   margin-bottom: 8px;
+  object-fit: contain;
   width: 40px;
 }
 
