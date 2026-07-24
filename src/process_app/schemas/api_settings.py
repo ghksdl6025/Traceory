@@ -27,3 +27,21 @@ class StorageStatusResponse(BaseModel):
 
 class StorageCleanupResponse(BaseModel):
     cleared: list[str]
+
+
+class UpdateCheckResponse(BaseModel):
+    current_version: str
+    latest_version: str
+    update_available: bool
+    release_name: str
+    release_notes: str
+    release_url: str
+    installer_url: str | None = None
+    checksum_url: str | None = None
+
+
+class UpdateProgressResponse(BaseModel):
+    status: str
+    progress: int = 0
+    version: str | None = None
+    message: str | None = None

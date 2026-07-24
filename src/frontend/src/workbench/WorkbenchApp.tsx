@@ -31,11 +31,17 @@ import { getHealth, type HealthResponse } from "../api/health";
 import {
   clearRuntimeArtifacts,
   clearStorageCaches,
+  checkForUpdate,
   getAppSettings,
   getStorageStatus,
+  getUpdateProgress,
+  installDownloadedUpdate,
+  startUpdateDownload,
   updateAppSettings,
   type AppSettings,
   type StorageAreaStatus,
+  type UpdateInfo,
+  type UpdateProgress,
 } from "../api/settings";
 import { compareVariants } from "../api/variants";
 import { deleteDocument, listDocuments, uploadDocument, type DocumentRecord } from "../api/documents";
@@ -93,6 +99,9 @@ export function WorkbenchApp() {
   const screenLabel = screenName(screen);
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [healthError, setHealthError] = useState(false);
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+  const [updateProgress, setUpdateProgress] = useState<UpdateProgress | null>(null);
+  const [showUpdate, setShowUpdate] = useState(false);
   const [showOnboarding, setShowOnboarding] = useState(
     () => window.localStorage.getItem(ONBOARDING_STORAGE_KEY) !== "true",
   );
@@ -118,7 +127,60 @@ export function WorkbenchApp() {
 
   useEffect(() => {
     void refreshHealth();
+    checkForUpdate()
+      .then((nextUpdate) => {
+        setUpdateInfo(nextUpdate);
+        if (
+          nextUpdate.update_available
+          && window.localStorage.getItem("traceory:dismissed-update") !== nextUpdate.latest_version
+        ) {
+          setShowUpdate(true);
+        }
+      })
+      .catch(() => undefined);
   }, []);
+
+  useEffect(() => {
+    if (updateProgress?.status !== "downloading") return;
+    const timer = window.setInterval(() => {
+      getUpdateProgress()
+        .then((progress) => {
+          setUpdateProgress(progress);
+          if (progress.status === "ready") {
+            void installDownloadedUpdate().then(setUpdateProgress).catch((error) => {
+              setUpdateProgress({
+                status: "failed",
+                progress: progress.progress,
+                version: progress.version,
+                message: readUiError(error),
+              });
+            });
+          }
+        })
+        .catch(() => undefined);
+    }, 500);
+    return () => window.clearInterval(timer);
+  }, [updateProgress?.status]);
+
+  async function startAutomaticUpdate() {
+    try {
+      setUpdateProgress(await startUpdateDownload());
+    } catch (error) {
+      setUpdateProgress({
+        status: "failed",
+        progress: 0,
+        version: updateInfo?.latest_version ?? null,
+        message: readUiError(error),
+      });
+    }
+  }
+
+  function dismissUpdate() {
+    if (updateInfo) {
+      window.localStorage.setItem("traceory:dismissed-update", updateInfo.latest_version);
+    }
+    setShowUpdate(false);
+  }
 
   return (
     <div className="workbench-shell">
@@ -155,6 +217,11 @@ export function WorkbenchApp() {
             />
             {(phase === "queued" || phase === "running") && (
               <StatusPill tone="info" label={tr("Analyzing", "Analyse läuft")} />
+            )}
+            {updateInfo?.update_available && (
+              <button className="ghost icon-button" onClick={() => setShowUpdate(true)} type="button">
+                {tr(`Update ${updateInfo.latest_version}`, `Update ${updateInfo.latest_version}`)}
+              </button>
             )}
             {activeRun?.approval_id && <span className="pill warning">{tr("Approval needed", "Freigabe erforderlich")}</span>}
             <label className="language-select">
@@ -193,6 +260,72 @@ export function WorkbenchApp() {
           }}
         />
       )}
+      {showUpdate && updateInfo && (
+        <UpdateDialog
+          info={updateInfo}
+          onAutomatic={() => void startAutomaticUpdate()}
+          onClose={dismissUpdate}
+          progress={updateProgress}
+        />
+      )}
+    </div>
+  );
+}
+
+function UpdateDialog({
+  info,
+  onAutomatic,
+  onClose,
+  progress,
+}: {
+  info: UpdateInfo;
+  onAutomatic: () => void;
+  onClose: () => void;
+  progress: UpdateProgress | null;
+}) {
+  if (progress && progress.status !== "idle") {
+    return (
+      <div className="update-screen" role="dialog" aria-modal="true" aria-label={tr("Traceory update", "Traceory-Update")}>
+        <img src="/traceory-icon.png" alt="" />
+        <h2>{progress.status === "failed" ? tr("Update failed", "Update fehlgeschlagen") : tr("Updating Traceory", "Traceory wird aktualisiert")}</h2>
+        <p>{progress.message}</p>
+        <progress max="100" value={progress.progress} />
+        <strong>{progress.progress}%</strong>
+        {(progress.status === "failed" || progress.status === "ready") && (
+          <div className="update-actions">
+            <a className="button-link" href={info.release_url} rel="noreferrer" target="_blank">
+              {tr("Download manually", "Manuell herunterladen")}
+            </a>
+            <button className="ghost" onClick={onClose} type="button">{tr("Close", "Schließen")}</button>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="onboarding-backdrop">
+      <section className="update-dialog" role="dialog" aria-modal="true" aria-labelledby="update-title">
+        <div className="update-heading">
+          <img src="/traceory-icon.png" alt="" />
+          <div>
+            <p className="eyebrow">{tr("Update available", "Update verfügbar")}</p>
+            <h2 id="update-title">Traceory v{info.latest_version}</h2>
+          </div>
+        </div>
+        <p>{tr("A new version is ready. Would you like to update now?", "Eine neue Version ist verfügbar. Möchten Sie jetzt aktualisieren?")}</p>
+        <div className="update-actions">
+          <a className="ghost button-link" href={info.release_url} rel="noreferrer" target="_blank">
+            {tr("Release notes", "Versionshinweise")}
+          </a>
+          <span />
+          <button onClick={onAutomatic} type="button">{tr("Automatic", "Automatisch")}</button>
+          <a className="ghost button-link" href={info.installer_url ?? info.release_url} rel="noreferrer" target="_blank">
+            {tr("Manual", "Manuell")}
+          </a>
+          <button className="ghost" onClick={onClose} type="button">{tr("Not now", "Nicht jetzt")}</button>
+        </div>
+      </section>
     </div>
   );
 }

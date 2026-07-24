@@ -2431,6 +2431,86 @@ button.text-button {
   width: 100%;
 }
 
+.update-dialog {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  box-shadow: 0 20px 55px rgb(15 23 42 / 22%);
+  padding: 24px;
+  width: min(620px, 100%);
+}
+
+.update-heading,
+.update-actions {
+  align-items: center;
+  display: flex;
+  gap: 12px;
+}
+
+.update-heading {
+  margin-bottom: 20px;
+}
+
+.update-heading img {
+  height: 48px;
+  width: 48px;
+}
+
+.update-heading h2,
+.update-heading p {
+  margin: 0;
+}
+
+.update-actions {
+  border-top: 1px solid var(--color-border-soft);
+  margin-top: 24px;
+  padding-top: 16px;
+}
+
+.update-actions span {
+  flex: 1;
+}
+
+.button-link {
+  align-items: center;
+  display: inline-flex;
+  justify-content: center;
+  text-decoration: none;
+}
+
+.update-screen {
+  align-items: center;
+  background: #087fc9;
+  color: white;
+  display: flex;
+  flex-direction: column;
+  inset: 0;
+  justify-content: center;
+  position: fixed;
+  z-index: 1100;
+}
+
+.update-screen img {
+  height: 88px;
+  margin-bottom: 20px;
+  width: 88px;
+}
+
+.update-screen h2,
+.update-screen p {
+  margin: 4px 0;
+}
+
+.update-screen progress {
+  accent-color: white;
+  margin: 22px 0 8px;
+  width: min(320px, 70vw);
+}
+
+.update-screen .update-actions {
+  border: 0;
+}
+
 .onboarding-header,
 .onboarding-actions {
   align-items: center;

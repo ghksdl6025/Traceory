@@ -1,5 +1,5 @@
 #define AppName "Agentic Process Analyst"
-#define AppVersion "0.6.1"
+#define AppVersion "0.6.2"
 #define AppExeName "AgenticProcessAnalyst.exe"
 
 [Setup]
@@ -28,4 +28,4 @@ Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExeName}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"
 
 [Run]
-Filename: "{app}\{#AppExeName}"; Description: "Launch {#AppName}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#AppExeName}"; Description: "Launch {#AppName}"; Flags: nowait postinstall

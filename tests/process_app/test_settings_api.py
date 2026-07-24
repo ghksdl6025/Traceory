@@ -1,7 +1,11 @@
+import hashlib
+from io import BytesIO
+
 from fastapi.testclient import TestClient
 
 from process_app.config import settings
 from process_app.main import create_app
+from process_app.services import update_service
 
 
 def test_settings_api_stores_model_and_encrypted_key(tmp_path, monkeypatch):
@@ -61,3 +65,71 @@ def test_storage_cleanup_keeps_uploaded_logs(tmp_path, monkeypatch):
     assert not (settings.artifacts_dir / "trace.csv").exists()
     assert not (tmp_path / "analysis_cache" / "profile.json").exists()
     assert not (settings.web_evidence_cache_dir / "web.json").exists()
+
+
+def test_update_check_uses_github_release_assets(monkeypatch):
+    monkeypatch.setattr(
+        "process_app.services.update_service._read_json",
+        lambda _url: {
+            "tag_name": "v9.8.7",
+            "name": "Traceory v9.8.7",
+            "body": "Release notes",
+            "html_url": "https://github.com/ghksdl6025/Traceory/releases/tag/v9.8.7",
+            "assets": [
+                {
+                    "name": "AgenticProcessAnalyst-Setup-9.8.7.exe",
+                    "browser_download_url": "https://example.test/installer.exe",
+                },
+                {
+                    "name": "AgenticProcessAnalyst-Setup-9.8.7.exe.sha256",
+                    "browser_download_url": "https://example.test/installer.exe.sha256",
+                },
+            ],
+        },
+    )
+
+    payload = TestClient(create_app()).get("/api/settings/update").json()
+
+    assert payload["current_version"] == "0.6.2"
+    assert payload["latest_version"] == "9.8.7"
+    assert payload["update_available"] is True
+    assert payload["installer_url"].endswith("installer.exe")
+    assert payload["checksum_url"].endswith("installer.exe.sha256")
+
+
+def test_update_download_verifies_checksum(tmp_path, monkeypatch):
+    installer_bytes = b"traceory installer"
+    checksum = hashlib.sha256(installer_bytes).hexdigest()
+
+    class FakeResponse(BytesIO):
+        def __init__(self, content: bytes):
+            super().__init__(content)
+            self.headers = {"Content-Length": str(len(content))}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            self.close()
+
+    responses = iter(
+        [
+            FakeResponse(f"{checksum}  installer.exe\n".encode("ascii")),
+            FakeResponse(installer_bytes),
+        ]
+    )
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(update_service.urllib.request, "urlopen", lambda *_args, **_kwargs: next(responses))
+    monkeypatch.setattr(update_service, "_download", {"status": "downloading", "progress": 0})
+
+    update_service._download_release(
+        {
+            "latest_version": "9.8.7",
+            "installer_url": "https://example.test/installer.exe",
+            "checksum_url": "https://example.test/installer.exe.sha256",
+        }
+    )
+
+    assert update_service._download["status"] == "ready"
+    assert update_service._download["progress"] == 100
+    assert update_service._download["installer_path"].read_bytes() == installer_bytes

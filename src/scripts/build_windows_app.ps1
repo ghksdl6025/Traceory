@@ -105,7 +105,7 @@ try {
 
     & $iscc src\desktop\windows-installer.iss
     Assert-NativeSuccess "Inno Setup build"
-    $installer = Join-Path $repoRoot "dist\installer\AgenticProcessAnalyst-Setup-0.6.1.exe"
+    $installer = Join-Path $repoRoot "dist\installer\AgenticProcessAnalyst-Setup-0.6.2.exe"
     if ($signingReady) {
         Sign-ReleaseFile $installer $signTool
     }
