@@ -39,7 +39,7 @@ without learning a query language first.
 | 📚 Process documents | Add PDF, Markdown, or text policies for grounded answers |
 
 <p align="center">
-  <img src=".github/assets/agent-workspace.png" alt="Traceory analysis workspace" width="900">
+  <img src="src/resources/agent-workspace.png" alt="Traceory analysis workspace" width="900">
 </p>
 
 ## 🚀 Getting started

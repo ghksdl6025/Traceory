@@ -24,3 +24,5 @@ src/frontend/tsconfig.tsbuildinfo
 src/frontend/*-review.png
 /build/
 /dist/
+/.github/
+/tests/
