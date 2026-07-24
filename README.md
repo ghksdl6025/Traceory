@@ -12,13 +12,13 @@
 
 <p align="center">
   <img alt="Windows" src="https://img.shields.io/badge/Windows-x64-2f80ed?style=flat-square">
-  <img alt="Release" src="https://img.shields.io/badge/release-v0.6.0_preview-39b98a?style=flat-square">
+  <img alt="Release" src="https://img.shields.io/badge/release-v0.6.1_preview-39b98a?style=flat-square">
   <img alt="License" src="https://img.shields.io/badge/license-MIT-f28b66?style=flat-square">
 </p>
 
 <p align="center">
   <strong>
-    <a href="https://github.com/ghksdl6025/Traceory/releases/download/v0.6.0/AgenticProcessAnalyst-Setup-0.6.0.exe">
+    <a href="https://github.com/ghksdl6025/Traceory/releases/download/v0.6.1/AgenticProcessAnalyst-Setup-0.6.1.exe">
       🪟 Download for Windows
     </a>
   </strong>
