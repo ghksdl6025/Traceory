@@ -19,6 +19,10 @@ export type LogUploadResponse = {
   detected_resource_column?: string | null;
   content_hash?: string | null;
   version?: number;
+  source_log_id?: string | null;
+  transformation_type?: "milestone_to_event_log" | null;
+  milestone_mapping?: MilestonePreviewRequest | null;
+  transformation_warnings?: LogValidationIssue[];
   column_mapping?: LogColumnMapping | null;
   process_context?: {
     summary: string;
@@ -46,10 +50,46 @@ export type LogValidationIssue = {
 };
 
 export type LogColumnMapping = {
-  case_id_column: string | null;
-  activity_column: string | null;
-  timestamp_column: string | null;
-  resource_column: string | null;
+    case_id_column: string | null;
+    activity_column: string | null;
+    timestamp_column: string | null;
+    resource_column: string | null;
+};
+
+export type LogInputDiagnosis = {
+  input_type: "event_log" | "milestone_table" | "snapshot_table" | "unknown";
+  readiness: "ready" | "needs_confirmation" | "needs_conversion" | "limited" | "not_ready";
+  can_reconstruct_history: boolean;
+  message: string;
+  candidate_case_id_column: string | null;
+  candidate_milestone_columns: string[];
+};
+
+export type MilestoneEventPreview = {
+  case_id: string;
+  activity: string;
+  timestamp: string;
+  source_row_number: number;
+  source_column: string;
+  attributes: Record<string, unknown>;
+};
+
+export type MilestonePreviewRequest = {
+  case_id_column?: string | null;
+  milestone_columns?: string[];
+  activity_names?: Record<string, string>;
+};
+
+export type MilestonePreviewResponse = {
+  log_id: string;
+  case_id_column: string;
+  milestone_columns: string[];
+  activity_names: Record<string, string>;
+  preserved_attribute_columns: string[];
+  case_count: number;
+  event_count: number;
+  preview_events: MilestoneEventPreview[];
+  warnings: LogValidationIssue[];
 };
 
 export type LogProfileResponse = {
@@ -59,6 +99,7 @@ export type LogProfileResponse = {
   column_count: number;
   columns: string[];
   detected_mapping: LogColumnMapping;
+  input_diagnosis: LogInputDiagnosis;
   validation_issues: LogValidationIssue[];
   case_count: number | null;
   event_count: number;

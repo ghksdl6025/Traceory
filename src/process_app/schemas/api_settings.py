@@ -2,6 +2,7 @@ from pydantic import BaseModel, Field
 
 
 class AppSettingsResponse(BaseModel):
+    app_version: str
     openai_api_key_configured: bool
     openai_model: str
     openai_model_choices: list[str]

@@ -2,7 +2,11 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from process_app.schemas.api_log_profile import LogColumnMapping
+from process_app.schemas.api_log_profile import (
+    LogColumnMapping,
+    LogValidationIssue,
+    MilestonePreviewRequest,
+)
 
 
 class SuggestedCaseFilter(BaseModel):
@@ -47,3 +51,7 @@ class LogUploadResponse(BaseModel):
     process_context: LogProcessContext | None = None
     content_hash: str | None = None
     version: int = 1
+    source_log_id: str | None = None
+    transformation_type: Literal["milestone_to_event_log"] | None = None
+    milestone_mapping: MilestonePreviewRequest | None = None
+    transformation_warnings: list[LogValidationIssue] = Field(default_factory=list)

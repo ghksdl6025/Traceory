@@ -28,6 +28,7 @@ import "@xyflow/react/dist/style.css";import {
 import { artifactUrl } from "../api/artifacts";
 import { getCaseFilterOptions } from "../api/cases";
 import { getHealth, type HealthResponse } from "../api/health";
+import { getMilestonePreview } from "../api/logs";
 import {
   clearRuntimeArtifacts,
   clearStorageCaches,
@@ -55,7 +56,10 @@ import type {
   CaseFilterMetadataResponse,
   CaseFilterOption,
   LogColumnMapping,
+  LogInputDiagnosis,
   LogUploadResponse,
+  MilestonePreviewRequest,
+  MilestonePreviewResponse,
   ProcessMapMetric,
   VariantListResponse,
   VariantComparisonResponse,
@@ -125,11 +129,16 @@ export function WorkbenchApp() {
       .catch(() => setHealthError(true));
   }
 
+  async function refreshUpdate(): Promise<UpdateInfo> {
+    const nextUpdate = await checkForUpdate();
+    setUpdateInfo(nextUpdate);
+    return nextUpdate;
+  }
+
   useEffect(() => {
     void refreshHealth();
-    checkForUpdate()
+    refreshUpdate()
       .then((nextUpdate) => {
-        setUpdateInfo(nextUpdate);
         if (
           nextUpdate.update_available
           && window.localStorage.getItem("traceory:dismissed-update") !== nextUpdate.latest_version
@@ -245,7 +254,13 @@ export function WorkbenchApp() {
           {screen === "agent" && <AgentScreen />}
           {screen === "artifacts" && <ArtifactsScreen />}
           {screen === "settings" && (
-            <SettingsScreen onSaved={refreshHealth} onStartOnboarding={() => setShowOnboarding(true)} />
+            <SettingsScreen
+              onCheckUpdate={refreshUpdate}
+              onOpenUpdate={() => setShowUpdate(true)}
+              onSaved={refreshHealth}
+              onStartOnboarding={() => setShowOnboarding(true)}
+              updateInfo={updateInfo}
+            />
           )}
         </main>
       </div>
@@ -331,16 +346,23 @@ function UpdateDialog({
 }
 
 function SettingsScreen({
+  onCheckUpdate,
+  onOpenUpdate,
   onSaved,
   onStartOnboarding,
+  updateInfo,
 }: {
+  onCheckUpdate: () => Promise<UpdateInfo>;
+  onOpenUpdate: () => void;
   onSaved: () => Promise<void>;
   onStartOnboarding: () => void;
+  updateInfo: UpdateInfo | null;
 }) {
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [apiKey, setApiKey] = useState("");
   const [model, setModel] = useState("gpt-5.5");
   const [status, setStatus] = useState("");
+  const [updateStatus, setUpdateStatus] = useState("");
 
   useEffect(() => {
     getAppSettings().then((next) => {
@@ -378,10 +400,24 @@ function SettingsScreen({
     }
   }
 
+  async function checkUpdates() {
+    setUpdateStatus(tr("Checking for updates...", "Nach Updates wird gesucht..."));
+    try {
+      const info = await onCheckUpdate();
+      setUpdateStatus(
+        info.update_available
+          ? tr(`Version ${info.latest_version} is available.`, `Version ${info.latest_version} ist verfügbar.`)
+          : tr("Traceory is up to date.", "Traceory ist auf dem neuesten Stand."),
+      );
+    } catch (error) {
+      setUpdateStatus(readUiError(error));
+    }
+  }
+
   return (
     <section className="settings-layout">
       <PageIntro title={tr("Settings", "Einstellungen")} description={tr("Configure the AI provider used for web evidence and agent follow-up.", "Konfigurieren Sie den KI-Anbieter für Webquellen und Agentenantworten.")} />
-      <section className="panel settings-card">
+      <section className="panel settings-card settings-primary">
         <h3>{tr("AI provider", "KI-Anbieter")}</h3>
         <p className="muted">
           {tr("API keys are stored locally with Windows DPAPI encryption. The key is never shown after saving.", "API-Schlüssel werden lokal mit Windows DPAPI verschlüsselt. Nach dem Speichern wird der Schlüssel nicht mehr angezeigt.")}
@@ -415,7 +451,24 @@ function SettingsScreen({
         </div>
         {status && <p className="muted">{status}</p>}
       </section>
-      <section className="panel settings-card">
+      <section className="panel settings-card settings-update">
+        <h3>{tr("App updates", "App-Updates")}</h3>
+        <div className="version-row">
+          <Metric label={tr("Installed", "Installiert")} value={`v${settings?.app_version ?? "..."}`} />
+          <Metric
+            label={tr("Latest", "Neueste Version")}
+            value={updateInfo ? `v${updateInfo.latest_version}` : tr("Not checked", "Nicht geprüft")}
+          />
+        </div>
+        <div className="button-row">
+          <button className="ghost" onClick={() => void checkUpdates()} type="button">{tr("Check for updates", "Nach Updates suchen")}</button>
+          {updateInfo?.update_available && (
+            <button onClick={onOpenUpdate} type="button">{tr("Update now", "Jetzt aktualisieren")}</button>
+          )}
+        </div>
+        {updateStatus && <p className="settings-message">{updateStatus}</p>}
+      </section>
+      <section className="panel settings-card settings-help">
         <h3>{tr("Help & onboarding", "Hilfe & Einführung")}</h3>
         <p className="muted">{tr("Review the short guide to importing a log and using optional AI features.", "Öffnen Sie die Kurzanleitung zum Log-Import und zu optionalen KI-Funktionen.")}</p>
         <button className="ghost" onClick={onStartOnboarding} type="button">{tr("Replay guide", "Anleitung erneut anzeigen")}</button>
@@ -456,7 +509,7 @@ function StorageMaintenancePanel() {
   }
 
   return (
-    <section className="panel settings-card">
+    <section className="panel settings-card settings-storage">
       <h3>{tr("Local storage", "Lokaler Speicher")}</h3>
       <p className="muted">{tr("Uploaded logs and documents are user data. Caches and run artifacts can be safely rebuilt.", "Hochgeladene Logs und Dokumente sind Nutzerdaten. Caches und Analysedateien können neu erstellt werden.")}</p>
       <div className="storage-area-list">
@@ -498,10 +551,17 @@ function ImportScreen() {
     mappingStatus,
     mappingError,
     confirmColumnMapping,
+    confirmMilestoneConversion,
     profile,
   } = useWorkbench();
   const [file, setFile] = useState<File | null>(null);
   const [mapping, setMapping] = useState<LogColumnMapping>(emptyMapping);
+  const [milestonePreview, setMilestonePreview] = useState<MilestonePreviewResponse | null>(null);
+  const [milestonePreviewStatus, setMilestonePreviewStatus] = useState<"idle" | "loading" | "loaded" | "error">("idle");
+  const [milestonePreviewError, setMilestonePreviewError] = useState("");
+  const [milestoneCaseColumn, setMilestoneCaseColumn] = useState("");
+  const [milestoneColumns, setMilestoneColumns] = useState<string[]>([]);
+  const [milestoneActivityNames, setMilestoneActivityNames] = useState<Record<string, string>>({});
   const [activeImportStep, setActiveImportStep] = useState(1);
   const stepTrackRef = useRef<HTMLDivElement | null>(null);
   const mappingRef = useRef<HTMLElement | null>(null);
@@ -509,10 +569,17 @@ function ImportScreen() {
   const savingMapping = mappingStatus === "loading";
   const previewColumns = preview?.columns ?? activeLog?.columns ?? [];
   const canConfirmMapping = Boolean(mapping.case_id_column && mapping.activity_column && mapping.timestamp_column);
+  const isMilestoneTable = profile?.input_diagnosis.input_type === "milestone_table";
+  const milestoneRequest: MilestonePreviewRequest = {
+    case_id_column: milestoneCaseColumn || null,
+    milestone_columns: milestoneColumns,
+    activity_names: milestoneActivityNames,
+  };
 
   useEffect(() => {
     if (!activeLog) {
       setMapping(emptyMapping);
+      setMilestonePreview(null);
       return;
     }
     setMapping({
@@ -522,6 +589,53 @@ function ImportScreen() {
       resource_column: activeLog.column_mapping?.resource_column ?? activeLog.detected_resource_column ?? null,
     });
   }, [activeLog]);
+
+  useEffect(() => {
+    if (!isMilestoneTable || !profile) return;
+    const saved = activeLog?.milestone_mapping;
+    const columns = saved?.milestone_columns?.length
+      ? saved.milestone_columns
+      : profile.input_diagnosis.candidate_milestone_columns;
+    setMilestoneCaseColumn(
+      saved?.case_id_column
+      ?? profile.input_diagnosis.candidate_case_id_column
+      ?? "",
+    );
+    setMilestoneColumns(columns);
+    setMilestoneActivityNames(Object.fromEntries(
+      columns.map((column) => [
+        column,
+        saved?.activity_names?.[column] ?? defaultMilestoneName(column),
+      ]),
+    ));
+    setMilestonePreview(null);
+    setMilestonePreviewStatus("idle");
+  }, [activeLog?.milestone_mapping, isMilestoneTable, profile?.log_id]);
+
+  async function loadMilestonePreview() {
+    if (!activeLog || milestonePreviewStatus === "loading") return;
+    setMilestonePreviewStatus("loading");
+    setMilestonePreviewError("");
+    try {
+      setMilestonePreview(await getMilestonePreview(activeLog.log_id, milestoneRequest));
+      setMilestonePreviewStatus("loaded");
+    } catch (error) {
+      setMilestonePreviewStatus("error");
+      setMilestonePreviewError(readUiError(error));
+    }
+  }
+
+  function updateMilestoneSelection(column: string, selected: boolean) {
+    setMilestoneColumns((columns) =>
+      selected ? [...columns, column] : columns.filter((item) => item !== column),
+    );
+    setMilestonePreview(null);
+  }
+
+  function updateMilestoneName(column: string, name: string) {
+    setMilestoneActivityNames((names) => ({ ...names, [column]: name }));
+    setMilestonePreview(null);
+  }
 
   useEffect(() => {
     if (activeLog && previewStatus === "loaded") {
@@ -615,6 +729,12 @@ function ImportScreen() {
             ) : (
               <p className="muted">{tr("Upload or open an event log to see detected columns and preview rows.", "Laden oder öffnen Sie ein Event Log, um erkannte Spalten und eine Vorschau zu sehen.")}</p>
             )}
+            {profile && (
+              <div className={`input-diagnosis ${profile.input_diagnosis.readiness}`}>
+                <strong>{inputTypeLabel(profile.input_diagnosis.input_type)}</strong>
+                <span>{profile.input_diagnosis.message}</span>
+              </div>
+            )}
           </section>
           {previewStatus === "loading" && <section className="panel">{tr("Loading preview...", "Vorschau wird geladen...")}</section>}
           {previewError && <ErrorMessage message={previewError} />}
@@ -625,65 +745,138 @@ function ImportScreen() {
           {mappingError && <ErrorMessage message={mappingError} />}
           {activeLog ? (
             <>
-              <section className="panel mapping-panel" ref={mappingRef}>
-                <div>
-                  <p className="eyebrow">{tr("Step 3", "Schritt 3")}</p>
-                  <h3>{tr("Confirm event-log columns", "Event-Log-Spalten bestätigen")}</h3>
-                  <p className="muted">
-                    {tr("Before the app builds a process map, confirm which columns mean case, activity, and time.", "Bestätigen Sie vor der Erstellung der Prozesskarte die Spalten für Fall, Aktivität und Zeit.")}
-                  </p>
-                </div>
-                <div className="mapping-grid">
-                  <MappingSelect
-                    columns={previewColumns}
-                    label={tr("Case ID", "Fall-ID")}
-                    required
-                    value={mapping.case_id_column}
-                    onChange={(value) => setMappingColumn("case_id_column", value)}
-                  />
-                  <MappingSelect
-                    columns={previewColumns}
-                    label={tr("Activity", "Aktivität")}
-                    required
-                    value={mapping.activity_column}
-                    onChange={(value) => setMappingColumn("activity_column", value)}
-                  />
-                  <MappingSelect
-                    columns={previewColumns}
-                    label={tr("Timestamp", "Zeitstempel")}
-                    required
-                    value={mapping.timestamp_column}
-                    onChange={(value) => setMappingColumn("timestamp_column", value)}
-                  />
-                  <MappingSelect
-                    columns={previewColumns}
-                    label={tr("Resource", "Ressource")}
-                    value={mapping.resource_column}
-                    onChange={(value) => setMappingColumn("resource_column", value)}
-                  />
-                </div>
-                <button
-                  disabled={!canConfirmMapping || savingMapping}
-                  onClick={() => void confirmColumnMapping(mapping)}
-                  type="button"
-                >
-                  {savingMapping ? tr("Opening map...", "Karte wird geöffnet...") : tr("Confirm mapping and build workbench", "Zuordnung bestätigen und Arbeitsbereich erstellen")}
-                </button>
-              </section>
-              <Table
-                title={tr("Detected columns", "Erkannte Spalten")}
-                columns={[tr("Column", "Spalte"), tr("Detected role", "Erkannte Rolle")]}
-                rows={activeLog.columns.map((column) => [column, roleForUploadColumn(column, activeLog, mapping)])}
-              />
-              {profile && (
-                <section className="panel">
-                  <h3>{tr("Validation", "Validierung")}</h3>
-                  {profile.validation_issues.length ? (
-                    <ul>{profile.validation_issues.map((issue) => <li key={issue.code + issue.message}>{issue.severity}: {issue.message}</li>)}</ul>
-                  ) : (
-                    <p className="muted">{tr("No validation issues reported.", "Keine Validierungsprobleme gefunden.")}</p>
+              {isMilestoneTable ? (
+                <>
+                  <section className="panel mapping-panel">
+                    <div>
+                      <p className="eyebrow">{tr("Step 3", "Schritt 3")}</p>
+                      <h3>{tr("Preview generated events", "Erzeugte Ereignisse prüfen")}</h3>
+                      <p className="muted">
+                        {tr(
+                          "Traceory will turn each non-empty milestone date into an event. This preview does not change the source file.",
+                          "Traceory wandelt jeden ausgefüllten Meilenstein in ein Ereignis um. Diese Vorschau ändert die Quelldatei nicht.",
+                        )}
+                      </p>
+                    </div>
+                    <div className="milestone-summary">
+                      <label className="mapping-field">
+                        <span>{tr("Business object ID", "Geschäftsobjekt-ID")}</span>
+                        <select
+                          value={milestoneCaseColumn}
+                          onChange={(event) => {
+                            setMilestoneCaseColumn(event.target.value);
+                            setMilestonePreview(null);
+                          }}
+                        >
+                          <option value="">{tr("Select column", "Spalte auswählen")}</option>
+                          {previewColumns.map((column) => <option key={column} value={column}>{column}</option>)}
+                        </select>
+                      </label>
+                      <strong>{tr("Milestone events", "Meilensteinereignisse")}</strong>
+                      <div className="milestone-fields">
+                        {profile.input_diagnosis.candidate_milestone_columns.map((column) => (
+                          <label key={column}>
+                            <input
+                              checked={milestoneColumns.includes(column)}
+                              onChange={(event) => updateMilestoneSelection(column, event.target.checked)}
+                              type="checkbox"
+                            />
+                            <span>{column}</span>
+                            <input
+                              aria-label={`${column} activity name`}
+                              disabled={!milestoneColumns.includes(column)}
+                              onChange={(event) => updateMilestoneName(column, event.target.value)}
+                              value={milestoneActivityNames[column] ?? ""}
+                            />
+                          </label>
+                        ))}
+                      </div>
+                    </div>
+                    <button
+                      disabled={
+                        milestonePreviewStatus === "loading"
+                        || !milestoneCaseColumn
+                        || milestoneColumns.length < 2
+                      }
+                      onClick={() => void loadMilestonePreview()}
+                      type="button"
+                    >
+                      {milestonePreviewStatus === "loading"
+                        ? tr("Preparing preview...", "Vorschau wird erstellt...")
+                        : tr("Preview candidate events", "Ereignisvorschau öffnen")}
+                    </button>
+                  </section>
+                  {milestonePreviewError && <ErrorMessage message={milestonePreviewError} />}
+                  {milestonePreview && (
+                    <>
+                      <section className="panel milestone-result">
+                        <strong>{milestonePreview.case_count.toLocaleString()} {tr("objects", "Objekte")} · {milestonePreview.event_count.toLocaleString()} {tr("generated events", "erzeugte Ereignisse")}</strong>
+                        {milestonePreview.warnings.length > 0 && (
+                          <ul>
+                            {milestonePreview.warnings.map((warning) => (
+                              <li key={`${warning.code}-${warning.column ?? ""}`}>{warning.message}</li>
+                            ))}
+                          </ul>
+                        )}
+                      </section>
+                      <PreviewTable
+                        columns={["Case ID", "Activity", "Timestamp", "Source row", "Source column"]}
+                        rows={milestonePreview.preview_events.map((event) => ({
+                          "Case ID": event.case_id,
+                          Activity: event.activity,
+                          Timestamp: event.timestamp,
+                          "Source row": event.source_row_number,
+                          "Source column": event.source_column,
+                        }))}
+                      />
+                      <button
+                        disabled={savingMapping}
+                        onClick={() => void confirmMilestoneConversion(milestoneRequest)}
+                        type="button"
+                      >
+                        {savingMapping
+                          ? tr("Building workbench...", "Arbeitsbereich wird erstellt...")
+                          : tr("Confirm and build workbench", "Bestätigen und Arbeitsbereich erstellen")}
+                      </button>
+                    </>
                   )}
-                </section>
+                </>
+              ) : (
+                <>
+                  <section className="panel mapping-panel" ref={mappingRef}>
+                    <div>
+                      <p className="eyebrow">{tr("Step 3", "Schritt 3")}</p>
+                      <h3>{tr("Confirm event-log columns", "Event-Log-Spalten bestätigen")}</h3>
+                      <p className="muted">
+                        {tr("Before the app builds a process map, confirm which columns mean case, activity, and time.", "Bestätigen Sie vor der Erstellung der Prozesskarte die Spalten für Fall, Aktivität und Zeit.")}
+                      </p>
+                    </div>
+                    <div className="mapping-grid">
+                      <MappingSelect columns={previewColumns} label={tr("Case ID", "Fall-ID")} required value={mapping.case_id_column} onChange={(value) => setMappingColumn("case_id_column", value)} />
+                      <MappingSelect columns={previewColumns} label={tr("Activity", "Aktivität")} required value={mapping.activity_column} onChange={(value) => setMappingColumn("activity_column", value)} />
+                      <MappingSelect columns={previewColumns} label={tr("Timestamp", "Zeitstempel")} required value={mapping.timestamp_column} onChange={(value) => setMappingColumn("timestamp_column", value)} />
+                      <MappingSelect columns={previewColumns} label={tr("Resource", "Ressource")} value={mapping.resource_column} onChange={(value) => setMappingColumn("resource_column", value)} />
+                    </div>
+                    <button disabled={!canConfirmMapping || savingMapping} onClick={() => void confirmColumnMapping(mapping)} type="button">
+                      {savingMapping ? tr("Opening map...", "Karte wird geöffnet...") : tr("Confirm mapping and build workbench", "Zuordnung bestätigen und Arbeitsbereich erstellen")}
+                    </button>
+                  </section>
+                  <Table
+                    title={tr("Detected columns", "Erkannte Spalten")}
+                    columns={[tr("Column", "Spalte"), tr("Detected role", "Erkannte Rolle")]}
+                    rows={activeLog.columns.map((column) => [column, roleForUploadColumn(column, activeLog, mapping)])}
+                  />
+                  {profile && (
+                    <section className="panel">
+                      <h3>{tr("Validation", "Validierung")}</h3>
+                      {profile.validation_issues.length ? (
+                        <ul>{profile.validation_issues.map((issue) => <li key={issue.code + issue.message}>{issue.severity}: {issue.message}</li>)}</ul>
+                      ) : (
+                        <p className="muted">{tr("No validation issues reported.", "Keine Validierungsprobleme gefunden.")}</p>
+                      )}
+                    </section>
+                  )}
+                </>
               )}
             </>
           ) : (
@@ -2169,6 +2362,25 @@ function ErrorMessage({ message, onRetry }: { message: string; onRetry?: () => v
 function readUiError(error: unknown): string {
   if (error instanceof Error) return error.message;
   return tr("Request failed.", "Anfrage fehlgeschlagen.");
+}
+
+function inputTypeLabel(inputType: LogInputDiagnosis["input_type"]): string {
+  const labels: Record<LogInputDiagnosis["input_type"], [string, string]> = {
+    event_log: ["Event log detected", "Event Log erkannt"],
+    milestone_table: ["Milestone table detected", "Meilensteintabelle erkannt"],
+    snapshot_table: ["Current-state table detected", "Aktueller Status erkannt"],
+    unknown: ["Structure needs review", "Struktur muss geprüft werden"],
+  };
+  return tr(...labels[inputType]);
+}
+
+function defaultMilestoneName(column: string): string {
+  return column
+    .replace(/(?:_?(?:timestamp|datetime|date|time|at))$/i, "")
+    .replace(/[_-]+/g, " ")
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .trim()
+    .replace(/^./, (letter) => letter.toUpperCase()) || column;
 }
 
 function roleForUploadColumn(

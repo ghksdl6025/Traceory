@@ -1,6 +1,7 @@
 from pathlib import Path
 import csv
 import hashlib
+from io import BytesIO
 import re
 from datetime import UTC, datetime
 from uuid import uuid4
@@ -8,7 +9,11 @@ from uuid import uuid4
 from fastapi import UploadFile
 
 from process_app.config import settings
-from process_app.schemas.api_log_profile import LogColumnMapping
+from process_app.schemas.api_log_profile import (
+    LogColumnMapping,
+    LogValidationIssue,
+    MilestonePreviewRequest,
+)
 from process_app.schemas.api_logs import LogProcessContext, LogUploadResponse
 from process_app.storage.file_store import JsonFileStore
 from process_app.storage.paths import ensure_app_dirs
@@ -106,6 +111,44 @@ class LogService:
     def get_log(self, log_id: str) -> LogUploadResponse | None:
         payload = self._all_with_identity().get(log_id)
         return LogUploadResponse(**payload) if payload else None
+
+    def save_generated_event_log(
+        self,
+        *,
+        source_log_id: str,
+        filename: str,
+        content: bytes,
+        warnings: list[LogValidationIssue],
+    ) -> LogUploadResponse:
+        generated = self.save_upload(
+            UploadFile(filename=_safe_filename(filename), file=BytesIO(content))
+        )
+        payload = self.store.get(generated.log_id)
+        if payload is None:
+            raise LogUploadError("generated_log_missing", "Generated event log was not stored.")
+        payload["source_log_id"] = source_log_id
+        payload["transformation_type"] = "milestone_to_event_log"
+        payload["transformation_warnings"] = [
+            warning.model_dump(mode="json") for warning in warnings
+        ]
+        payload["column_mapping"] = LogColumnMapping(
+            case_id_column="case_id",
+            activity_column="activity",
+            timestamp_column="timestamp",
+        ).model_dump(mode="json")
+        self.store.set(generated.log_id, payload)
+        return LogUploadResponse(**payload)
+
+    def save_milestone_mapping(
+        self,
+        log_id: str,
+        mapping: MilestonePreviewRequest,
+    ) -> None:
+        payload = self.store.get(log_id)
+        if payload is None:
+            return
+        payload["milestone_mapping"] = mapping.model_dump(mode="json")
+        self.store.set(log_id, payload)
 
     def delete_log(self, log_id: str) -> bool:
         payload = self.store.get(log_id)

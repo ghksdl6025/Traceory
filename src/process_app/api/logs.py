@@ -13,6 +13,8 @@ from process_app.schemas.api_log_profile import (
     LogColumnMapping,
     LogPreviewResponse,
     LogProfileResponse,
+    MilestonePreviewRequest,
+    MilestonePreviewResponse,
 )
 from process_app.schemas.api_logs import LogProcessContext, LogUploadResponse
 from process_app.schemas.api_process_map import ProcessMapResponse
@@ -92,6 +94,41 @@ def preview_log(log_id: str, limit: int = Query(default=20, ge=1, le=100)) -> Lo
     if preview is None:
         raise HTTPException(status_code=404, detail=error_detail("log_not_found", "Log not found"))
     return preview
+
+
+@router.post("/{log_id}/milestone-preview", response_model=MilestonePreviewResponse)
+def preview_milestones(
+    log_id: str,
+    request: MilestonePreviewRequest,
+    limit: int = Query(default=20, ge=1, le=100),
+) -> MilestonePreviewResponse:
+    try:
+        preview = LogProfileService().milestone_preview(log_id, request, limit)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=error_detail("invalid_milestone_mapping", str(exc)),
+        ) from exc
+    if preview is None:
+        raise HTTPException(status_code=404, detail=error_detail("log_not_found", "Log not found"))
+    return preview
+
+
+@router.post("/{log_id}/milestone-conversion", response_model=LogUploadResponse)
+def convert_milestones(
+    log_id: str,
+    request: MilestonePreviewRequest,
+) -> LogUploadResponse:
+    try:
+        converted = LogProfileService().confirm_milestone_conversion(log_id, request)
+    except (ValueError, LogUploadError) as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=error_detail("milestone_conversion_failed", str(exc)),
+        ) from exc
+    if converted is None:
+        raise HTTPException(status_code=404, detail=error_detail("log_not_found", "Log not found"))
+    return converted
 
 
 @router.get("/{log_id}/cases", response_model=CaseListResponse)

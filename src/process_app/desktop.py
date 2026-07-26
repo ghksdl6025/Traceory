@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import multiprocessing
 import os
 import socket
@@ -12,6 +13,66 @@ from typing import Any
 
 APP_NAME = "Agentic Process Analyst"
 APP_DATA_DIR_NAME = "AgenticProcessAnalyst"
+
+
+def splash_html(logo_path: Path) -> str:
+    logo = base64.b64encode(logo_path.read_bytes()).decode("ascii")
+    return f"""<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <style>
+    * {{ box-sizing: border-box; }}
+    body {{
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      background: #f3f6fa;
+      color: #10223e;
+      font-family: "Segoe UI", sans-serif;
+    }}
+    main {{ text-align: center; }}
+    img {{
+      width: 112px;
+      height: 112px;
+      border-radius: 24px;
+      box-shadow: 0 14px 36px rgba(11, 51, 112, 0.18);
+    }}
+    h1 {{ margin: 20px 0 7px; font-size: 25px; }}
+    p {{ margin: 0; color: #637087; font-size: 13px; }}
+    .loader {{
+      width: 124px;
+      height: 3px;
+      margin: 22px auto 0;
+      overflow: hidden;
+      border-radius: 4px;
+      background: #dce5f0;
+    }}
+    .loader::after {{
+      content: "";
+      display: block;
+      width: 45%;
+      height: 100%;
+      border-radius: inherit;
+      background: #0877d1;
+      animation: loading 1.2s ease-in-out infinite;
+    }}
+    @keyframes loading {{
+      from {{ transform: translateX(-110%); }}
+      to {{ transform: translateX(230%); }}
+    }}
+  </style>
+</head>
+<body>
+  <main>
+    <img src="data:image/png;base64,{logo}" alt="">
+    <h1>Traceory</h1>
+    <p>Preparing your process workspace...</p>
+    <div class="loader" aria-label="Loading"></div>
+  </main>
+</body>
+</html>"""
 
 
 def bundle_root() -> Path:
@@ -64,39 +125,63 @@ def main() -> None:
     data_dir.mkdir(parents=True, exist_ok=True)
     os.chdir(data_dir)
 
-    mcp_port = find_free_port()
-    api_port = find_free_port()
-    os.environ["PROCESS_MCP_SERVER_URL"] = f"http://127.0.0.1:{mcp_port}/mcp"
-
-    from fastapi.staticfiles import StaticFiles
     import webview
 
-    from mcp_server.process_mining_server import mcp
-    from process_app.main import create_app
+    root = bundle_root()
+    window = webview.create_window(
+        APP_NAME,
+        html=splash_html(root / "resources" / "traceory-icon.png"),
+        width=1440,
+        height=920,
+        min_size=(1100, 700),
+    )
+    servers: list[tuple[Any, threading.Thread]] = []
+    startup_errors: list[Exception] = []
 
-    frontend_dir = bundle_root() / "frontend" / "dist"
-    if not frontend_dir.is_dir():
-        raise FileNotFoundError(f"Bundled frontend was not found: {frontend_dir}")
+    def initialize() -> None:
+        try:
+            mcp_port = find_free_port()
+            api_port = find_free_port()
+            os.environ["PROCESS_MCP_SERVER_URL"] = (
+                f"http://127.0.0.1:{mcp_port}/mcp"
+            )
 
-    api_app = create_app()
-    api_app.mount("/", StaticFiles(directory=frontend_dir, html=True), name="frontend")
+            from fastapi.staticfiles import StaticFiles
 
-    mcp_server, mcp_thread = start_server(mcp.streamable_http_app(), mcp_port)
-    api_server, api_thread = start_server(api_app, api_port)
+            from mcp_server.process_mining_server import mcp
+            from process_app.main import create_app
+
+            frontend_dir = root / "frontend" / "dist"
+            if not frontend_dir.is_dir():
+                raise FileNotFoundError(
+                    f"Bundled frontend was not found: {frontend_dir}"
+                )
+
+            api_app = create_app()
+            api_app.mount(
+                "/",
+                StaticFiles(directory=frontend_dir, html=True),
+                name="frontend",
+            )
+            servers.extend(
+                (
+                    start_server(mcp.streamable_http_app(), mcp_port),
+                    start_server(api_app, api_port),
+                )
+            )
+            window.load_url(f"http://127.0.0.1:{api_port}")
+        except Exception as error:
+            startup_errors.append(error)
+            window.destroy()
+
     try:
-        webview.create_window(
-            APP_NAME,
-            f"http://127.0.0.1:{api_port}",
-            width=1440,
-            height=920,
-            min_size=(1100, 700),
-        )
-        webview.start()
+        webview.start(initialize)
     finally:
-        api_server.should_exit = True
-        mcp_server.should_exit = True
-        api_thread.join(5)
-        mcp_thread.join(5)
+        for server, thread in servers:
+            server.should_exit = True
+            thread.join(5)
+    if startup_errors:
+        raise startup_errors[0]
 
 
 def show_startup_error(error: Exception) -> None:

@@ -6,6 +6,10 @@ import pandas as pd
 
 from process_app.schemas.api_log_profile import (
     LogColumnMapping,
+    LogInputDiagnosis,
+    MilestoneEventPreview,
+    MilestonePreviewRequest,
+    MilestonePreviewResponse,
     LogPreviewResponse,
     LogProfileResponse,
     LogValidationIssue,
@@ -67,6 +71,7 @@ class LogProfileService:
         df = _read_event_log(Path(log.stored_path))
         mapping = log.column_mapping or _detect_mapping(list(df.columns))
         issues = _validate(df, mapping)
+        diagnosis = _diagnose_input(df, mapping, issues)
         valid = not any(issue.severity == "error" for issue in issues)
         kpi_definitions = (
             log.process_context.suggested_kpi_definitions if log.process_context else []
@@ -80,6 +85,7 @@ class LogProfileService:
             column_count=len(df.columns),
             columns=list(df.columns),
             detected_mapping=mapping,
+            input_diagnosis=diagnosis,
             validation_issues=issues,
             event_count=len(df),
             **stats,
@@ -88,6 +94,120 @@ class LogProfileService:
 
     def save_mapping(self, log_id: str, mapping: LogColumnMapping):
         return self.log_service.save_column_mapping(log_id, mapping)
+
+    def milestone_preview(
+        self,
+        log_id: str,
+        request: MilestonePreviewRequest,
+        limit: int | None = 20,
+    ) -> MilestonePreviewResponse | None:
+        log = self.log_service.get_log(log_id)
+        if log is None:
+            return None
+        df = _read_event_log(Path(log.stored_path))
+        mapping = log.column_mapping or _detect_mapping(list(df.columns))
+        diagnosis = _diagnose_input(df, mapping, _validate(df, mapping))
+        case_column = request.case_id_column or diagnosis.candidate_case_id_column
+        milestone_columns = request.milestone_columns or diagnosis.candidate_milestone_columns
+        if not case_column or case_column not in df.columns:
+            raise ValueError("Select a valid business object ID column.")
+        if len(milestone_columns) < 2:
+            raise ValueError("Select at least two milestone timestamp columns.")
+        unknown = [column for column in milestone_columns if column not in df.columns]
+        if unknown:
+            raise ValueError(f"Unknown milestone columns: {', '.join(unknown)}")
+        if case_column in milestone_columns:
+            raise ValueError("The business object ID cannot also be a milestone column.")
+
+        activity_names = {
+            column: request.activity_names.get(column) or _activity_name(column)
+            for column in milestone_columns
+        }
+        attribute_columns = [
+            str(column)
+            for column in df.columns
+            if column != case_column and column not in milestone_columns
+        ]
+        warnings = _milestone_warnings(df, case_column, milestone_columns)
+        events: list[MilestoneEventPreview] = []
+        for row_index, row in df.iterrows():
+            case_value = row.get(case_column)
+            if pd.isna(case_value):
+                continue
+            attributes = {
+                column: value
+                for column in attribute_columns
+                if pd.notna(value := row.get(column))
+            }
+            row_events: list[MilestoneEventPreview] = []
+            for column in milestone_columns:
+                raw_timestamp = row.get(column)
+                if pd.isna(raw_timestamp):
+                    continue
+                timestamp = pd.to_datetime(raw_timestamp, errors="coerce")
+                if pd.isna(timestamp):
+                    continue
+                row_events.append(
+                    MilestoneEventPreview(
+                        case_id=str(case_value),
+                        activity=activity_names[column],
+                        timestamp=timestamp.isoformat(),
+                        source_row_number=int(row_index) + 2,
+                        source_column=column,
+                        attributes=attributes,
+                    )
+                )
+            events.extend(sorted(row_events, key=lambda event: event.timestamp))
+
+        return MilestonePreviewResponse(
+            log_id=log_id,
+            case_id_column=case_column,
+            milestone_columns=milestone_columns,
+            activity_names=activity_names,
+            preserved_attribute_columns=attribute_columns,
+            case_count=len({event.case_id for event in events}),
+            event_count=len(events),
+            preview_events=events if limit is None else events[:max(1, min(limit, 100))],
+            warnings=warnings,
+        )
+
+    def confirm_milestone_conversion(
+        self,
+        log_id: str,
+        request: MilestonePreviewRequest,
+    ):
+        source = self.log_service.get_log(log_id)
+        if source is None:
+            return None
+        conversion = self.milestone_preview(log_id, request, limit=None)
+        if conversion is None or not conversion.preview_events:
+            raise ValueError("The selected milestones did not produce any valid events.")
+
+        rows: list[dict[str, Any]] = []
+        protected = {"case_id", "activity", "timestamp", "source_row_number", "source_column"}
+        for event in conversion.preview_events:
+            row = {
+                "case_id": event.case_id,
+                "activity": event.activity,
+                "timestamp": event.timestamp,
+                "source_row_number": event.source_row_number,
+                "source_column": event.source_column,
+            }
+            row.update({
+                key if key not in protected else f"source_{key}": value
+                for key, value in event.attributes.items()
+            })
+            rows.append(row)
+        content = pd.DataFrame(rows).to_csv(index=False).encode("utf-8")
+        filename = f"{Path(source.original_filename).stem}_event_log.csv"
+        converted = self.log_service.save_generated_event_log(
+            source_log_id=log_id,
+            filename=filename,
+            content=content,
+            warnings=conversion.warnings,
+        )
+        self.log_service.save_milestone_mapping(log_id, request)
+        return converted
 
     def cases(
         self,
@@ -389,6 +509,170 @@ def _validate(df: pd.DataFrame, mapping: LogColumnMapping) -> list[LogValidation
     if mapping.case_id_column in df.columns and df[mapping.case_id_column].nunique(dropna=True) < 2:
         issues.append(LogValidationIssue(severity="warning", code="too_few_cases", message="Very few cases found."))
     return issues
+
+
+def _diagnose_input(
+    df: pd.DataFrame,
+    mapping: LogColumnMapping,
+    issues: list[LogValidationIssue],
+) -> LogInputDiagnosis:
+    required_columns = (
+        mapping.case_id_column,
+        mapping.activity_column,
+        mapping.timestamp_column,
+    )
+    if all(column and column in df.columns for column in required_columns):
+        has_errors = any(issue.severity == "error" for issue in issues)
+        return LogInputDiagnosis(
+            input_type="event_log",
+            readiness="needs_confirmation" if has_errors else "ready",
+            can_reconstruct_history=not has_errors,
+            message=(
+                "This table has event-log columns, but the mapping or values need review."
+                if has_errors
+                else "This table is ready for event-log analysis."
+            ),
+            candidate_case_id_column=mapping.case_id_column,
+            candidate_milestone_columns=[mapping.timestamp_column],
+        )
+
+    milestone_columns = _datetime_columns(df)
+    case_column = mapping.case_id_column or _candidate_id_column(df, milestone_columns)
+    if case_column and len(milestone_columns) >= 2:
+        return LogInputDiagnosis(
+            input_type="milestone_table",
+            readiness="needs_conversion",
+            can_reconstruct_history=True,
+            message=(
+                "This looks like one row per business object with milestone dates. "
+                "Traceory can prepare a candidate event log after you confirm the columns."
+            ),
+            candidate_case_id_column=case_column,
+            candidate_milestone_columns=milestone_columns,
+        )
+    if case_column:
+        return LogInputDiagnosis(
+            input_type="snapshot_table",
+            readiness="limited",
+            can_reconstruct_history=False,
+            message=(
+                "This looks like a current-state table. Traceory can summarize it, "
+                "but cannot reconstruct historical process flow without event history."
+            ),
+            candidate_case_id_column=case_column,
+            candidate_milestone_columns=milestone_columns,
+        )
+    return LogInputDiagnosis(
+        input_type="unknown",
+        readiness="not_ready",
+        can_reconstruct_history=False,
+        message=(
+            "Traceory could not identify enough history to build a process. "
+            "Review the columns or provide case, activity, and timestamp data."
+        ),
+        candidate_milestone_columns=milestone_columns,
+    )
+
+
+def _datetime_columns(df: pd.DataFrame) -> list[str]:
+    candidates: list[str] = []
+    for column in df.columns:
+        values = df[column].dropna().head(500)
+        if values.empty or pd.api.types.is_numeric_dtype(values):
+            continue
+        if pd.api.types.is_datetime64_any_dtype(values):
+            candidates.append(str(column))
+            continue
+        text = values.astype(str).str.strip()
+        if not text.str.contains(
+            r"(?:\d{4}[-/]\d{1,2})|(?:\d{1,2}[-/]\d{1,2}[-/]\d{2,4})",
+            regex=True,
+        ).any():
+            continue
+        parsed = pd.to_datetime(text, errors="coerce")
+        if parsed.notna().mean() >= 0.8:
+            candidates.append(str(column))
+    return candidates
+
+
+def _candidate_id_column(df: pd.DataFrame, excluded: list[str]) -> str | None:
+    candidates: list[tuple[int, float, str]] = []
+    for column in df.columns:
+        if str(column) in excluded:
+            continue
+        values = df[column].dropna()
+        if values.empty:
+            continue
+        uniqueness = values.nunique() / len(values)
+        if uniqueness < 0.8:
+            continue
+        key = _column_key(str(column))
+        named_like_id = any(
+            token in key for token in ("id", "number", "reference", "case", "order", "invoice", "ticket")
+        )
+        if named_like_id:
+            candidates.append((1, uniqueness, str(column)))
+    return max(candidates, default=(0, 0.0, ""))[-1] or None
+
+
+def _activity_name(column: str) -> str:
+    name = re.sub(r"(?i)(?:_?(?:timestamp|datetime|date|time|at))$", "", column)
+    name = re.sub(r"[_-]+", " ", name)
+    name = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", name).strip()
+    return name.capitalize() or column
+
+
+def _milestone_warnings(
+    df: pd.DataFrame,
+    case_column: str,
+    milestone_columns: list[str],
+) -> list[LogValidationIssue]:
+    warnings: list[LogValidationIssue] = []
+    missing_ids = int(df[case_column].isna().sum())
+    if missing_ids:
+        warnings.append(LogValidationIssue(
+            severity="warning",
+            code="missing_business_object_id",
+            message=f"{missing_ids} rows have no business object ID and will be skipped.",
+            column=case_column,
+        ))
+    duplicate_ids = int(df[case_column].dropna().duplicated().sum())
+    if duplicate_ids:
+        warnings.append(LogValidationIssue(
+            severity="warning",
+            code="duplicate_business_object_id",
+            message=f"{duplicate_ids} rows repeat a business object ID.",
+            column=case_column,
+        ))
+
+    parsed_columns: list[pd.Series] = []
+    for column in milestone_columns:
+        raw = df[column]
+        parsed = pd.to_datetime(raw, errors="coerce")
+        parsed_columns.append(parsed)
+        invalid = int((raw.notna() & parsed.isna()).sum())
+        if invalid:
+            warnings.append(LogValidationIssue(
+                severity="warning",
+                code="invalid_milestone_timestamp",
+                message=f"{invalid} values in {column} are not valid timestamps and will be skipped.",
+                column=column,
+            ))
+
+    out_of_order = pd.Series(False, index=df.index)
+    for previous, current in zip(parsed_columns, parsed_columns[1:]):
+        out_of_order |= previous.notna() & current.notna() & current.lt(previous)
+    count = int(out_of_order.sum())
+    if count:
+        warnings.append(LogValidationIssue(
+            severity="warning",
+            code="milestones_out_of_order",
+            message=(
+                f"{count} rows have milestone dates outside the proposed column order. "
+                "Generated events are sorted by timestamp."
+            ),
+        ))
+    return warnings
 
 
 def _profile_stats(

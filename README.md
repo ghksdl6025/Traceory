@@ -12,13 +12,13 @@
 
 <p align="center">
   <img alt="Windows" src="https://img.shields.io/badge/Windows-x64-2f80ed?style=flat-square">
-  <img alt="Release" src="https://img.shields.io/badge/release-v0.6.2_preview-39b98a?style=flat-square">
+  <img alt="Release" src="https://img.shields.io/badge/release-v0.6.3_preview-39b98a?style=flat-square">
   <img alt="License" src="https://img.shields.io/badge/license-MIT-f28b66?style=flat-square">
 </p>
 
 <p align="center">
   <strong>
-    <a href="https://github.com/ghksdl6025/Traceory/releases/download/v0.6.2/AgenticProcessAnalyst-Setup-0.6.2.exe">
+    <a href="https://github.com/ghksdl6025/Traceory/releases/download/v0.6.3/AgenticProcessAnalyst-Setup-0.6.3.exe">
       🪟 Download for Windows
     </a>
   </strong>
@@ -38,9 +38,28 @@ without learning a query language first.
 | 💬 AI process analyst | Ask about delays, rework, risk, and improvements |
 | 📚 Process documents | Add PDF, Markdown, or text policies for grounded answers |
 
+## 🎬 See it in action
+
 <p align="center">
-  <img src="src/resources/agent-workspace.png" alt="Traceory analysis workspace" width="900">
+  <img src="src/resources/traceory-demo.gif" alt="Import a log, explore its process map, and ask Traceory a question" width="900">
 </p>
+
+<details>
+<summary><strong>More screenshots</strong></summary>
+
+### Confirm your event-log columns
+
+<img src="src/resources/traceory-import.png" alt="Traceory event-log column confirmation">
+
+### Explore the process map
+
+<img src="src/resources/traceory-process-map.png" alt="Traceory process map and inspector">
+
+### Ask the process analyst
+
+<img src="src/resources/traceory-agent-answer.png" alt="Traceory agent answer grounded in the active event log">
+
+</details>
 
 ## 🚀 Getting started
 
@@ -49,6 +68,9 @@ without learning a query language first.
 3. Confirm the case ID, activity, and timestamp columns.
 4. Explore the map, statistics, variants, and cases.
 5. Optionally add your own OpenAI API key and ask the analyst a question.
+
+For AI features, create an [OpenAI API key](https://platform.openai.com/api-keys)
+and add it in **Settings**. API usage is billed separately from ChatGPT.
 
 Use the `EN / DE` selector in the app header to switch between English and
 German. Agent answers follow the selected language.

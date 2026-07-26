@@ -6,6 +6,8 @@ import type {
   LogPreviewResponse,
   LogProfileResponse,
   LogUploadResponse,
+  MilestonePreviewRequest,
+  MilestonePreviewResponse,
   ProcessMapMetric,
   ProcessMapResponse,
 } from "../types/api";
@@ -61,6 +63,28 @@ export function getLogProfile(logId: string): Promise<LogProfileResponse> {
 
 export function getLogPreview(logId: string): Promise<LogPreviewResponse> {
   return apiFetch<LogPreviewResponse>(`/api/logs/${logId}/preview?limit=20`);
+}
+
+export function getMilestonePreview(
+  logId: string,
+  request: MilestonePreviewRequest = {},
+): Promise<MilestonePreviewResponse> {
+  return apiFetch<MilestonePreviewResponse>(`/api/logs/${logId}/milestone-preview`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(request),
+  });
+}
+
+export function convertMilestones(
+  logId: string,
+  request: MilestonePreviewRequest,
+): Promise<LogUploadResponse> {
+  return apiFetch<LogUploadResponse>(`/api/logs/${logId}/milestone-conversion`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(request),
+  });
 }
 
 export function saveColumnMapping(

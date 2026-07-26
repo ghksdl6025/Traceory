@@ -199,6 +199,11 @@ def _question_with_context(
         context.append(f"User-confirmed process context: {uploaded_log.process_context.summary}")
         if uploaded_log.process_context.suggested_kpis:
             context.append("Domain KPI hints: " + ", ".join(uploaded_log.process_context.suggested_kpis))
+    if uploaded_log.transformation_warnings:
+        context.append(
+            "Source transformation warnings: "
+            + "; ".join(warning.message for warning in uploaded_log.transformation_warnings)
+        )
     if recent_turns:
         context.append("Recent conversation:\n" + "\n".join(recent_turns))
     active_filter = filter_context.model_dump(exclude_none=True) if filter_context else {}

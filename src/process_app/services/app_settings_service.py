@@ -8,6 +8,7 @@ from typing import Any
 from process_app.config import settings
 from process_app.schemas.api_settings import AppSettingsResponse, AppSettingsUpdateRequest
 from process_app.storage.file_store import write_json_atomic
+from process_app.version import __version__
 
 
 class DATA_BLOB(ctypes.Structure):
@@ -19,6 +20,7 @@ class AppSettingsService:
         data = self._read()
         key = self.get_openai_api_key()
         return AppSettingsResponse(
+            app_version=__version__,
             openai_api_key_configured=bool(key),
             openai_model=data.get("openai_model") or settings.openai_model,
             openai_model_choices=settings.openai_model_choices,

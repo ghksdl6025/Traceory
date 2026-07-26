@@ -3,6 +3,7 @@ import { decideApproval, getApproval } from "../api/approvals";
 import { getRunArtifacts } from "../api/artifacts";
 import { getCaseDetail, getCases } from "../api/cases";
 import {
+  convertMilestones,
   deleteLog,
   getLog,
   getLogPreview,
@@ -25,6 +26,7 @@ import type {
   CaseFilterContext,
   CaseListResponse,
   LogColumnMapping,
+  MilestonePreviewRequest,
   LogPreviewResponse,
   LogProfileResponse,
   LogUploadResponse,
@@ -59,6 +61,7 @@ type WorkbenchContextValue = {
   mappingStatus: LoadStatus;
   mappingError: string;
   confirmColumnMapping: (mapping: LogColumnMapping) => Promise<void>;
+  confirmMilestoneConversion: (request: MilestonePreviewRequest) => Promise<void>;
   processContextStatus: LoadStatus;
   processContextError: string;
   updateProcessContext: (summary: string) => Promise<void>;
@@ -251,7 +254,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
       setActiveLog(log);
       setUploadStatus("loaded");
       setScreen("import");
-      await loadPreview(log.log_id);
+      await Promise.all([loadPreview(log.log_id), loadProfile(log.log_id)]);
       await loadRecentLogs();
     } catch (error) {
       setUploadStatus("error");
@@ -315,6 +318,36 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
       void Promise.all([
         loadCases(log.log_id, 0, { preset: "all" }),
         loadVariants(log.log_id),
+      ]);
+    } catch (error) {
+      setMappingStatus("error");
+      setMappingError(readError(error));
+    }
+  }
+
+  async function confirmMilestoneConversion(request: MilestonePreviewRequest) {
+    if (!activeLog || mappingStatus === "loading") return;
+    setMappingStatus("loading");
+    setMappingError("");
+    setProcessContextError("");
+    try {
+      const log = await convertMilestones(activeLog.log_id, request);
+      setActiveLog(log);
+      setSelectedCaseFilterKey("all");
+      setCaseFilterContext({ preset: "all" });
+      setCasesOffset(0);
+      setSelectedCase(null);
+      setScreen("map");
+      await Promise.all([
+        loadProfile(log.log_id),
+        loadProcessMap(log.log_id, processMapMetric, { preset: "all" }),
+      ]);
+      setMappingStatus("loaded");
+      void refreshProcessContext(log.log_id);
+      void Promise.all([
+        loadCases(log.log_id, 0, { preset: "all" }),
+        loadVariants(log.log_id),
+        loadRecentLogs(),
       ]);
     } catch (error) {
       setMappingStatus("error");
@@ -652,6 +685,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
       mappingStatus,
       mappingError,
       confirmColumnMapping,
+      confirmMilestoneConversion,
       processContextStatus,
       processContextError,
       updateProcessContext,

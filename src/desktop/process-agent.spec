@@ -8,6 +8,7 @@ source_root = repo_root / "src"
 datas = [
     (str(source_root / "frontend" / "dist"), "frontend/dist"),
     (str(source_root / "resources" / "process_policy.md"), "resources"),
+    (str(source_root / "resources" / "traceory-icon.png"), "resources"),
     (str(repo_root / "LICENSE"), "."),
 ]
 datas += collect_data_files("agents")
@@ -33,9 +34,13 @@ analysis = Analysis(
         "botocore",
         "cvxopt",
         "grpc",
+        "matplotlib.tests",
+        "numpy.testing",
+        "pandas.tests",
         "pytest",
         "scipy",
         "temporalio",
+        "tests",
     ],
     noarchive=False,
 )

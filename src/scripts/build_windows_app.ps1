@@ -9,6 +9,11 @@ param(
 $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $python = Join-Path $repoRoot ".venv\Scripts\python.exe"
+$versionFile = Join-Path $repoRoot "src\process_app\version.py"
+$version = [regex]::Match((Get-Content -Raw $versionFile), '__version__\s*=\s*"([^"]+)"').Groups[1].Value
+if (-not $version) {
+    throw "Could not read the application version from $versionFile."
+}
 
 function Assert-NativeSuccess([string]$Step) {
     if ($LASTEXITCODE -ne 0) {
@@ -103,9 +108,9 @@ try {
         exit 0
     }
 
-    & $iscc src\desktop\windows-installer.iss
+    & $iscc "/DAppVersion=$version" src\desktop\windows-installer.iss
     Assert-NativeSuccess "Inno Setup build"
-    $installer = Join-Path $repoRoot "dist\installer\AgenticProcessAnalyst-Setup-0.6.2.exe"
+    $installer = Join-Path $repoRoot "dist\installer\AgenticProcessAnalyst-Setup-$version.exe"
     if ($signingReady) {
         Sign-ReleaseFile $installer $signTool
     }
