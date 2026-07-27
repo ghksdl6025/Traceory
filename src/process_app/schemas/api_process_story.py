@@ -1,0 +1,130 @@
+"""Stable API contract for a Journey-owned Process Story."""
+
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+
+class ConfidenceAssessment(BaseModel):
+    level: Literal["low", "medium", "high"]
+    score: float
+    reasons: list[str] = Field(default_factory=list)
+
+
+class ProcessPerspective(BaseModel):
+    case_label: str
+    case_id_source: str
+    activity_source: str
+    timestamp_source: str
+    confirmed_by_user: bool
+
+
+class ProcessScope(BaseModel):
+    source_log_ids: list[str] = Field(default_factory=list)
+    case_count: int
+    event_count: int
+    start_at: str | None = None
+    end_at: str | None = None
+
+
+class ProcessStage(BaseModel):
+    stage_id: str
+    label: str
+    activity_names: list[str] = Field(default_factory=list)
+    position: int
+    case_count: int
+    event_count: int
+    median_duration_seconds: float | None = None
+    is_start: bool = False
+    is_end: bool = False
+    grouping_source: Literal["deterministic", "agent_proposed", "user_confirmed"]
+
+
+class ProcessTransition(BaseModel):
+    transition_id: str
+    source_stage_id: str
+    target_stage_id: str
+    case_count: int
+    event_count: int
+    median_waiting_seconds: float | None = None
+
+
+class EvidenceRef(BaseModel):
+    evidence_id: str
+    source_type: Literal[
+        "event_log",
+        "process_documentation",
+        "external_web",
+        "user_confirmation",
+    ]
+    label: str
+    source_log_id: str | None = None
+    case_id: str | None = None
+    source_filename: str | None = None
+    source_row_number: int | None = None
+    event_index: int | None = None
+    value: str | float | int | bool | None = None
+
+
+class ProcessFinding(BaseModel):
+    finding_id: str
+    finding_type: Literal["long_wait", "rework"]
+    title: str
+    observed_fact: str
+    interpretation: str | None = None
+    severity: Literal["notice", "important", "urgent"]
+    rank_score: float
+    confidence: ConfidenceAssessment
+    affected_case_count: int
+    affected_case_ids: list[str] = Field(default_factory=list)
+    stage_ids: list[str] = Field(default_factory=list)
+    evidence_refs: list[EvidenceRef] = Field(default_factory=list)
+    limitations: list[str] = Field(default_factory=list)
+
+
+class SuggestedQuestion(BaseModel):
+    question_id: str
+    label: str
+    question: str
+    finding_id: str | None = None
+    stage_id: str | None = None
+
+
+class SuggestedAction(BaseModel):
+    label: str
+    reason: str
+    requires_approval: bool
+    simulation_only: bool = True
+
+
+class Limitation(BaseModel):
+    code: str
+    message: str
+
+
+class StoryProvenance(BaseModel):
+    generated_log_content_hash: str
+    confirmed_steps_fingerprint: str
+    confirmed_relationships_fingerprint: str
+    finding_algorithm_version: str
+    stage_grouping_version: str
+
+
+class ProcessStory(BaseModel):
+    schema_version: Literal["1.0"] = "1.0"
+    journey_id: str
+    generated_log_id: str
+    title: str
+    summary: str
+    lifecycle_status: Literal["building", "ready", "degraded", "failed"]
+    perspective: ProcessPerspective
+    scope: ProcessScope
+    confidence: ConfidenceAssessment
+    stages: list[ProcessStage] = Field(default_factory=list)
+    transitions: list[ProcessTransition] = Field(default_factory=list)
+    findings: list[ProcessFinding] = Field(default_factory=list)
+    priority_finding_id: str | None = None
+    suggested_questions: list[SuggestedQuestion] = Field(default_factory=list)
+    limitations: list[Limitation] = Field(default_factory=list)
+    provenance: StoryProvenance
+    generated_at: str
