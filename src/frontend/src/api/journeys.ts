@@ -1,4 +1,5 @@
 import { apiFetch } from "./client";
+import type { ProcessStory } from "../features/process-story/types";
 import type {
   JourneyStep,
   JourneyStepPreviewResponse,
@@ -72,6 +73,10 @@ export function getRelationshipSuggestions(
 
 export function getProcessDraft(journeyId: string): Promise<ProcessDraftResponse> {
   return apiFetch<ProcessDraftResponse>(`/api/journeys/${journeyId}/process-draft`);
+}
+
+export function getProcessStory(journeyId: string): Promise<ProcessStory> {
+  return apiFetch<ProcessStory>(`/api/journeys/${journeyId}/process-story`);
 }
 
 export function confirmJourneyRelationship(

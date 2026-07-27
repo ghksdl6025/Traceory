@@ -6,6 +6,7 @@ type ProcessStoryViewProps = {
   story?: ProcessStoryViewModel;
   state?: ProcessStoryDisplayState;
   errorMessage?: string;
+  onRetry?: () => void;
 };
 
 function formatDuration(seconds: number | null): string {
@@ -14,16 +15,17 @@ function formatDuration(seconds: number | null): string {
   return `${(seconds / 3600).toFixed(seconds % 3600 === 0 ? 0 : 1)}h typical wait`;
 }
 
-function StoryMessage({ title, children, tone = "neutral" }: { title: string; children: React.ReactNode; tone?: "neutral" | "danger" }) {
+function StoryMessage({ title, children, tone = "neutral", action }: { title: string; children: React.ReactNode; tone?: "neutral" | "danger"; action?: React.ReactNode }) {
   return (
     <section className={`process-story-message ${tone}`} aria-live={tone === "danger" ? "assertive" : "polite"}>
       <h2>{title}</h2>
       <p>{children}</p>
+      {action}
     </section>
   );
 }
 
-export function ProcessStoryView({ story, state = "ready", errorMessage }: ProcessStoryViewProps) {
+export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry }: ProcessStoryViewProps) {
   if (state === "loading") {
     return (
       <section className="process-story" aria-busy="true" aria-label="Building your process story">
@@ -38,7 +40,15 @@ export function ProcessStoryView({ story, state = "ready", errorMessage }: Proce
   }
 
   if (state === "failed") {
-    return <StoryMessage title="Traceory could not build this process story" tone="danger">{errorMessage ?? "Please check the selected files and mappings, then try again."}</StoryMessage>;
+    return (
+      <StoryMessage
+        action={onRetry && <button onClick={onRetry} type="button">Try again</button>}
+        title="Traceory could not build this process story"
+        tone="danger"
+      >
+        {errorMessage ?? "Please check the selected files and mappings, then try again."}
+      </StoryMessage>
+    );
   }
 
   if (state === "empty" || !story) {

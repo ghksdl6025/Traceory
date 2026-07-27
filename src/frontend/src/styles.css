@@ -2675,6 +2675,10 @@ h3 {
   border-left: 4px solid var(--color-danger);
 }
 
+.process-story-message button {
+  margin-top: 14px;
+}
+
 .process-story-skeleton {
   animation: process-story-pulse 1.2s ease-in-out infinite alternate;
   background: #e7edf4;
