@@ -1,6 +1,7 @@
 from fastapi import APIRouter, HTTPException
 
 from process_app.api.errors import error_detail
+from process_app.schemas.api_process_story import ProcessStory
 from process_app.schemas.api_journeys import (
     JourneyCreateRequest,
     JourneyRecipe,
@@ -13,6 +14,7 @@ from process_app.schemas.api_journeys import (
     JourneyStepPreviewResponse,
 )
 from process_app.services.journey_service import JourneyService
+from process_app.services.process_story_service import ProcessStoryError, ProcessStoryService
 
 
 router = APIRouter()
@@ -164,3 +166,14 @@ def build_journey_event_log(journey_id: str) -> JourneyRecord:
         raise HTTPException(404, error_detail("journey_not_found", str(error))) from error
     except ValueError as error:
         raise HTTPException(400, error_detail("journey_not_ready", str(error))) from error
+
+
+@router.get("/{journey_id}/process-story", response_model=ProcessStory)
+def get_process_story(journey_id: str) -> ProcessStory:
+    try:
+        return ProcessStoryService().get(journey_id)
+    except ProcessStoryError as error:
+        raise HTTPException(
+            error.status_code,
+            error_detail(error.error_code, str(error)),
+        ) from error
