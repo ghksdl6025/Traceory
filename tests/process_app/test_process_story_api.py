@@ -6,6 +6,8 @@ import pandas as pd
 
 from process_app.config import settings
 from process_app.main import create_app
+from process_app.schemas.api_process_story import ProcessStage
+from process_app.services.process_story_service import _long_wait_findings
 
 
 def test_process_story_returns_structured_404_for_missing_journey(tmp_path, monkeypatch):
@@ -39,7 +41,10 @@ def test_built_journey_returns_cached_deterministic_story(tmp_path, monkeypatch)
 
     assert first.status_code == second.status_code == 200
     payload = first.json()
-    assert payload["lifecycle_status"] == "ready"
+    assert payload["lifecycle_status"] == "degraded"
+    assert "long_wait_insufficient_samples" in {
+        limitation["code"] for limitation in payload["limitations"]
+    }
     assert payload["findings"]
     assert [stage["label"] for stage in payload["stages"]] == [
         "Ordered",
@@ -107,6 +112,106 @@ def test_process_story_reports_rework_with_source_evidence(tmp_path, monkeypatch
     assert finding["evidence_refs"][0]["source_log_id"]
     assert finding["evidence_refs"][0]["source_filename"]
     assert finding["evidence_refs"][0]["source_row_number"]
+
+
+def test_long_wait_finding_uses_statistical_threshold_and_source_evidence():
+    work = _wait_events([10, 10, 10, 10, 10, 100, None])
+
+    findings, limitations = _long_wait_findings(work, _wait_stages(), 7)
+
+    assert len(findings) == 1
+    finding = findings[0]
+    assert finding.finding_type == "long_wait"
+    assert finding.affected_case_ids == ["case-6"]
+    assert finding.evidence_refs[0].source_log_id == "source-log"
+    assert finding.evidence_refs[0].source_filename == "source.csv"
+    assert finding.evidence_refs[0].source_row_number is not None
+    assert finding.rank_score == round(
+        0.50 * (1 / 7) + 0.30 * 1 + 0.20 * 0.65,
+        6,
+    )
+    assert "long_wait_transitions_excluded" in {
+        limitation.code for limitation in limitations
+    }
+
+
+def test_long_wait_requires_samples_and_nonzero_baseline():
+    normal_findings, normal_limitations = _long_wait_findings(
+        _wait_events([10, 11, 9, 10, 11, 9]), _wait_stages(), 6
+    )
+    sparse_findings, sparse_limitations = _long_wait_findings(
+        _wait_events([10, 10, 10, 100]), _wait_stages(), 4
+    )
+    zero_findings, zero_limitations = _long_wait_findings(
+        _wait_events([0, 0, 0, 0, 0, 5]), _wait_stages(), 6
+    )
+
+    assert normal_findings == []
+    assert normal_limitations == []
+    assert sparse_findings == []
+    assert "long_wait_insufficient_samples" in {
+        limitation.code for limitation in sparse_limitations
+    }
+    assert zero_findings == []
+    assert "long_wait_zero_baseline" in {
+        limitation.code for limitation in zero_limitations
+    }
+
+
+def _wait_events(waits: list[int | None]) -> pd.DataFrame:
+    rows = []
+    for index, wait in enumerate(waits, start=1):
+        case_id = f"case-{index}"
+        rows.append(
+            {
+                "case_id": case_id,
+                "activity": "Start",
+                "timestamp": "2024-01-01T00:00:00",
+                "source_log_id": "source-log",
+                "source_file": "source.csv",
+                "source_row_number": index * 2 - 1,
+            }
+        )
+        rows.append(
+            {
+                "case_id": case_id,
+                "activity": "Finish",
+                "timestamp": (
+                    None
+                    if wait is None
+                    else f"2024-01-01T00:{wait // 60:02}:{wait % 60:02}"
+                ),
+                "source_log_id": "source-log",
+                "source_file": "source.csv",
+                "source_row_number": index * 2,
+            }
+        )
+    frame = pd.DataFrame(rows)
+    frame["timestamp"] = pd.to_datetime(frame["timestamp"], errors="coerce")
+    return frame
+
+
+def _wait_stages() -> list[ProcessStage]:
+    return [
+        ProcessStage(
+            stage_id="stage-1",
+            label="Start",
+            activity_names=["Start"],
+            position=1,
+            case_count=1,
+            event_count=1,
+            grouping_source="deterministic",
+        ),
+        ProcessStage(
+            stage_id="stage-2",
+            label="Finish",
+            activity_names=["Finish"],
+            position=2,
+            case_count=1,
+            event_count=1,
+            grouping_source="deterministic",
+        ),
+    ]
 
 
 def _create_journey(client: TestClient) -> dict:

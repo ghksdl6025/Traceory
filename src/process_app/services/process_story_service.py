@@ -29,11 +29,15 @@ from tools.process_mining_core import discover_dfg, ordered_events
 
 
 STAGE_GROUPING_VERSION = "1.0"
-FINDING_ALGORITHM_VERSION = "rework-v1"
+FINDING_ALGORITHM_VERSION = "rework-long-wait-v1"
 RANK_IMPACT_WEIGHT = 0.50
 RANK_MAGNITUDE_WEIGHT = 0.30
 RANK_CONFIDENCE_WEIGHT = 0.20
 REWORK_MAGNITUDE_SATURATION = 0.25
+LONG_WAIT_MIN_SAMPLES = 5
+LONG_WAIT_IQR_MULTIPLIER = 1.5
+LONG_WAIT_MEDIAN_MULTIPLIER = 2
+LONG_WAIT_MAGNITUDE_SATURATION = 3
 MAX_EVIDENCE_REFS = 5
 
 
@@ -160,6 +164,20 @@ def _compose_story(journey, frame: pd.DataFrame, provenance: StoryProvenance) ->
             )
         )
 
+    scope = ProcessScope(
+        source_log_ids=journey.log_ids,
+        case_count=int(work["case_id"].nunique()),
+        event_count=len(work),
+        start_at=_timestamp_iso(timed["timestamp"].min()) if not timed.empty else None,
+        end_at=_timestamp_iso(timed["timestamp"].max()) if not timed.empty else None,
+    )
+    long_wait_findings, long_wait_limitations = _long_wait_findings(
+        work, stages, scope.case_count
+    )
+    limitations.extend(long_wait_limitations)
+    findings = _sort_findings(
+        _rework_findings(work, stages, scope.case_count) + long_wait_findings
+    )
     degraded = bool(limitations)
     confidence_score = 0.8 if degraded else 1.0
     confidence = ConfidenceAssessment(
@@ -170,14 +188,6 @@ def _compose_story(journey, frame: pd.DataFrame, provenance: StoryProvenance) ->
             + [limitation.message for limitation in limitations]
         ),
     )
-    scope = ProcessScope(
-        source_log_ids=journey.log_ids,
-        case_count=int(work["case_id"].nunique()),
-        event_count=len(work),
-        start_at=_timestamp_iso(timed["timestamp"].min()) if not timed.empty else None,
-        end_at=_timestamp_iso(timed["timestamp"].max()) if not timed.empty else None,
-    )
-    findings = _rework_findings(work, stages, scope.case_count)
     return ProcessStory(
         journey_id=journey.journey_id,
         generated_log_id=journey.generated_log_id,
@@ -237,6 +247,215 @@ def _rework_findings(
         _rework_finding(pattern, value, work, stage_ids, total_case_count)
         for pattern, value in patterns.items()
     ]
+    return _sort_findings(findings)
+
+
+def _long_wait_findings(
+    work: pd.DataFrame,
+    stages: list[ProcessStage],
+    total_case_count: int,
+) -> tuple[list[ProcessFinding], list[Limitation]]:
+    """Find statistically unusual waits on direct, timestamped transitions."""
+    observations: dict[tuple[str, str], list[dict]] = defaultdict(list)
+    excluded: dict[tuple[str, str], int] = defaultdict(int)
+    for case_id, events in ordered_events(work).groupby("case_id", sort=False):
+        rows = list(events.to_dict(orient="records"))
+        for source, target in zip(rows, rows[1:]):
+            edge = (str(source["activity"]), str(target["activity"]))
+            source_time, target_time = source["timestamp"], target["timestamp"]
+            if pd.isna(source_time) or pd.isna(target_time):
+                excluded[edge] += 1
+                continue
+            waiting_seconds = (target_time - source_time).total_seconds()
+            if waiting_seconds < 0:
+                excluded[edge] += 1
+                continue
+            observations[edge].append(
+                {
+                    "case_id": str(case_id),
+                    "waiting_seconds": waiting_seconds,
+                    "target_row": target,
+                }
+            )
+
+    stage_ids = {stage.label: stage.stage_id for stage in stages}
+    findings: list[ProcessFinding] = []
+    insufficient_edges = 0
+    zero_baseline_edges = 0
+    for edge, values in sorted(observations.items()):
+        if len(values) < LONG_WAIT_MIN_SAMPLES:
+            insufficient_edges += 1
+            continue
+        waits = pd.Series([item["waiting_seconds"] for item in values], dtype=float)
+        median = float(waits.median())
+        q1, q3 = (float(waits.quantile(value)) for value in (0.25, 0.75))
+        iqr = q3 - q1
+        if median == 0 and iqr == 0:
+            zero_baseline_edges += 1
+            continue
+        threshold = max(
+            q3 + LONG_WAIT_IQR_MULTIPLIER * iqr,
+            median * LONG_WAIT_MEDIAN_MULTIPLIER,
+        )
+        affected = [item for item in values if item["waiting_seconds"] > threshold]
+        if affected:
+            findings.append(
+                _long_wait_finding(
+                    edge=edge,
+                    values=values,
+                    affected=affected,
+                    excluded_count=excluded[edge],
+                    median=median,
+                    p90=float(waits.quantile(0.90)),
+                    threshold=threshold,
+                    stage_ids=stage_ids,
+                    total_case_count=total_case_count,
+                )
+            )
+
+    limitations: list[Limitation] = []
+    excluded_count = sum(excluded.values())
+    if excluded_count:
+        limitations.append(
+            Limitation(
+                code="long_wait_transitions_excluded",
+                message=(
+                    f"{excluded_count} direct transitions with missing, unparsable, or "
+                    "negative timestamps were excluded from long-wait detection."
+                ),
+            )
+        )
+    if insufficient_edges:
+        limitations.append(
+            Limitation(
+                code="long_wait_insufficient_samples",
+                message=(
+                    f"{insufficient_edges} direct transitions had fewer than "
+                    f"{LONG_WAIT_MIN_SAMPLES} valid timing observations and were not "
+                    "evaluated for statistical long waits."
+                ),
+            )
+        )
+    if zero_baseline_edges:
+        limitations.append(
+            Limitation(
+                code="long_wait_zero_baseline",
+                message=(
+                    f"{zero_baseline_edges} direct transitions had a zero median and "
+                    "IQR, so no statistical long-wait finding was created for them."
+                ),
+            )
+        )
+    return _sort_findings(findings), limitations
+
+
+def _long_wait_finding(
+    *,
+    edge: tuple[str, str],
+    values: list[dict],
+    affected: list[dict],
+    excluded_count: int,
+    median: float,
+    p90: float,
+    threshold: float,
+    stage_ids: dict[str, str],
+    total_case_count: int,
+) -> ProcessFinding:
+    """Create one evidence-backed finding for an unusual direct transition wait."""
+    source, target = edge
+    case_ids = sorted({item["case_id"] for item in affected})
+    max_wait = max(item["waiting_seconds"] for item in affected)
+    excess_ratio = (max_wait - threshold) / threshold if threshold else 0.0
+    confidence = _long_wait_confidence(values, excluded_count, affected)
+    rank_score = round(
+        RANK_IMPACT_WEIGHT * len(case_ids) / total_case_count
+        + RANK_MAGNITUDE_WEIGHT
+        * min(excess_ratio / LONG_WAIT_MAGNITUDE_SATURATION, 1)
+        + RANK_CONFIDENCE_WEIGHT * confidence.score,
+        6,
+    )
+    return ProcessFinding(
+        finding_id=f"long-wait-{sha256('|'.join(edge).encode()).hexdigest()[:12]}",
+        finding_type="long_wait",
+        title=f"Long wait from {source} to {target}",
+        observed_fact=(
+            f"{len(case_ids)} of {total_case_count} cases ({len(case_ids) / total_case_count:.1%}) "
+            f"waited longer than the usual {source} -> {target} range. "
+            f"{len(affected)} of {len(values)} valid transitions exceeded the "
+            f"{threshold:.0f}-second statistical threshold (median {median:.0f}s, "
+            f"p90 {p90:.0f}s; Q3 + 1.5 x IQR or 2 x median). "
+            f"{excluded_count} transitions were excluded."
+        ),
+        severity=_severity(rank_score),
+        rank_score=rank_score,
+        confidence=confidence,
+        affected_case_count=len(case_ids),
+        affected_case_ids=case_ids,
+        stage_ids=[
+            stage_ids[name] for name in edge if name in stage_ids
+        ],
+        evidence_refs=_long_wait_evidence(edge, affected),
+        limitations=[
+            "No confirmed SLA was available; this is a statistical outlier finding only."
+        ],
+    )
+
+
+def _long_wait_confidence(
+    values: list[dict],
+    excluded_count: int,
+    affected: list[dict],
+) -> ConfidenceAssessment:
+    score = 1.0
+    reasons = ["Confirmed Journey mappings and direct transition timestamps were used."]
+    if excluded_count / (len(values) + excluded_count) > 0.10:
+        score -= 0.20
+        reasons.append("More than 10% of relevant transition timestamps were excluded.")
+    if len(values) < 10:
+        score -= 0.15
+        reasons.append("Fewer than ten valid transition observations are available.")
+    provenance_columns = {"source_log_id", "source_file", "source_row_number"}
+    if any(
+        not provenance_columns.issubset(item["target_row"])
+        or any(pd.isna(item["target_row"].get(column)) for column in provenance_columns)
+        for item in affected
+    ):
+        score -= 0.10
+        reasons.append("Some source-row provenance is unavailable.")
+    score = max(0.0, score)
+    level = "high" if score >= 0.80 else "medium" if score >= 0.55 else "low"
+    return ConfidenceAssessment(level=level, score=score, reasons=reasons)
+
+
+def _long_wait_evidence(
+    edge: tuple[str, str], affected: list[dict]
+) -> list[EvidenceRef]:
+    source, target = edge
+    refs = []
+    for index, item in enumerate(
+        sorted(affected, key=lambda value: (value["case_id"], -value["waiting_seconds"]))[
+            :MAX_EVIDENCE_REFS
+        ],
+        start=1,
+    ):
+        row = item["target_row"]
+        refs.append(
+            EvidenceRef(
+                evidence_id=f"long-wait-event-{index}",
+                source_type="event_log",
+                label=f"{source} -> {target} wait for {item['case_id']}",
+                source_log_id=_optional_string(row.get("source_log_id")),
+                case_id=item["case_id"],
+                source_filename=_optional_string(row.get("source_file")),
+                source_row_number=_optional_int(row.get("source_row_number")),
+                event_index=_optional_int(row.get("_source_order")),
+                value=round(item["waiting_seconds"], 6),
+            )
+        )
+    return refs
+
+
+def _sort_findings(findings: list[ProcessFinding]) -> list[ProcessFinding]:
     return sorted(
         findings,
         key=lambda finding: (
