@@ -2492,6 +2492,60 @@ h3 {
 }
 
 /* Process Story is isolated until the opt-in shell is introduced. */
+.process-story-shell {
+  background: var(--color-bg);
+  min-height: 100%;
+  overflow: auto;
+  padding: clamp(16px, 3vw, 32px);
+}
+
+.process-story-shell-header {
+  align-items: center;
+  display: flex;
+  gap: var(--space-3);
+  justify-content: space-between;
+  margin: 0 auto var(--space-4);
+  max-width: 1304px;
+}
+
+.process-story-shell-header h1 {
+  font-size: clamp(22px, 2.4vw, 32px);
+  letter-spacing: 0;
+  margin: 0;
+}
+
+.process-story-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.process-story-shell > .process-story,
+.process-story-placeholder {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  margin: 0 auto;
+  width: min(1304px, 100%);
+}
+
+.process-story-placeholder {
+  background: var(--color-surface);
+  max-width: 780px;
+  padding: clamp(24px, 5vw, 54px);
+}
+
+.process-story-placeholder h2 {
+  font-size: clamp(22px, 2vw, 28px);
+  letter-spacing: 0;
+}
+
+.process-story-placeholder p:not(.eyebrow) {
+  color: var(--color-muted);
+  font-size: 16px;
+  line-height: 1.55;
+  margin-bottom: 0;
+}
+
 .process-story {
   background: var(--color-surface);
   color: var(--color-text);
@@ -2651,6 +2705,7 @@ h3 {
 }
 
 @media (max-width: 768px) {
+  .process-story-shell-header { align-items: start; flex-direction: column; }
   .process-story-header { align-items: start; flex-direction: column; }
   .process-story-scope { white-space: normal; }
   .process-story-stage { flex-basis: 148px; min-width: 148px; }
