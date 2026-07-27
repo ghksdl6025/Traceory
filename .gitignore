@@ -17,6 +17,8 @@ data/document_text_cache/
 data/analysis_cache/
 data/web_evidence_cache/
 data/logs_index.json
+data/journeys_index.json
+data/journey_history_index.json
 data/app_settings.json
 src/frontend/node_modules/
 src/frontend/dist/
@@ -27,3 +29,4 @@ src/frontend/*-review.png
 /.github/
 /tests/
 /ROADMAP.md
+/plans/

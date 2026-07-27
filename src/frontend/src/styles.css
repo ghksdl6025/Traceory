@@ -462,6 +462,582 @@ h3 {
   padding: var(--space-3);
 }
 
+.import-mode-shell {
+  display: grid;
+  gap: var(--space-3);
+  grid-template-rows: auto minmax(0, 1fr);
+  height: 100%;
+  min-height: 0;
+}
+
+.import-mode-picker {
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+}
+
+.import-mode-picker button {
+  min-width: 190px;
+}
+
+.journey-builder {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0 auto;
+  max-width: 980px;
+  min-height: 0;
+  overflow-y: auto;
+  padding-bottom: var(--space-3);
+  width: 100%;
+}
+
+.journey-upload {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.journey-recipes,
+.journey-recipe-list {
+  display: grid;
+  gap: 10px;
+}
+
+.journey-recipe-list article {
+  align-items: center;
+  background: var(--color-surface-soft);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+  padding: 12px;
+}
+
+.journey-recipe-list article div {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.journey-recipe-list small {
+  color: var(--color-text-muted);
+}
+
+.journey-incompatible-recipes {
+  color: var(--color-text-muted);
+  font-size: 13px;
+}
+
+.journey-incompatible-recipes summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.journey-incompatible-recipes p {
+  margin: 8px 0 0;
+}
+
+.journey-files-ready,
+.journey-stage-summary,
+.journey-change-notice {
+  align-items: center;
+  display: flex;
+  gap: 12px;
+}
+
+.journey-files-ready > div,
+.journey-stage-summary > div {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.journey-files-ready > div {
+  flex: 1;
+}
+
+.journey-files-ready span,
+.journey-stage-summary span {
+  color: var(--color-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.journey-stage-summary {
+  background: #f0fdf4;
+  border-color: #bbf7d0;
+  color: #166534;
+}
+
+.journey-change-notice {
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  border-radius: var(--radius-md);
+  color: #1e40af;
+  padding: 10px 12px;
+}
+
+.journey-change-notice > span {
+  flex: 1;
+}
+
+.journey-change-notice button {
+  align-items: center;
+  display: inline-flex;
+  gap: 6px;
+}
+
+.drop-target.compact {
+  min-height: 130px;
+}
+
+.drop-target.dragging {
+  background: #eff6ff;
+  border-color: var(--color-primary);
+}
+
+.relationship-review {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.journey-data-workbench {
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 360px);
+}
+
+.journey-relationship-board {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.journey-workbench-heading,
+.journey-file-title {
+  align-items: center;
+  display: flex;
+  justify-content: space-between;
+}
+
+.journey-file-canvas {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+}
+
+.journey-file-card {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  display: grid;
+  gap: 10px;
+  grid-template-columns: auto minmax(0, 1fr);
+  padding: 12px;
+}
+
+.journey-file-card.connected {
+  background: #f8fbff;
+  border-color: #93c5fd;
+}
+
+.journey-file-icon {
+  align-items: center;
+  background: #eff6ff;
+  border-radius: 6px;
+  color: #2563eb;
+  display: flex;
+  height: 36px;
+  justify-content: center;
+  width: 36px;
+}
+
+.journey-file-title {
+  gap: 8px;
+}
+
+.journey-file-title strong,
+.connection-route b,
+.connection-route small {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.journey-file-title span {
+  background: #dbeafe;
+  border-radius: 999px;
+  color: #1d4ed8;
+  font-size: 11px;
+  padding: 3px 7px;
+  white-space: nowrap;
+}
+
+.journey-file-card p {
+  color: var(--color-text-muted);
+  margin: 4px 0 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.journey-file-facts,
+.journey-column-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.journey-file-facts {
+  color: var(--color-text-muted);
+  font-size: 12px;
+}
+
+.journey-column-chips span {
+  background: var(--color-surface-soft);
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  font-size: 11px;
+  max-width: 120px;
+  overflow: hidden;
+  padding: 3px 7px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.journey-connection-list {
+  display: grid;
+  gap: 8px;
+}
+
+.journey-connection-card {
+  align-items: center;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  color: var(--color-text);
+  display: grid;
+  gap: 10px;
+  grid-template-columns: 30px minmax(0, 1fr) auto minmax(0, 1fr) auto;
+  padding: 10px;
+  text-align: left;
+}
+
+.journey-connection-card:hover,
+.journey-connection-card.active {
+  background: #f8fbff;
+  border-color: #60a5fa;
+}
+
+.connection-toggle {
+  align-items: center;
+  border: 1px solid var(--color-border);
+  border-radius: 50%;
+  display: flex;
+  font-weight: 700;
+  height: 26px;
+  justify-content: center;
+  width: 26px;
+}
+
+.connection-toggle.selected {
+  background: #2563eb;
+  border-color: #2563eb;
+  color: white;
+}
+
+.connection-route {
+  display: grid;
+  gap: 2px;
+}
+
+.connection-route small {
+  color: var(--color-text-muted);
+}
+
+.connection-arrow {
+  color: #64748b;
+}
+
+.connection-confidence {
+  background: #ecfdf5;
+  border-radius: 999px;
+  color: #047857;
+  font-size: 12px;
+  padding: 4px 7px;
+}
+
+.journey-connection-inspector {
+  align-self: start;
+}
+
+.journey-connection-details {
+  background: var(--color-surface-soft);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
+}
+
+.journey-connection-details summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.journey-connection-details[open] {
+  display: grid;
+  gap: 12px;
+}
+
+.relationship-heading {
+  align-items: start;
+  display: flex;
+  justify-content: space-between;
+}
+
+.relationship-heading h3 {
+  margin-bottom: 2px;
+}
+
+.relationship-state {
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  border-radius: 999px;
+  color: #1d4ed8;
+  padding: 6px 10px;
+}
+
+.relationship-state.confirmed {
+  background: #ecfdf5;
+  border-color: #a7f3d0;
+  color: #047857;
+}
+
+.relationship-metrics {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.relationship-rationale {
+  margin: 0;
+  padding-left: 20px;
+}
+
+.relationship-examples {
+  background: var(--color-surface-soft);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  display: grid;
+  gap: 6px;
+  padding: var(--space-3);
+}
+
+@media (max-width: 960px) {
+  .journey-data-workbench {
+    grid-template-columns: 1fr;
+  }
+
+  .journey-connection-inspector {
+    position: static;
+  }
+}
+
+.journey-progress {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.journey-investigation {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.journey-reveal {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.journey-reveal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.first-finding {
+  align-items: start;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  border-radius: var(--radius-md);
+  color: #1e3a8a;
+  display: flex;
+  gap: 10px;
+  padding: 12px;
+}
+
+.first-finding div {
+  display: grid;
+  gap: 4px;
+}
+
+.first-finding span {
+  font-size: 12px;
+  text-transform: uppercase;
+}
+
+.investigation-tasks {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.investigation-tasks article {
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  border-radius: var(--radius-md);
+  display: grid;
+  gap: 5px;
+  padding: 12px;
+}
+
+.investigation-tasks strong {
+  font-size: 24px;
+}
+
+.investigation-tasks small {
+  color: var(--color-muted);
+}
+
+.journey-progress span {
+  background: var(--color-surface-soft);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  color: var(--color-muted);
+  padding: 12px;
+}
+
+.journey-progress span.done {
+  background: #ecfdf5;
+  border-color: #a7f3d0;
+  color: #047857;
+}
+
+.step-builder {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.step-editor {
+  display: grid;
+  gap: 8px;
+}
+
+.journey-step-row {
+  align-items: center;
+  background: var(--color-surface-soft);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  display: grid;
+  gap: 10px;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  padding: 10px;
+}
+
+.journey-step-row.excluded {
+  opacity: 0.55;
+}
+
+.journey-step-row label {
+  display: grid;
+  gap: 4px;
+}
+
+.journey-step-row label span {
+  color: var(--color-muted);
+  font-size: 12px;
+}
+
+.journey-step-row label input {
+  background: var(--color-surface);
+}
+
+.step-order-buttons {
+  display: flex;
+  gap: 4px;
+}
+
+.step-order-buttons button {
+  align-items: center;
+  display: inline-flex;
+  height: 36px;
+  justify-content: center;
+  padding: 0;
+  width: 36px;
+}
+
+.journey-example {
+  background: #f8fafc;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  display: grid;
+  gap: 10px;
+  padding: var(--space-3);
+}
+
+.journey-example > div {
+  display: flex;
+  justify-content: space-between;
+}
+
+.journey-example > div span,
+.journey-example small {
+  color: var(--color-muted);
+}
+
+.journey-example ol {
+  display: flex;
+  gap: 8px;
+  list-style: none;
+  margin: 0;
+  overflow-x: auto;
+  padding: 4px 0;
+}
+
+.journey-example li {
+  align-items: center;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  display: flex;
+  flex: 0 0 210px;
+  gap: 9px;
+  padding: 10px;
+}
+
+.journey-example li > span {
+  align-items: center;
+  background: #dbeafe;
+  border-radius: 999px;
+  color: #1d4ed8;
+  display: flex;
+  flex: 0 0 26px;
+  height: 26px;
+  justify-content: center;
+}
+
+.journey-example li div {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.journey-example li strong,
+.journey-example li small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .import-screen {
   display: grid;
   gap: var(--space-4);
@@ -572,6 +1148,18 @@ h3 {
   align-content: start;
   display: grid;
   gap: var(--space-3);
+}
+
+@media (max-width: 760px) {
+  .relationship-metrics,
+  .journey-progress,
+  .investigation-tasks {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .import-mode-picker button {
+    min-width: 0;
+  }
 }
 
 .input-diagnosis {

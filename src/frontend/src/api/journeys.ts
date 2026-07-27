@@ -1,0 +1,116 @@
+import { apiFetch } from "./client";
+import type {
+  JourneyStep,
+  JourneyStepPreviewResponse,
+  JourneyRecord,
+  JourneyRecipe,
+  JourneyRecipeCompatibility,
+  ProcessDraftResponse,
+  RelationshipSuggestionsResponse,
+} from "../types/api";
+
+
+export function createJourney(logIds: string[]): Promise<JourneyRecord> {
+  return apiFetch<JourneyRecord>("/api/journeys", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ log_ids: logIds }),
+  });
+}
+
+export function getJourneyStepSuggestions(
+  journeyId: string,
+): Promise<JourneyStepPreviewResponse> {
+  return apiFetch<JourneyStepPreviewResponse>(
+    `/api/journeys/${journeyId}/step-suggestions`,
+  );
+}
+
+export function previewJourneySteps(
+  journeyId: string,
+  steps: JourneyStep[],
+): Promise<JourneyStepPreviewResponse> {
+  return apiFetch<JourneyStepPreviewResponse>(`/api/journeys/${journeyId}/step-preview`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ steps }),
+  });
+}
+
+export function confirmJourneySteps(
+  journeyId: string,
+  steps: JourneyStep[],
+): Promise<JourneyRecord> {
+  return apiFetch<JourneyRecord>(`/api/journeys/${journeyId}/steps`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ steps }),
+  });
+}
+
+export function markJourneyInvestigationReviewed(
+  journeyId: string,
+): Promise<JourneyRecord> {
+  return apiFetch<JourneyRecord>(`/api/journeys/${journeyId}/investigation-reviewed`, {
+    method: "POST",
+  });
+}
+
+export function buildJourney(journeyId: string): Promise<JourneyRecord> {
+  return apiFetch<JourneyRecord>(`/api/journeys/${journeyId}/build`, {
+    method: "POST",
+  });
+}
+
+export function getRelationshipSuggestions(
+  journeyId: string,
+): Promise<RelationshipSuggestionsResponse> {
+  return apiFetch<RelationshipSuggestionsResponse>(
+    `/api/journeys/${journeyId}/relationship-suggestions`,
+  );
+}
+
+export function getProcessDraft(journeyId: string): Promise<ProcessDraftResponse> {
+  return apiFetch<ProcessDraftResponse>(`/api/journeys/${journeyId}/process-draft`);
+}
+
+export function confirmJourneyRelationship(
+  journeyId: string,
+  suggestionIds: string[],
+): Promise<JourneyRecord> {
+  return apiFetch<JourneyRecord>(`/api/journeys/${journeyId}/relationship`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ suggestion_ids: suggestionIds }),
+  });
+}
+
+export function getJourneyRecipeOptions(
+  journeyId: string,
+): Promise<JourneyRecipeCompatibility[]> {
+  return apiFetch<JourneyRecipeCompatibility[]>(
+    `/api/journeys/${journeyId}/recipe-options`,
+  );
+}
+
+export function saveJourneyRecipe(journeyId: string): Promise<JourneyRecipe> {
+  return apiFetch<JourneyRecipe>(`/api/journeys/${journeyId}/recipe`, {
+    method: "POST",
+  });
+}
+
+export function applyJourneyRecipe(
+  journeyId: string,
+  recipeId: string,
+): Promise<JourneyRecord> {
+  return apiFetch<JourneyRecord>(
+    `/api/journeys/${journeyId}/recipes/${recipeId}/apply`,
+    { method: "POST" },
+  );
+}
+
+export function undoJourney(journeyId: string): Promise<JourneyRecord> {
+  return apiFetch<JourneyRecord>(`/api/journeys/${journeyId}/undo`, {
+    method: "POST",
+  });
+}

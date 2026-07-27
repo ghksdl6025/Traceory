@@ -363,3 +363,128 @@ export type ToolProposalResponse = {
   proposal?: Record<string, unknown> | null;
   error?: string | null;
 };
+export interface RelationshipSuggestion {
+  suggestion_id: string;
+  left_log_id: string;
+  right_log_id: string;
+  left_filename: string;
+  right_filename: string;
+  left_column: string;
+  right_column: string;
+  left_row_count: number;
+  right_row_count: number;
+  matched_distinct_count: number;
+  left_match_rate: number;
+  right_match_rate: number;
+  unmatched_left_distinct_count: number;
+  unmatched_right_distinct_count: number;
+  duplicate_left_rows: number;
+  duplicate_right_rows: number;
+  cardinality: "one_to_one" | "one_to_many" | "many_to_one" | "many_to_many";
+  sample_matches: string[];
+  unmatched_left_examples: string[];
+  unmatched_right_examples: string[];
+  rationale: string[];
+}
+
+export interface JourneyRecord {
+  journey_id: string;
+  log_ids: string[];
+  goal: string;
+  case_label: string;
+  created_at: string;
+  status: "review_relationships" | "relationship_confirmed" | "steps_confirmed" | "built";
+  confirmed_relationship: RelationshipSuggestion | null;
+  confirmed_relationships: RelationshipSuggestion[];
+  warnings_reviewed: boolean;
+  confirmed_steps: JourneyStep[];
+  example_journey: JourneyStepEvent[];
+  generated_log_id: string | null;
+  first_finding: string | null;
+  recipe_version: number;
+  applied_recipe_id: string | null;
+  undo_available: boolean;
+}
+
+export interface JourneyRecipe {
+  recipe_id: string;
+  name: string;
+  created_at: string;
+  sources: Array<{
+    source_index: number;
+    filename: string;
+    required_columns: string[];
+  }>;
+  relationships: Array<{
+    left_source_index: number;
+    right_source_index: number;
+    left_column: string;
+    right_column: string;
+  }>;
+  steps: Array<{
+    source_index: number;
+    timestamp_column: string;
+    activity_name: string;
+    included: boolean;
+  }>;
+}
+
+export interface JourneyRecipeCompatibility {
+  recipe: JourneyRecipe;
+  compatible: boolean;
+  reasons: string[];
+}
+
+export interface JourneyFileSummary {
+  log_id: string;
+  filename: string;
+  row_count: number;
+  column_count: number;
+  columns: string[];
+  likely_role: string;
+  date_columns: string[];
+}
+
+export interface RelationshipSuggestionsResponse {
+  journey_id: string;
+  files: JourneyFileSummary[];
+  suggestions: RelationshipSuggestion[];
+  recommended_suggestion_ids: string[];
+  warnings: string[];
+}
+
+export interface ProcessDraftResponse {
+  journey_id: string;
+  title: string;
+  summary: string;
+  stages: JourneyStep[];
+  warnings: string[];
+  confirmation_required: boolean;
+  clarification_question: string | null;
+  advanced_relationships: RelationshipSuggestion[];
+}
+
+export interface JourneyStep {
+  step_id: string;
+  source_log_id: string;
+  source_filename: string;
+  timestamp_column: string;
+  activity_name: string;
+  included: boolean;
+}
+
+export interface JourneyStepEvent {
+  step_id: string;
+  activity_name: string;
+  timestamp: string;
+  source_filename: string;
+  source_row_number: number;
+}
+
+export interface JourneyStepPreviewResponse {
+  journey_id: string;
+  case_id: string | null;
+  steps: JourneyStep[];
+  events: JourneyStepEvent[];
+  warnings: string[];
+}

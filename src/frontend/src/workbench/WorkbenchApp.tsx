@@ -17,18 +17,37 @@ import "@xyflow/react/dist/style.css";import {
   ArrowUp,
   Bot,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Database,
   FilePlus2,
   FileText,
   FolderOpen,
   LoaderCircle,
+  RotateCcw,
+  Save,
   ShieldCheck,
   Sparkles,
 } from "lucide-react";
 import { artifactUrl } from "../api/artifacts";
 import { getCaseFilterOptions } from "../api/cases";
 import { getHealth, type HealthResponse } from "../api/health";
-import { getMilestonePreview } from "../api/logs";
+import {
+  buildJourney,
+  applyJourneyRecipe,
+  confirmJourneySteps,
+  confirmJourneyRelationship,
+  createJourney,
+  getJourneyStepSuggestions,
+  getJourneyRecipeOptions,
+  getProcessDraft,
+  getRelationshipSuggestions,
+  markJourneyInvestigationReviewed,
+  previewJourneySteps,
+  saveJourneyRecipe,
+  undoJourney,
+} from "../api/journeys";
+import { getMilestonePreview, uploadLog } from "../api/logs";
 import {
   clearRuntimeArtifacts,
   clearStorageCaches,
@@ -61,6 +80,12 @@ import type {
   MilestonePreviewRequest,
   MilestonePreviewResponse,
   ProcessMapMetric,
+  JourneyRecord,
+  JourneyRecipeCompatibility,
+  ProcessDraftResponse,
+  JourneyStep,
+  JourneyStepPreviewResponse,
+  RelationshipSuggestionsResponse,
   VariantListResponse,
   VariantComparisonResponse,
   VariantSummary,
@@ -540,6 +565,864 @@ function StatusPill({ label, tone }: { label: string; tone: "success" | "warning
 }
 
 function ImportScreen() {
+  const [mode, setMode] = useState<"event_log" | "journey">("event_log");
+  return (
+    <section className="import-mode-shell">
+      <div className="import-mode-picker" role="tablist" aria-label={tr("Import mode", "Importmodus")}>
+        <button
+          aria-selected={mode === "event_log"}
+          className={mode === "event_log" ? "active" : "ghost"}
+          onClick={() => setMode("event_log")}
+          role="tab"
+          type="button"
+        >
+          {tr("Analyze an event log", "Event Log analysieren")}
+        </button>
+        <button
+          aria-selected={mode === "journey"}
+          className={mode === "journey" ? "active" : "ghost"}
+          onClick={() => setMode("journey")}
+          role="tab"
+          type="button"
+        >
+          {tr("Build from business files", "Aus Geschäftsdaten erstellen")}
+        </button>
+      </div>
+      {mode === "journey" ? <ProcessFirstJourneyBuilder /> : <SingleLogImportScreen />}
+    </section>
+  );
+}
+
+function ProcessFirstJourneyBuilder() {
+  const { openUploadedLog } = useWorkbench();
+  const [files, setFiles] = useState<File[]>([]);
+  const [draft, setDraft] = useState<ProcessDraftResponse | null>(null);
+  const [status, setStatus] = useState<"idle" | "loading" | "ready" | "building">("idle");
+  const [error, setError] = useState("");
+  const [showAdvanced, setShowAdvanced] = useState(false);
+
+  function selectFiles(selected: FileList | null) {
+    setFiles(Array.from(selected ?? []).slice(0, 10));
+    setDraft(null);
+    setError("");
+  }
+
+  async function findProcess() {
+    if (files.length < 2) return;
+    setStatus("loading");
+    setError("");
+    try {
+      const uploaded = await Promise.all(files.map(uploadLog));
+      const journey = await createJourney(uploaded.map((log) => log.log_id));
+      setDraft(await getProcessDraft(journey.journey_id));
+      setStatus("ready");
+    } catch (nextError) {
+      setError(readUiError(nextError));
+      setStatus("idle");
+    }
+  }
+
+  async function exploreProcess() {
+    if (!draft?.stages.length) return;
+    setStatus("building");
+    setError("");
+    try {
+      const relationshipIds = draft.advanced_relationships.map((item) => item.suggestion_id);
+      await confirmJourneyRelationship(draft.journey_id, relationshipIds);
+      await confirmJourneySteps(draft.journey_id, draft.stages);
+      const built = await buildJourney(draft.journey_id);
+      if (!built.generated_log_id) throw new Error("Traceory could not build the process view.");
+      await openUploadedLog(built.generated_log_id);
+    } catch (nextError) {
+      setError(readUiError(nextError));
+      setStatus("ready");
+    }
+  }
+
+  return (
+    <section className="journey-start process-first-start">
+      <div className="hero-copy">
+        <h2>{tr("Find the work hidden in your files", "Finden Sie die Arbeit in Ihren Dateien")}</h2>
+        <p>{tr(
+          "Add the files your team uses. Traceory will look for the process they describe.",
+          "Fügen Sie die Dateien hinzu, die Ihr Team verwendet. Traceory sucht nach dem Prozess darin.",
+        )}</p>
+      </div>
+      {!draft ? (
+        <section className="panel upload-panel">
+          <p className="eyebrow">{tr("Step 1", "Schritt 1")}</p>
+          <h3>{tr("Add business files", "Geschäftsdateien hinzufügen")}</h3>
+          <label
+            className="drop-target"
+            onDragOver={(event) => event.preventDefault()}
+            onDrop={(event) => {
+              event.preventDefault();
+              selectFiles(event.dataTransfer.files);
+            }}
+          >
+            <strong>{files.length ? tr(`${files.length} files ready`, `${files.length} Dateien bereit`) : tr("Drop CSV or XLSX files here", "CSV- oder XLSX-Dateien hier ablegen")}</strong>
+            <span>{tr("or click to browse your computer", "oder klicken, um Ihren Computer zu durchsuchen")}</span>
+            <input
+              accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+              multiple
+              onChange={(event) => selectFiles(event.target.files)}
+              type="file"
+            />
+          </label>
+          {files.length > 0 && <p className="muted">{files.map((file) => file.name).join(" · ")}</p>}
+          <button disabled={files.length < 2 || status === "loading"} onClick={() => void findProcess()} type="button">
+            {status === "loading" ? tr("Finding your process...", "Prozess wird gesucht...") : tr("Find my process", "Meinen Prozess finden")}
+          </button>
+        </section>
+      ) : (
+        <section className="panel process-draft-panel">
+          <p className="eyebrow">{tr("Estimated process", "Geschätzter Prozess")}</p>
+          <h3>{tr(draft.title, draft.title)}</h3>
+          <p className="muted">{draft.summary}</p>
+          {draft.clarification_question ? (
+            <section className="input-diagnosis warning">
+              <strong>{draft.clarification_question}</strong>
+              <span>{tr("Traceory will not combine uncertain files automatically.", "Traceory kombiniert unsichere Dateien nicht automatisch.")}</span>
+            </section>
+          ) : (
+            <ol className="journey-process-preview">
+              {draft.stages.map((stage) => <li key={stage.step_id}>{stage.activity_name}</li>)}
+            </ol>
+          )}
+          {draft.warnings.map((warning) => <p className="muted" key={warning}>{warning}</p>)}
+          {error && <ErrorMessage message={error} />}
+          <div className="journey-reveal-actions">
+            <button disabled={!draft.stages.length || status === "building"} onClick={() => void exploreProcess()} type="button">
+              {status === "building" ? tr("Opening process...", "Prozess wird geöffnet...") : tr("Looks right — explore process", "Sieht richtig aus — Prozess erkunden")}
+            </button>
+            <button className="ghost" onClick={() => setShowAdvanced((value) => !value)} type="button">
+              {showAdvanced ? tr("Hide file matching", "Dateiabgleich ausblenden") : tr("Something looks wrong", "Etwas sieht falsch aus")}
+            </button>
+          </div>
+          {showAdvanced && (
+            <details className="advanced-matching" open>
+              <summary>{tr("Advanced file matching", "Erweiterter Dateiabgleich")}</summary>
+              <p className="muted">{tr("Use this only when the estimated process needs correction.", "Nutzen Sie dies nur, wenn der geschätzte Prozess korrigiert werden muss.")}</p>
+              <JourneyBuilderStart />
+            </details>
+          )}
+        </section>
+      )}
+      {error && !draft && <ErrorMessage message={error} />}
+    </section>
+  );
+}
+
+function JourneyBuilderStart() {
+  const { openUploadedLog } = useWorkbench();
+  const [files, setFiles] = useState<File[]>([]);
+  const [dragging, setDragging] = useState(false);
+  const [journey, setJourney] = useState<JourneyRecord | null>(null);
+  const [suggestions, setSuggestions] = useState<RelationshipSuggestionsResponse | null>(null);
+  const [recipeOptions, setRecipeOptions] = useState<JourneyRecipeCompatibility[]>([]);
+  const [selectedRelationshipIds, setSelectedRelationshipIds] = useState<Set<string>>(new Set());
+  const [activeRelationshipId, setActiveRelationshipId] = useState<string | null>(null);
+  const [status, setStatus] = useState<"idle" | "loading" | "ready" | "confirmed">("idle");
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const compatibleRecipes = recipeOptions.filter((option) => option.compatible);
+  const incompatibleRecipes = recipeOptions.filter((option) => !option.compatible);
+  const visibleRelationships = useMemo(() => {
+    const seen = new Set<string>();
+    return (suggestions?.suggestions ?? []).filter((item) => {
+      const key = [item.left_log_id, item.right_log_id].sort().join(":");
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }, [suggestions]);
+  const activeRelationship = suggestions?.suggestions.find(
+    (item) => item.suggestion_id === activeRelationshipId,
+  ) ?? visibleRelationships[0] ?? null;
+
+  function selectFiles(selected: FileList | null) {
+    const nextFiles = Array.from(selected ?? []);
+    setFiles(nextFiles.slice(0, 10));
+    setJourney(null);
+    setSuggestions(null);
+    setRecipeOptions([]);
+    setSelectedRelationshipIds(new Set());
+    setActiveRelationshipId(null);
+    setStatus("idle");
+    setNotice("");
+    setError(nextFiles.length > 10
+      ? tr("Add up to ten files at a time. The first ten were selected.", "Fügen Sie bis zu zehn Dateien gleichzeitig hinzu. Die ersten zehn wurden ausgewählt.")
+      : "");
+  }
+
+  function dropFiles(event: DragEvent<HTMLLabelElement>) {
+    event.preventDefault();
+    setDragging(false);
+    selectFiles(event.dataTransfer.files);
+  }
+
+  async function inspectRelationship() {
+    if (files.length < 2) return;
+    setStatus("loading");
+    setError("");
+    try {
+      const uploaded = await Promise.all(files.map(uploadLog));
+      const created = await createJourney(uploaded.map((log) => log.log_id));
+      setJourney(created);
+      const options = await getJourneyRecipeOptions(created.journey_id);
+      setRecipeOptions(options);
+      if (!options.some((option) => option.compatible)) {
+        await loadRelationships(created.journey_id);
+      }
+      setStatus("ready");
+    } catch (nextError) {
+      setStatus("idle");
+      setError(readUiError(nextError));
+    }
+  }
+
+  async function loadRelationships(journeyId: string) {
+    const found = await getRelationshipSuggestions(journeyId);
+    setSuggestions(found);
+    setSelectedRelationshipIds(new Set(found.recommended_suggestion_ids));
+    setActiveRelationshipId(
+      found.recommended_suggestion_ids[0] ?? found.suggestions[0]?.suggestion_id ?? null,
+    );
+  }
+
+  function toggleRelationship(suggestionId: string) {
+    setSelectedRelationshipIds((current) => {
+      const next = new Set(current);
+      if (next.has(suggestionId)) next.delete(suggestionId);
+      else next.add(suggestionId);
+      return next;
+    });
+  }
+
+  async function confirmRelationship() {
+    if (!journey || !selectedRelationshipIds.size) return;
+    setStatus("loading");
+    setError("");
+    try {
+      const nextJourney = await confirmJourneyRelationship(
+        journey.journey_id,
+        Array.from(selectedRelationshipIds),
+      );
+      setJourney(nextJourney);
+      setNotice(tr("Files connected. You can undo this change.", "Dateien verbunden. Sie können diese Änderung rückgängig machen."));
+      setStatus("confirmed");
+    } catch (nextError) {
+      setStatus("ready");
+      setError(readUiError(nextError));
+    }
+  }
+
+  async function reuseRecipe(recipeId: string) {
+    if (!journey) return;
+    setStatus("loading");
+    setError("");
+    try {
+      const nextJourney = await applyJourneyRecipe(journey.journey_id, recipeId);
+      setJourney(nextJourney);
+      setNotice(tr("Previous setup applied. You can undo this change.", "Vorherige Einrichtung angewendet. Sie können diese Änderung rückgängig machen."));
+      setStatus("confirmed");
+    } catch (nextError) {
+      setStatus("ready");
+      setError(readUiError(nextError));
+    }
+  }
+
+  async function undoLastChange() {
+    if (!journey) return;
+    setError("");
+    try {
+      const restored = await undoJourney(journey.journey_id);
+      setJourney(restored);
+      setNotice("");
+      setStatus(restored.status === "review_relationships" ? "ready" : "confirmed");
+    } catch (nextError) {
+      setError(readUiError(nextError));
+    }
+  }
+
+  return (
+    <section className="journey-builder">
+      <div className="hero-copy">
+        <p className="eyebrow">{tr("Combine files", "Dateien verbinden")}</p>
+        <h2>{tr("Bring related business files together", "Zusammengehörige Geschäftsdateien verbinden")}</h2>
+        <p>{tr(
+          "Add the files you already use. Traceory suggests what belongs together and asks before making changes.",
+          "Fügen Sie Ihre vorhandenen Dateien hinzu. Traceory schlägt Verbindungen vor und fragt vor jeder Änderung.",
+        )}</p>
+      </div>
+
+      <section className="journey-progress" aria-label={tr("Journey progress", "Journey-Fortschritt")}>
+        <span className={files.length >= 2 ? "done" : ""}>{tr("1. Files added", "1. Dateien hinzugefügt")}</span>
+        <span className={journey?.confirmed_relationship || journey?.confirmed_relationships.length ? "done" : ""}>{tr("2. Connection checked", "2. Verbindung geprüft")}</span>
+        <span className={journey?.status === "steps_confirmed" || journey?.status === "built" ? "done" : ""}>{tr("3. Ready to explore", "3. Bereit zur Analyse")}</span>
+      </section>
+
+      <section className="panel journey-upload">
+        {journey ? (
+          <div className="journey-files-ready">
+            <span className="journey-file-icon"><CheckCircle2 size={20} /></span>
+            <div>
+              <strong>{tr(`${files.length} files added`, `${files.length} Dateien hinzugefügt`)}</strong>
+              <span>{files.map((file) => file.name).join(" · ")}</span>
+            </div>
+            <button className="ghost" onClick={() => selectFiles(null)} type="button">{tr("Change files", "Dateien ändern")}</button>
+          </div>
+        ) : (
+          <>
+            <div>
+              <p className="eyebrow">{tr("Add files", "Dateien hinzufügen")}</p>
+              <h3>{tr("Choose the files that describe one business journey", "Dateien für einen Geschäftsablauf auswählen")}</h3>
+              <p className="muted">{tr(
+                "Add 2 to 10 CSV or XLSX files. Traceory will suggest how they fit together.",
+                "Fügen Sie 2 bis 10 CSV- oder XLSX-Dateien hinzu. Traceory schlägt passende Verbindungen vor.",
+              )}</p>
+            </div>
+            <label
+              className={`drop-target compact${dragging ? " dragging" : ""}`}
+              onDragEnter={(event) => {
+                event.preventDefault();
+                setDragging(true);
+              }}
+              onDragLeave={() => setDragging(false)}
+              onDragOver={(event) => event.preventDefault()}
+              onDrop={dropFiles}
+            >
+              <strong>{files.length ? tr(`${files.length} files ready`, `${files.length} Dateien bereit`) : tr("Drop related files here", "Zusammengehörige Dateien hier ablegen")}</strong>
+              <span>{files.length ? files.map((file) => file.name).join(" · ") : tr("Or click to browse. Your original files stay unchanged.", "Oder zum Auswählen klicken. Ihre Originaldateien bleiben unverändert.")}</span>
+              <input
+                accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                multiple
+                onChange={(event) => selectFiles(event.target.files)}
+                type="file"
+              />
+            </label>
+            <button disabled={files.length < 2 || status === "loading"} onClick={() => void inspectRelationship()} type="button">
+              {status === "loading" ? tr("Checking how these files fit together...", "Verbindungen zwischen den Dateien werden geprüft...") : tr("Review files", "Dateien prüfen")}
+            </button>
+          </>
+        )}
+      </section>
+
+      {error && <ErrorMessage message={error} />}
+      {notice && journey?.undo_available && (
+        <div className="journey-change-notice" role="status">
+          <CheckCircle2 size={18} />
+          <span>{notice}</span>
+          <button className="ghost" onClick={() => void undoLastChange()} type="button">
+            <RotateCcw size={16} /> {tr("Undo", "Rückgängig")}
+          </button>
+        </div>
+      )}
+      {compatibleRecipes.length > 0 && journey?.status === "review_relationships" && (
+        <section className="panel journey-recipes">
+          <div>
+            <p className="eyebrow">{tr("Saved setup", "Gespeicherte Einrichtung")}</p>
+            <h3>{tr("These files look like a setup you used before", "Diese Dateien passen zu einer früheren Einrichtung")}</h3>
+            <p className="muted">{tr(
+              "Reuse it to skip the connection checks and continue where you left off.",
+              "Verwenden Sie sie erneut und überspringen Sie die Verbindungsprüfung.",
+            )}</p>
+          </div>
+          <div className="journey-recipe-list">
+            {compatibleRecipes.map((option) => (
+              <article key={option.recipe.recipe_id}>
+                <div>
+                  <strong>{option.recipe.name}</strong>
+                  <small>{tr("Ready to use with these files", "Für diese Dateien bereit")}</small>
+                </div>
+                <button
+                  disabled={status === "loading"}
+                  onClick={() => void reuseRecipe(option.recipe.recipe_id)}
+                  type="button"
+                >
+                  {tr("Use previous setup", "Vorherige Einrichtung verwenden")}
+                </button>
+              </article>
+            ))}
+          </div>
+          {incompatibleRecipes.length > 0 && (
+            <details className="journey-incompatible-recipes">
+              <summary>{tr(
+                `${incompatibleRecipes.length} other saved setup${incompatibleRecipes.length === 1 ? "" : "s"} need review`,
+                `${incompatibleRecipes.length} weitere gespeicherte Einrichtung${incompatibleRecipes.length === 1 ? "" : "en"} muss geprüft werden`,
+              )}</summary>
+              {incompatibleRecipes.map((option) => (
+                <p key={option.recipe.recipe_id}><strong>{option.recipe.name}:</strong> {option.reasons.join(" ")}</p>
+              ))}
+            </details>
+          )}
+          {!suggestions && (
+            <button
+              className="ghost"
+              disabled={status === "loading"}
+              onClick={() => {
+                setStatus("loading");
+                void loadRelationships(journey.journey_id)
+                  .then(() => setStatus("ready"))
+                  .catch((nextError) => {
+                    setStatus("ready");
+                    setError(readUiError(nextError));
+                  });
+              }}
+              type="button"
+            >
+              {tr("Check different connections instead", "Stattdessen andere Verbindungen prüfen")}
+            </button>
+          )}
+        </section>
+      )}
+      {suggestions && !visibleRelationships.length && (
+        <section className="panel">
+          <h3>{tr("No clear connection found", "Keine eindeutige Verbindung gefunden")}</h3>
+          <p className="muted">{suggestions.warnings.join(" ")}</p>
+        </section>
+      )}
+      {activeRelationship && suggestions && journey?.status === "review_relationships" && (
+        <section className="journey-data-workbench">
+          <div className="panel journey-relationship-board">
+            <div className="journey-workbench-heading">
+              <div>
+                <p className="eyebrow">{tr("File workspace", "Datei-Workspace")}</p>
+                <h3>{suggestions.files.length} {tr("files in this workspace", "Dateien in diesem Workspace")}</h3>
+              </div>
+              <button className="ghost" onClick={() => {
+                setSuggestions(null);
+                setJourney(null);
+                setFiles([]);
+              }} type="button">{tr("Start over", "Neu beginnen")}</button>
+            </div>
+            <div className="journey-file-canvas">
+              {suggestions.files.map((file, index) => {
+                const connected = Array.from(selectedRelationshipIds).some((id) => {
+                  const item = suggestions.suggestions.find((suggestion) => suggestion.suggestion_id === id);
+                  return Boolean(item && (item.left_log_id === file.log_id || item.right_log_id === file.log_id));
+                });
+                return (
+                  <article className={`journey-file-card${connected ? " connected" : ""}`} key={file.log_id}>
+                    <span className="journey-file-icon"><FileText size={20} /></span>
+                    <div>
+                      <div className="journey-file-title">
+                        <strong>{file.likely_role}</strong>
+                        {index === 0 && <span>{tr("Main file", "Hauptdatei")}</span>}
+                      </div>
+                      <p>{file.filename}</p>
+                      <div className="journey-file-facts">
+                        <span>{file.row_count.toLocaleString()} {tr("rows", "Zeilen")}</span>
+                        <span>{file.column_count} {tr("columns", "Spalten")}</span>
+                      </div>
+                      <div className="journey-column-chips">
+                        {file.columns.slice(0, 3).map((column) => <span key={column}>{column}</span>)}
+                        {file.columns.length > 3 && <span>+{file.columns.length - 3}</span>}
+                      </div>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+            <div className="journey-connection-list">
+              <h4>{tr("Possible connections", "Mögliche Verbindungen")}</h4>
+              {visibleRelationships.map((item) => {
+                const selected = selectedRelationshipIds.has(item.suggestion_id);
+                const confidence = Math.round(Math.min(item.left_match_rate, item.right_match_rate) * 100);
+                return (
+                  <button
+                    className={`journey-connection-card${activeRelationship.suggestion_id === item.suggestion_id ? " active" : ""}`}
+                    key={item.suggestion_id}
+                    onClick={() => setActiveRelationshipId(item.suggestion_id)}
+                    type="button"
+                  >
+                    <span
+                      className={`connection-toggle${selected ? " selected" : ""}`}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        toggleRelationship(item.suggestion_id);
+                      }}
+                    >{selected ? "✓" : "+"}</span>
+                    <span className="connection-route"><b>{item.left_filename}</b><small>{item.left_column}</small></span>
+                    <span className="connection-arrow">↔</span>
+                    <span className="connection-route"><b>{item.right_filename}</b><small>{item.right_column}</small></span>
+                    <span className="connection-confidence">{confidence}%</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          <aside className="panel relationship-review journey-connection-inspector">
+          <div className="relationship-heading">
+            <div>
+              <p className="eyebrow">{tr("Suggested match", "Vorgeschlagene Verbindung")}</p>
+              <h3>{tr("Do these files belong together?", "Gehören diese Dateien zusammen?")}</h3>
+              <p className="muted">{activeRelationship.left_filename} ↔ {activeRelationship.right_filename}</p>
+            </div>
+            <span className={`relationship-state ${status === "confirmed" ? "confirmed" : ""}`}>
+              {status === "confirmed" ? tr("Confirmed", "Bestätigt") : tr("Suggested", "Vorgeschlagen")}
+            </span>
+          </div>
+          <p>{tr(
+            `${activeRelationship.matched_distinct_count.toLocaleString()} references appear in both files.`,
+            `${activeRelationship.matched_distinct_count.toLocaleString()} Referenzen kommen in beiden Dateien vor.`,
+          )}</p>
+          <details className="journey-connection-details">
+            <summary>{tr("Why Traceory suggested this", "Warum Traceory dies vorschlägt")}</summary>
+            <div className="relationship-metrics">
+              <Metric label={tr("Found in both", "In beiden gefunden")} value={activeRelationship.matched_distinct_count.toLocaleString()} />
+              <Metric label={tr("Only in first file", "Nur in erster Datei")} value={activeRelationship.unmatched_left_distinct_count.toLocaleString()} />
+              <Metric label={tr("Only in second file", "Nur in zweiter Datei")} value={activeRelationship.unmatched_right_distinct_count.toLocaleString()} />
+              <Metric label={tr("Repeated rows", "Wiederholte Zeilen")} value={(activeRelationship.duplicate_left_rows + activeRelationship.duplicate_right_rows).toLocaleString()} />
+            </div>
+            <ul className="relationship-rationale">
+              {activeRelationship.rationale.map((reason) => <li key={reason}>{reason}</li>)}
+            </ul>
+            {(activeRelationship.unmatched_left_examples.length > 0 || activeRelationship.unmatched_right_examples.length > 0) && (
+              <div className="relationship-examples">
+                <span><b>{tr("First file examples", "Beispiele aus erster Datei")}:</b> {activeRelationship.unmatched_left_examples.join(", ") || "—"}</span>
+                <span><b>{tr("Second file examples", "Beispiele aus zweiter Datei")}:</b> {activeRelationship.unmatched_right_examples.join(", ") || "—"}</span>
+              </div>
+            )}
+          </details>
+          <button className="ghost" onClick={() => toggleRelationship(activeRelationship.suggestion_id)} type="button">
+            {selectedRelationshipIds.has(activeRelationship.suggestion_id) ? tr("Do not use this connection", "Diese Verbindung nicht verwenden") : tr("Use this connection", "Diese Verbindung verwenden")}
+          </button>
+          <button disabled={status === "loading" || status === "confirmed" || !selectedRelationshipIds.size} onClick={() => void confirmRelationship()} type="button">
+            {status === "confirmed" ? tr("Connections saved", "Verbindungen gespeichert") : tr(`Use ${selectedRelationshipIds.size} selected connection${selectedRelationshipIds.size === 1 ? "" : "s"}`, `${selectedRelationshipIds.size} ausgewählte Verbindung${selectedRelationshipIds.size === 1 ? "" : "en"} verwenden`)}
+          </button>
+          </aside>
+        </section>
+      )}
+      {journey && Boolean(journey.confirmed_relationship || journey.confirmed_relationships.length) && journey.status !== "review_relationships" && (
+        <section className="panel journey-stage-summary">
+          <CheckCircle2 size={20} />
+          <div>
+            <strong>{tr("File connection confirmed", "Dateiverbindung bestätigt")}</strong>
+            <span>{tr(
+              `${journey.confirmed_relationships.length || 1} connection${journey.confirmed_relationships.length === 1 ? "" : "s"} will be used`,
+              `${journey.confirmed_relationships.length || 1} Verbindung${journey.confirmed_relationships.length === 1 ? "" : "en"} wird verwendet`,
+            )}</span>
+          </div>
+        </section>
+      )}
+      {journey?.status === "relationship_confirmed" && !journey.warnings_reviewed && (
+        <JourneyInvestigation journey={journey} onJourneyChange={(next) => {
+          setJourney(next);
+          setNotice(tr("Review completed. You can undo this change.", "Prüfung abgeschlossen. Sie können diese Änderung rückgängig machen."));
+        }} />
+      )}
+      {journey?.status === "relationship_confirmed" && journey.warnings_reviewed && (
+        <JourneyStepBuilder journey={journey} onJourneyChange={(next) => {
+          setJourney(next);
+          setNotice(tr("Journey steps confirmed. You can undo this change.", "Journey-Schritte bestätigt. Sie können diese Änderung rückgängig machen."));
+        }} />
+      )}
+      {journey && (journey.status === "steps_confirmed" || journey.status === "built") && (
+        <JourneyReveal
+          journey={journey}
+          onJourneyChange={setJourney}
+          onOpenLog={openUploadedLog}
+        />
+      )}
+
+    </section>
+  );
+}
+
+function JourneyReveal({
+  journey,
+  onJourneyChange,
+  onOpenLog,
+}: {
+  journey: JourneyRecord;
+  onJourneyChange: (journey: JourneyRecord) => void;
+  onOpenLog: (logId: string) => Promise<void>;
+}) {
+  const [loading, setLoading] = useState(false);
+  const [recipeSaved, setRecipeSaved] = useState(Boolean(journey.applied_recipe_id));
+  const [error, setError] = useState("");
+
+  async function build() {
+    setLoading(true);
+    setError("");
+    try {
+      onJourneyChange(await buildJourney(journey.journey_id));
+    } catch (nextError) {
+      setError(readUiError(nextError));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function saveRecipe() {
+    setLoading(true);
+    setError("");
+    try {
+      await saveJourneyRecipe(journey.journey_id);
+      setRecipeSaved(true);
+    } catch (nextError) {
+      setError(readUiError(nextError));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <section className="panel journey-reveal">
+      <div>
+        <p className="eyebrow">{tr("Process view", "Prozessansicht")}</p>
+        <h3>{journey.generated_log_id
+          ? tr("Your process view is ready", "Ihre Prozessansicht ist bereit")
+          : tr("Create the process view", "Prozessansicht erstellen")}</h3>
+        <p className="muted">{tr(
+          "Traceory will combine the confirmed steps into a new analysis. Your original files stay unchanged.",
+          "Traceory verbindet die bestätigten Schritte für eine neue Analyse. Ihre Originaldateien bleiben unverändert.",
+        )}</p>
+      </div>
+      {error && <ErrorMessage message={error} />}
+      {journey.first_finding && (
+        <div className="first-finding">
+          <Sparkles size={18} />
+          <div>
+            <span>{tr("First observed finding", "Erste beobachtete Erkenntnis")}</span>
+            <strong>{journey.first_finding}</strong>
+          </div>
+        </div>
+      )}
+      <div className="journey-reveal-actions">
+        {journey.generated_log_id ? (
+          <button onClick={() => void onOpenLog(journey.generated_log_id!)} type="button">
+            {tr("Open process map", "Prozesskarte öffnen")}
+          </button>
+        ) : (
+          <button disabled={loading} onClick={() => void build()} type="button">
+            {loading ? tr("Building the journey...", "Journey wird erstellt...") : tr("Build journey", "Journey erstellen")}
+          </button>
+        )}
+        <button className="ghost" disabled={loading || recipeSaved} onClick={() => void saveRecipe()} type="button">
+          <Save size={16} /> {recipeSaved ? tr("Setup saved", "Einrichtung gespeichert") : tr("Save setup for next time", "Einrichtung speichern")}
+        </button>
+      </div>
+    </section>
+  );
+}
+
+function JourneyInvestigation({
+  journey,
+  onJourneyChange,
+}: {
+  journey: JourneyRecord;
+  onJourneyChange: (journey: JourneyRecord) => void;
+}) {
+  const relationships = journey.confirmed_relationships.length
+    ? journey.confirmed_relationships
+    : journey.confirmed_relationship
+      ? [journey.confirmed_relationship]
+      : [];
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  if (!relationships.length) return null;
+
+  async function markReviewed() {
+    setLoading(true);
+    setError("");
+    try {
+      onJourneyChange(await markJourneyInvestigationReviewed(journey.journey_id));
+    } catch (nextError) {
+      setError(readUiError(nextError));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  const tasks = [
+    {
+      label: tr("Source references without a match", "Quellreferenzen ohne Treffer"),
+      count: relationships.reduce((sum, item) => sum + item.unmatched_left_distinct_count, 0),
+      examples: relationships.flatMap((item) => item.unmatched_left_examples).slice(0, 5),
+    },
+    {
+      label: tr("Related references without a match", "Verknüpfte Referenzen ohne Treffer"),
+      count: relationships.reduce((sum, item) => sum + item.unmatched_right_distinct_count, 0),
+      examples: relationships.flatMap((item) => item.unmatched_right_examples).slice(0, 5),
+    },
+    {
+      label: tr("Additional rows sharing a reference", "Zusätzliche Zeilen mit gleicher Referenz"),
+      count: relationships.reduce(
+        (sum, item) => sum + item.duplicate_left_rows + item.duplicate_right_rows,
+        0,
+      ),
+      examples: [],
+    },
+  ];
+  return (
+    <section className="panel journey-investigation">
+      <div>
+        <p className="eyebrow">{tr("Review before building", "Vor dem Erstellen prüfen")}</p>
+        <h3>{tr("A few records need attention", "Einige Datensätze benötigen Aufmerksamkeit")}</h3>
+        <p className="muted">{tr(
+          "These records stay in the source files and do not block the journey. Matching already ignores surrounding spaces and letter case.",
+          "Diese Datensätze bleiben in den Quelldateien und blockieren die Journey nicht. Leerzeichen und Groß-/Kleinschreibung werden beim Abgleich bereits normalisiert.",
+        )}</p>
+      </div>
+      <div className="investigation-tasks">
+        {tasks.map((task) => (
+          <article key={task.label}>
+            <span>{task.label}</span>
+            <strong>{task.count.toLocaleString()}</strong>
+            <small>{task.examples.length ? task.examples.join(", ") : tr("Inspect repeated matches", "Wiederholte Treffer prüfen")}</small>
+          </article>
+        ))}
+      </div>
+      {error && <ErrorMessage message={error} />}
+      <button className="ghost" disabled={loading || journey.warnings_reviewed} onClick={() => void markReviewed()} type="button">
+        {journey.warnings_reviewed ? tr("Review noted", "Prüfung vermerkt") : tr("Mark as reviewed", "Als geprüft markieren")}
+      </button>
+    </section>
+  );
+}
+
+function JourneyStepBuilder({
+  journey,
+  onJourneyChange,
+}: {
+  journey: JourneyRecord;
+  onJourneyChange: (journey: JourneyRecord) => void;
+}) {
+  const [preview, setPreview] = useState<JourneyStepPreviewResponse | null>(null);
+  const [steps, setSteps] = useState<JourneyStep[]>(journey.confirmed_steps);
+  const [loading, setLoading] = useState(!journey.confirmed_steps.length);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (journey.confirmed_steps.length) {
+      setPreview({
+        journey_id: journey.journey_id,
+        case_id: null,
+        steps: journey.confirmed_steps,
+        events: journey.example_journey,
+        warnings: [],
+      });
+      return;
+    }
+    getJourneyStepSuggestions(journey.journey_id)
+      .then((result) => {
+        setSteps(result.steps);
+        setPreview(result);
+      })
+      .catch((nextError) => setError(readUiError(nextError)))
+      .finally(() => setLoading(false));
+  }, [journey.journey_id]);
+
+  async function updateSteps(next: JourneyStep[]) {
+    setSteps(next);
+    setLoading(true);
+    setError("");
+    try {
+      setPreview(await previewJourneySteps(journey.journey_id, next));
+    } catch (nextError) {
+      setError(readUiError(nextError));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function changeStep(index: number, patch: Partial<JourneyStep>) {
+    void updateSteps(steps.map((step, itemIndex) => (
+      itemIndex === index ? { ...step, ...patch } : step
+    )));
+  }
+
+  function moveStep(index: number, offset: -1 | 1) {
+    const target = index + offset;
+    if (target < 0 || target >= steps.length) return;
+    const next = [...steps];
+    [next[index], next[target]] = [next[target], next[index]];
+    void updateSteps(next);
+  }
+
+  async function confirmSteps() {
+    setLoading(true);
+    setError("");
+    try {
+      onJourneyChange(await confirmJourneySteps(journey.journey_id, steps));
+    } catch (nextError) {
+      setError(readUiError(nextError));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <section className="panel step-builder">
+      <div>
+        <p className="eyebrow">{tr("3. Shape the journey", "3. Journey gestalten")}</p>
+        <h3>{tr("Review proposed process steps", "Vorgeschlagene Prozessschritte prüfen")}</h3>
+        <p className="muted">{tr(
+          "Rename, reorder, or exclude steps. The example below is recalculated from one matched business object.",
+          "Benennen, sortieren oder entfernen Sie Schritte. Das Beispiel wird aus einem passenden Geschäftsobjekt neu berechnet.",
+        )}</p>
+      </div>
+      {loading && !preview ? <LoadingPanel title={tr("Finding dated steps", "Datierte Schritte werden gesucht")} text={tr("Reading the connected files.", "Verbundene Dateien werden gelesen.")} /> : (
+        <div className="step-editor">
+          {steps.map((step, index) => (
+            <article className={step.included ? "journey-step-row" : "journey-step-row excluded"} key={step.step_id}>
+              <input
+                aria-label={tr(`Include ${step.activity_name}`, `${step.activity_name} einschließen`)}
+                checked={step.included}
+                onChange={(event) => changeStep(index, { included: event.target.checked })}
+                type="checkbox"
+              />
+              <label>
+                <span>{step.source_filename} · {step.timestamp_column}</span>
+                <input
+                  aria-label={tr("Step name", "Schrittname")}
+                  onBlur={(event) => changeStep(index, { activity_name: event.target.value.trim() || step.activity_name })}
+                  defaultValue={step.activity_name}
+                />
+              </label>
+              <div className="step-order-buttons">
+                <button className="ghost" disabled={index === 0} onClick={() => moveStep(index, -1)} title={tr("Move earlier", "Nach oben")} type="button"><ChevronUp size={17} /></button>
+                <button className="ghost" disabled={index === steps.length - 1} onClick={() => moveStep(index, 1)} title={tr("Move later", "Nach unten")} type="button"><ChevronDown size={17} /></button>
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
+      {error && <ErrorMessage message={error} />}
+      {preview && (
+        <section className="journey-example">
+          <div>
+            <strong>{tr("Example journey", "Beispiel-Journey")}</strong>
+            <span>{preview.case_id ? `${tr("Business object", "Geschäftsobjekt")}: ${preview.case_id}` : tr("No example available", "Kein Beispiel verfügbar")}</span>
+          </div>
+          <ol>
+            {preview.events.map((event, index) => (
+              <li key={`${event.step_id}-${event.timestamp}-${index}`}>
+                <span>{index + 1}</span>
+                <div>
+                  <strong>{event.activity_name}</strong>
+                  <small>{formatShortDateTime(event.timestamp)} · {event.source_filename}</small>
+                </div>
+              </li>
+            ))}
+          </ol>
+          {preview.warnings.map((warning) => <p className="muted" key={warning}>{warning}</p>)}
+        </section>
+      )}
+      <button
+        disabled={loading || (preview?.events.length ?? 0) < 2 || journey.status === "steps_confirmed"}
+        onClick={() => void confirmSteps()}
+        type="button"
+      >
+        {journey.status === "steps_confirmed" ? tr("Steps confirmed", "Schritte bestätigt") : tr("Confirm journey steps", "Journey-Schritte bestätigen")}
+      </button>
+    </section>
+  );
+}
+
+function SingleLogImportScreen() {
   const {
     activeLog,
     uploadEventLog,

@@ -5,9 +5,9 @@
 <h1 align="center">🧭 Traceory</h1>
 
 <p align="center">
-  A friendly process analyst for your event logs.
+  A friendly process analyst for everyday business files.
   <br>
-  Import a log, explore the process, and ask questions in plain language.
+  Turn scattered CSV and Excel records into one clear workflow.
 </p>
 
 <p align="center">
@@ -28,8 +28,9 @@
 
 ## ✨ What can it do?
 
-Traceory is a local desktop app for people who want process-mining insight
-without learning a query language first.
+Traceory is a local desktop app for small teams that manage work across
+spreadsheets and exports from everyday tools. It reveals the workflow without
+requiring an ERP system or process-mining terminology.
 
 | Explore | Understand |
 | --- | --- |

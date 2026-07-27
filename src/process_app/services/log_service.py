@@ -119,6 +119,7 @@ class LogService:
         filename: str,
         content: bytes,
         warnings: list[LogValidationIssue],
+        transformation_type: str = "milestone_to_event_log",
     ) -> LogUploadResponse:
         generated = self.save_upload(
             UploadFile(filename=_safe_filename(filename), file=BytesIO(content))
@@ -127,7 +128,7 @@ class LogService:
         if payload is None:
             raise LogUploadError("generated_log_missing", "Generated event log was not stored.")
         payload["source_log_id"] = source_log_id
-        payload["transformation_type"] = "milestone_to_event_log"
+        payload["transformation_type"] = transformation_type
         payload["transformation_warnings"] = [
             warning.model_dump(mode="json") for warning in warnings
         ]

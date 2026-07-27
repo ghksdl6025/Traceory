@@ -1,0 +1,76 @@
+{
+  "fixture": "small_shop_multi_file_demo",
+  "version": 1,
+  "row_counts": {
+    "01_orders.xlsx": 24,
+    "02_payments.xlsx": 27,
+    "03_warehouse.xlsx": 25,
+    "04_shipments.xlsx": 23,
+    "05_customer_service.xlsx": 8
+  },
+  "recommended_case": {
+    "label": "Customer order",
+    "source_file": "01_orders.xlsx",
+    "column": "Order No"
+  },
+  "relationships": [
+    {
+      "left_file": "01_orders.xlsx",
+      "left_column": "Order No",
+      "right_file": "02_payments.xlsx",
+      "right_column": "Order Reference",
+      "cardinality": "one_to_many"
+    },
+    {
+      "left_file": "01_orders.xlsx",
+      "left_column": "Order No",
+      "right_file": "03_warehouse.xlsx",
+      "right_column": "Sales Order",
+      "cardinality": "one_to_many"
+    },
+    {
+      "left_file": "01_orders.xlsx",
+      "left_column": "Order No",
+      "right_file": "04_shipments.xlsx",
+      "right_column": "Customer Order",
+      "cardinality": "one_to_many"
+    },
+    {
+      "left_file": "01_orders.xlsx",
+      "left_column": "Order No",
+      "right_file": "05_customer_service.xlsx",
+      "right_column": "Related Order",
+      "cardinality": "one_to_many"
+    }
+  ],
+  "unsafe_case_candidates": [
+    {
+      "column": "Customer ID",
+      "reason": "A customer can place multiple orders."
+    },
+    {
+      "column": "Shipment ID",
+      "reason": "A split order can have multiple shipments."
+    },
+    {
+      "column": "Ticket ID",
+      "reason": "A support ticket covers only the customer-service view."
+    }
+  ],
+  "expected_anomalies": {
+    "orders_without_successful_payment": ["O1007", "O1019"],
+    "orders_with_payment_retry": ["O1003", "O1008", "O1014", "O1021"],
+    "orders_with_packing_rework": ["O1005", "O1012", "O1020"],
+    "split_shipment_orders": ["O1010"],
+    "late_delivery_orders": ["O1004", "O1015", "O1022"],
+    "undelivered_orders": ["O1018"],
+    "unmatched_shipment_references": ["O102O"],
+    "unmatched_support_references": ["O9999"]
+  },
+  "questions": [
+    "Why do paid orders ship late?",
+    "Which orders needed packing work twice?",
+    "Are late deliveries causing more customer inquiries?",
+    "Where do orders stop before delivery?"
+  ]
+}

@@ -52,6 +52,6 @@ class LogUploadResponse(BaseModel):
     content_hash: str | None = None
     version: int = 1
     source_log_id: str | None = None
-    transformation_type: Literal["milestone_to_event_log"] | None = None
+    transformation_type: Literal["milestone_to_event_log", "journey_event_log"] | None = None
     milestone_mapping: MilestonePreviewRequest | None = None
     transformation_warnings: list[LogValidationIssue] = Field(default_factory=list)
