@@ -1,0 +1,33 @@
+{
+  "version": "0.2.0",
+  "date": "2026-07-27",
+  "product": "Traceory",
+  "experience": "Process Story",
+  "execution_order": [
+    "00_README_EXECUTION_ORDER.md",
+    "01_PRODUCT_AND_UX_CONTRACT.md",
+    "02_INFORMATION_ARCHITECTURE_AND_STATE_MODEL.md",
+    "03_DESIGN_SYSTEM_TOKENS.md",
+    "04_PROCESS_STORY_SCREEN_SPEC.md",
+    "05_IMPORT_AND_CONFIRMATION_FLOW.md",
+    "06_COMPONENT_AND_INTERACTION_SPEC.md",
+    "07_MOTION_ACCESSIBILITY_AND_RESPONSIVE.md",
+    "08_PROCESS_STORY_DATA_CONTRACT.md",
+    "09_DISCOVERY_AND_RANKING_ALGORITHMS.md",
+    "10_AGENT_CONTEXT_EVIDENCE_AND_ACTIONS.md",
+    "11_FRONTEND_MIGRATION_PLAN.md",
+    "12_BACKEND_IMPLEMENTATION_PLAN.md",
+    "13_TESTING_AND_ACCEPTANCE_CRITERIA.md",
+    "14_TERRA_EXECUTION_PLAYBOOK.md",
+    "15_DECISION_LOG_AND_OPEN_QUESTIONS.md"
+  ],
+  "notes": [
+    "Read documents in execution order.",
+    "Use repository paths rooted at src/.",
+    "JourneyRecord and journey_id are the canonical analysis session.",
+    "Reuse /api/journeys, /api/logs, and /api/runtime; do not add a parallel /api/analyses stack.",
+    "Implement one bounded micro-phase per Terra run.",
+    "Deterministic facts; agent explanations.",
+    "Preserve the current Workbench until Process Story acceptance."
+  ]
+}
