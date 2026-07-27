@@ -40,7 +40,7 @@ def test_built_journey_returns_cached_deterministic_story(tmp_path, monkeypatch)
     assert first.status_code == second.status_code == 200
     payload = first.json()
     assert payload["lifecycle_status"] == "ready"
-    assert payload["findings"] == []
+    assert payload["findings"]
     assert [stage["label"] for stage in payload["stages"]] == [
         "Ordered",
         "Shipped",
@@ -70,6 +70,43 @@ def test_process_story_degrades_without_usable_timestamps(tmp_path, monkeypatch)
     assert "duration_unavailable" in {
         limitation["code"] for limitation in response.json()["limitations"]
     }, response.json()
+
+
+def test_process_story_reports_rework_with_source_evidence(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(settings, "uploads_dir", tmp_path / "uploads")
+    client = TestClient(create_app())
+    journey = _build_journey(client)
+    generated = client.get(f"/api/logs/{journey['generated_log_id']}").json()
+    path = Path(generated["stored_path"])
+    frame = pd.read_csv(path)
+    case_id = frame.loc[0, "case_id"]
+    frame.loc[frame["case_id"] == case_id, "activity"] = ["Ordered", "Shipped", "Ordered"]
+    frame.to_csv(path, index=False)
+    shutil.rmtree(tmp_path / "analysis_cache", ignore_errors=True)
+
+    response = client.get(f"/api/journeys/{journey['journey_id']}/process-story")
+
+    assert response.status_code == 200
+    findings = response.json()["findings"]
+    assert findings
+    finding = next(
+        item
+        for item in findings
+        if "Ordered -> Shipped -> Ordered" in item["observed_fact"]
+    )
+    assert finding["finding_type"] == "rework"
+    assert finding["affected_case_ids"] == [case_id]
+    expected_rank = round(
+        0.50 * finding["affected_case_count"] / response.json()["scope"]["case_count"]
+        + 0.30 * min((1 / response.json()["scope"]["event_count"]) / 0.25, 1)
+        + 0.20 * finding["confidence"]["score"],
+        6,
+    )
+    assert finding["rank_score"] == expected_rank
+    assert finding["evidence_refs"][0]["source_log_id"]
+    assert finding["evidence_refs"][0]["source_filename"]
+    assert finding["evidence_refs"][0]["source_row_number"]
 
 
 def _create_journey(client: TestClient) -> dict:

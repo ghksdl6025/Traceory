@@ -130,9 +130,13 @@ def get_average_waiting_times_core(event_log_path: str | Path | None = None) -> 
     return result.to_dict(orient="records")
 
 
-def detect_rework_loops_core(event_log_path: str | Path | None = None) -> List[dict]:
+def detect_rework_loops_core(
+    event_log_path: str | Path | None = None,
+    *,
+    event_log: pd.DataFrame | None = None,
+) -> List[dict]:
     """Detect rework from complete variants and repeated activity patterns."""
-    df = load_log(event_log_path)
+    df = event_log.copy() if event_log is not None else load_log(event_log_path)
     variants = variant_counts(df)
     df = ordered_events(df)
     rows = []
