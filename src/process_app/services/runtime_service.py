@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 from typing import Any, Callable, Awaitable
 
@@ -9,6 +10,7 @@ from process_app.services.app_settings_service import AppSettingsService
 from process_app.services.log_service import LogService
 from process_app.services.log_profile_service import LogProfileService
 from process_app.services.document_service import DocumentService
+from process_app.services.process_story_service import ProcessStoryError, ProcessStoryService
 from process_app.services.run_service import RunService
 
 # The API layer intentionally keeps the core runtime import in this file only.
@@ -85,17 +87,20 @@ class RuntimeService:
             app_settings = AppSettingsService()
             use_web_evidence = bool(request.options.get("use_web_evidence", True))
             force_web_followup = bool(request.options.get("force_web_followup", False))
+            story_selection = _resolve_story_selection(request.options, request.log_id)
             runtime_question = _question_with_context(
                 question=request.question,
                 conversation_id=request.conversation_id,
                 uploaded_log=uploaded_log,
                 filter_context=request.filter_context,
                 response_language=request.options.get("response_language"),
+                story_selection=story_selection,
             )
             analysis_context = _analysis_context(
                 conversation_id=request.conversation_id,
                 uploaded_log=uploaded_log,
                 filter_context=request.filter_context,
+                story_selection=story_selection,
             )
 
             event_log_path = Path(uploaded_log.stored_path).resolve()
@@ -182,6 +187,7 @@ def _question_with_context(
     uploaded_log: Any,
     filter_context: Any | None = None,
     response_language: str | None = None,
+    story_selection: dict[str, Any] | None = None,
 ) -> str:
     recent_messages = ConversationService().recent(conversation_id, limit=8) if conversation_id else []
     recent_turns = [
@@ -209,6 +215,11 @@ def _question_with_context(
     active_filter = filter_context.model_dump(exclude_none=True) if filter_context else {}
     if active_filter and active_filter != {"preset": "all"}:
         context.append(f"Active case filter: {active_filter}")
+    if story_selection:
+        context.append(
+            "Selected Process Story context (resolved by the server): "
+            + json.dumps(story_selection, ensure_ascii=False)
+        )
     if response_language in {"English", "German"}:
         context.append(f"Respond in {response_language}.")
     context.append(f"Current question: {question}")
@@ -219,10 +230,11 @@ def _analysis_context(
     conversation_id: str | None,
     uploaded_log: Any,
     filter_context: Any | None,
+    story_selection: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     messages = ConversationService().recent(conversation_id, limit=8) if conversation_id else []
     process_context = uploaded_log.process_context
-    return {
+    context = {
         "dataset": {
             "log_id": uploaded_log.log_id,
             "filename": uploaded_log.original_filename,
@@ -234,6 +246,74 @@ def _analysis_context(
         "conversation": [message.model_dump(mode="json") for message in messages],
         "prior_findings": [message.text for message in messages if message.role == "assistant"],
     }
+    if story_selection:
+        context["process_story_selection"] = story_selection
+    return context
+
+
+def _resolve_story_selection(options: dict[str, Any], log_id: str) -> dict[str, Any]:
+    """Resolve contextual Ask IDs against the Journey-owned Process Story."""
+    journey_id = options.get("journey_id")
+    selection_ids = {
+        key: options.get(key)
+        for key in ("active_stage_id", "active_finding_id", "active_case_id")
+        if options.get(key) is not None
+    }
+    if journey_id is None and not selection_ids:
+        return {}
+    if not isinstance(journey_id, str) or not journey_id:
+        raise ValueError("A journey_id is required for Process Story context.")
+    if any(not isinstance(value, str) or not value for value in selection_ids.values()):
+        raise ValueError("Process Story selection IDs must be non-empty strings.")
+
+    try:
+        story = ProcessStoryService().get(journey_id)
+    except ProcessStoryError as exc:
+        raise ValueError(str(exc)) from exc
+    if story.generated_log_id != log_id:
+        raise ValueError("The selected Journey belongs to a different generated event log.")
+
+    selection: dict[str, Any] = {
+        "journey": {
+            "journey_id": story.journey_id,
+            "title": story.title,
+            "summary": story.summary,
+        }
+    }
+    if stage_id := selection_ids.get("active_stage_id"):
+        stage = next((item for item in story.stages if item.stage_id == stage_id), None)
+        if stage is None:
+            raise ValueError("The selected stage is not part of this Process Story.")
+        selection["stage"] = {
+            "stage_id": stage.stage_id,
+            "label": stage.label,
+            "activity_names": stage.activity_names,
+        }
+    if finding_id := selection_ids.get("active_finding_id"):
+        finding = next((item for item in story.findings if item.finding_id == finding_id), None)
+        if finding is None:
+            raise ValueError("The selected finding is not part of this Process Story.")
+        selection["finding"] = {
+            "finding_id": finding.finding_id,
+            "finding_type": finding.finding_type,
+            "title": finding.title,
+            "observed_fact": finding.observed_fact,
+            "stage_ids": finding.stage_ids,
+            "affected_case_count": finding.affected_case_count,
+        }
+    if case_id := selection_ids.get("active_case_id"):
+        case = LogProfileService().case_detail(log_id, case_id)
+        if case is None:
+            raise ValueError("The selected case is not part of this generated event log.")
+        selection["case"] = {
+            "case_id": case.case_id,
+            "event_count": case.event_count,
+            "start_timestamp": case.start_timestamp,
+            "end_timestamp": case.end_timestamp,
+            "duration_seconds": case.duration_seconds,
+            "variant": case.variant,
+        }
+    return selection
 
 
 def _response(
