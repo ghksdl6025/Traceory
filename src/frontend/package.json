@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "build:desktop": "tsc -b && vite build --mode desktop"
+    "build:desktop": "tsc -b && vite build --mode desktop",
+    "test:process-story": "node scripts/check-process-story-regressions.mjs"
   },
   "dependencies": {
     "@xyflow/react": "^12.11.2",

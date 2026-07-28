@@ -5,13 +5,18 @@ import { ProcessStoryView } from "./ProcessStoryView";
 
 type StoryScreen = "home" | "process" | "files";
 
-function readStoryScreen(): StoryScreen {
-  const screen = new URLSearchParams(window.location.search).get("story_screen");
-  return screen === "home" || screen === "files" ? screen : "process";
-}
+type StoryLocation = {
+  screen: StoryScreen;
+  journeyId: string | null;
+};
 
-function readJourneyId(): string | null {
-  return new URLSearchParams(window.location.search).get("journey");
+function readStoryLocation(): StoryLocation {
+  const params = new URLSearchParams(window.location.search);
+  const screen = params.get("story_screen");
+  return {
+    screen: screen === "home" || screen === "files" ? screen : "process",
+    journeyId: params.get("journey"),
+  };
 }
 
 function updateStoryScreen(nextScreen: StoryScreen): void {
@@ -22,25 +27,17 @@ function updateStoryScreen(nextScreen: StoryScreen): void {
 }
 
 export function ProcessStoryShell() {
-  const [screen, setScreen] = useState<StoryScreen>(readStoryScreen);
-  const [journeyId, setJourneyId] = useState<string | null>(readJourneyId);
+  const [location, setLocation] = useState<StoryLocation>(readStoryLocation);
   const [story, setStory] = useState<ProcessStoryViewModel | null>(null);
   const [storyState, setStoryState] = useState<"idle" | "loading" | "loaded" | "failed">("idle");
   const [storyError, setStoryError] = useState("");
   const [retryVersion, setRetryVersion] = useState(0);
+  const { screen, journeyId } = location;
 
   useEffect(() => {
-    const syncScreen = () => {
-      const nextScreen = readStoryScreen();
-      const nextJourneyId = readJourneyId();
-      setScreen(nextScreen);
-      setJourneyId(nextJourneyId);
-      setStory(null);
-      setStoryError("");
-      setStoryState(nextScreen === "process" && nextJourneyId ? "loading" : "idle");
-    };
-    window.addEventListener("popstate", syncScreen);
-    return () => window.removeEventListener("popstate", syncScreen);
+    const syncLocation = () => setLocation(readStoryLocation());
+    window.addEventListener("popstate", syncLocation);
+    return () => window.removeEventListener("popstate", syncLocation);
   }, []);
 
   useEffect(() => {
@@ -72,12 +69,7 @@ export function ProcessStoryShell() {
 
   function navigate(nextScreen: StoryScreen) {
     updateStoryScreen(nextScreen);
-    if (nextScreen === "process" && journeyId) {
-      setStory(null);
-      setStoryError("");
-      setStoryState("loading");
-    }
-    setScreen(nextScreen);
+    setLocation(readStoryLocation());
   }
 
   return (

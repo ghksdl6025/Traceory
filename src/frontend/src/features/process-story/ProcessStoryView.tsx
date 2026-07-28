@@ -162,6 +162,15 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
     return () => window.removeEventListener("keydown", closePanel);
   }, [selectedCaseId, selectedFindingId, selectedStageId, sourceReference]);
 
+  const visibleEvidence = useMemo(() => {
+    const activeFinding = story?.findings.find((finding) => finding.findingId === selectedFindingId);
+    if (!activeFinding) return [];
+    const matchingCaseReferences = selectedCaseId
+      ? activeFinding.evidenceRefs.filter((reference) => reference.case_id === selectedCaseId)
+      : [];
+    return matchingCaseReferences.length > 0 ? matchingCaseReferences : activeFinding.evidenceRefs;
+  }, [selectedCaseId, selectedFindingId, story]);
+
   if (state === "loading") {
     return (
       <section className="process-story" aria-busy="true" aria-label="Building your process story">
@@ -198,13 +207,6 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
   const relatedFindings = selectedStage
     ? story.findings.filter((finding) => finding.stageIds.includes(selectedStage.stageId))
     : story.findings;
-  const visibleEvidence = useMemo(() => {
-    if (!selectedFinding) return [];
-    const matchingCaseReferences = selectedCaseId
-      ? selectedFinding.evidenceRefs.filter((reference) => reference.case_id === selectedCaseId)
-      : [];
-    return matchingCaseReferences.length > 0 ? matchingCaseReferences : selectedFinding.evidenceRefs;
-  }, [selectedCaseId, selectedFinding]);
 
   function selectStage(stageId: string) {
     setSelectedStageId(stageId);
