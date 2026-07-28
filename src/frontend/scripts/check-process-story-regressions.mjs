@@ -13,13 +13,16 @@ for (const state of ["loading", "empty", "degraded", "failed"]) {
 }
 assert(view.includes('state = "ready"'));
 assert(view.includes("submitRuntimeQuery"));
-assert(view.includes("Advanced map"));
+assert(view.includes("experience=workbench&log_id="));
 assert(view.includes("some cases end here"));
 assert(view.includes('event.timestamp ?? ""}-${index}'));
 assert(shell.includes("const [location, setLocation] = useState<StoryLocation>(readStoryLocation)"));
 assert(shell.includes('window.addEventListener("popstate", syncLocation)'));
 assert(shell.includes("setLocation(readStoryLocation())"));
-assert(shell.includes('journeyId: params.get("journey")'));
+assert(shell.includes('href="/?experience=workbench&screen=import"'));
+assert(app.includes('function isWorkbenchExperience()'));
+assert(app.includes('if (!showWorkbenchExperience) return <ProcessStoryShell />'));
+assert(shell.includes("screen: screen === \"home\" || screen === \"files\" ? screen : journeyId ? \"process\" : \"home\""));
 assert(app.includes("<WorkbenchApp />"));
 
 console.log("Process Story regression guards passed.");

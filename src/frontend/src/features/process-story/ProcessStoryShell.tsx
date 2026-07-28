@@ -14,9 +14,10 @@ type StoryLocation = {
 function readStoryLocation(): StoryLocation {
   const params = new URLSearchParams(window.location.search);
   const screen = params.get("story_screen");
+  const journeyId = params.get("journey");
   return {
-    screen: screen === "home" || screen === "files" ? screen : "process",
-    journeyId: params.get("journey"),
+    screen: screen === "home" || screen === "files" ? screen : journeyId ? "process" : "home",
+    journeyId,
   };
 }
 
@@ -77,7 +78,7 @@ export function ProcessStoryShell() {
     <main className="process-story-shell">
       <header className="process-story-shell-header">
         <div>
-          <p className="eyebrow">{tr("Traceory preview", "Traceory-Vorschau")}</p>
+          <p className="eyebrow">Traceory</p>
           <h1>{tr("Understand how your work moves", "Verstehen Sie, wie Ihre Arbeit abläuft")}</h1>
         </div>
         <nav aria-label={tr("Process Story navigation", "Navigation der Prozessübersicht")} className="process-story-nav">
@@ -92,6 +93,9 @@ export function ProcessStoryShell() {
               {item === "home" ? tr("Home", "Start") : item === "process" ? tr("Process", "Prozess") : tr("Files", "Dateien")}
             </button>
           ))}
+          <a className="ghost" href="/?experience=workbench&screen=import">
+            {tr("Advanced", "Erweitert")}
+          </a>
         </nav>
       </header>
 
@@ -117,14 +121,20 @@ export function ProcessStoryShell() {
         <section className="process-story-placeholder" aria-labelledby="story-home-title">
           <p className="eyebrow">{tr("Home", "Start")}</p>
           <h2 id="story-home-title">{tr("Your process story starts with connected work files", "Ihre Prozessübersicht beginnt mit verbundenen Arbeitsdateien")}</h2>
-          <p>{tr("This preview shows the simpler Process Story layout. Your current Workbench remains available when this preview is not selected.", "Diese Vorschau zeigt die vereinfachte Prozessübersicht. Die bisherige Arbeitsoberfläche bleibt weiterhin verfügbar.")}</p>
+          <p>{tr("Start with your files. Traceory will turn confirmed work data into a process story.", "Beginnen Sie mit Ihren Dateien. Traceory erstellt aus bestätigten Arbeitsdaten eine Prozessübersicht.")}</p>
+          <a className="primary-button button-link" href="/?experience=workbench&screen=import">
+            {tr("Add work files", "Arbeitsdateien hinzufügen")}
+          </a>
         </section>
       )}
       {screen === "files" && (
         <section className="process-story-placeholder" aria-labelledby="story-files-title">
           <p className="eyebrow">{tr("Files", "Dateien")}</p>
           <h2 id="story-files-title">{tr("Files will appear here", "Dateien werden hier angezeigt")}</h2>
-          <p>{tr("This preview does not load files yet. The Process screen uses the selected Journey when its ID is present in the URL.", "Diese Vorschau lädt noch keine Dateien. Die Prozessansicht verwendet die ausgewählte Journey aus der URL.")}</p>
+          <p>{tr("Add or review files in Advanced. The Process screen uses the selected Journey when its ID is present in the URL.", "Fügen Sie Dateien unter Erweitert hinzu oder prüfen Sie sie dort. Die Prozessansicht verwendet die ausgewählte Journey aus der URL.")}</p>
+          <a className="primary-button button-link" href="/?experience=workbench&screen=import">
+            {tr("Open files", "Dateien öffnen")}
+          </a>
         </section>
       )}
     </main>

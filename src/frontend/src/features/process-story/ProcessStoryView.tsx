@@ -271,7 +271,7 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
         </div>
         <div className="process-story-header-actions">
           <p className="process-story-scope">{story.scope.caseCount.toLocaleString(localeTag())} {tr("cases in scope", "Fälle im Umfang")}</p>
-          <a href={`/?log_id=${encodeURIComponent(story.generatedLogId)}&screen=map`}>{tr("Advanced map", "Erweiterte Prozesskarte")}</a>
+          <a href={`/?experience=workbench&log_id=${encodeURIComponent(story.generatedLogId)}&screen=map`}>{tr("Advanced analysis", "Erweiterte Analyse")}</a>
         </div>
       </header>
 

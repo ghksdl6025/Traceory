@@ -3,20 +3,20 @@ import { ProcessStoryShell } from "./features/process-story/ProcessStoryShell";
 import { WorkbenchApp } from "./workbench/WorkbenchApp";
 import { WorkbenchProvider } from "./workbench/WorkbenchProvider";
 
-function isStoryExperience(): boolean {
-  return new URLSearchParams(window.location.search).get("experience") === "story";
+function isWorkbenchExperience(): boolean {
+  return new URLSearchParams(window.location.search).get("experience") === "workbench";
 }
 
 export default function App() {
-  const [showStoryExperience, setShowStoryExperience] = useState(isStoryExperience);
+  const [showWorkbenchExperience, setShowWorkbenchExperience] = useState(isWorkbenchExperience);
 
   useEffect(() => {
-    const syncExperience = () => setShowStoryExperience(isStoryExperience());
+    const syncExperience = () => setShowWorkbenchExperience(isWorkbenchExperience());
     window.addEventListener("popstate", syncExperience);
     return () => window.removeEventListener("popstate", syncExperience);
   }, []);
 
-  if (showStoryExperience) return <ProcessStoryShell />;
+  if (!showWorkbenchExperience) return <ProcessStoryShell />;
 
   return (
     <WorkbenchProvider>
