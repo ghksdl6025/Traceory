@@ -13,6 +13,9 @@ for (const state of ["loading", "empty", "degraded", "failed"]) {
 }
 assert(view.includes('state = "ready"'));
 assert(view.includes("submitRuntimeQuery"));
+assert(view.includes("Advanced map"));
+assert(view.includes("some cases end here"));
+assert(view.includes('event.timestamp ?? ""}-${index}'));
 assert(shell.includes("const [location, setLocation] = useState<StoryLocation>(readStoryLocation)"));
 assert(shell.includes('window.addEventListener("popstate", syncLocation)'));
 assert(shell.includes("setLocation(readStoryLocation())"));

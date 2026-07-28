@@ -2562,6 +2562,18 @@ h3 {
   justify-content: space-between;
 }
 
+.process-story-header-actions {
+  align-items: flex-end;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.process-story-header-actions a {
+  color: var(--color-accent);
+  font-weight: 700;
+}
+
 .process-story-header h1,
 .process-story-message h2,
 .process-story-finding h2,
@@ -2933,6 +2945,7 @@ h3 {
 @media (max-width: 768px) {
   .process-story-shell-header { align-items: start; flex-direction: column; }
   .process-story-header { align-items: start; flex-direction: column; }
+  .process-story-header-actions { align-items: flex-start; }
   .process-story-scope { white-space: normal; }
   .process-story-stage { flex-basis: 148px; min-width: 148px; }
   .process-story-stage-card { width: 148px; }

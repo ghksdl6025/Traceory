@@ -4,6 +4,7 @@ import { getSourceRow } from "../../api/logs";
 import { submitRuntimeQuery } from "../../api/runtime";
 import { getRunEvents } from "../../api/runs";
 import { useRunPolling } from "../../hooks/useRunPolling";
+import { localeTag, tr } from "../../locale";
 import type { CaseDetailResponse, RunEvent, SourceRowResponse } from "../../types/api";
 import type { ProcessStoryViewModel } from "./adapter";
 
@@ -17,9 +18,15 @@ type ProcessStoryViewProps = {
 };
 
 function formatDuration(seconds: number | null): string {
-  if (seconds === null) return "Timing unavailable";
-  if (seconds < 3600) return `${Math.round(seconds / 60)} min typical wait`;
-  return `${(seconds / 3600).toFixed(seconds % 3600 === 0 ? 0 : 1)}h typical wait`;
+  if (seconds === null) return tr("Timing unavailable", "Zeitangabe nicht verfügbar");
+  if (seconds < 3600) return `${Math.round(seconds / 60)} ${tr("min typical wait", "Min. typische Wartezeit")}`;
+  return `${(seconds / 3600).toFixed(seconds % 3600 === 0 ? 0 : 1)} ${tr("h typical wait", "Std. typische Wartezeit")}`;
+}
+
+function stagePositionLabel(stage: ProcessStoryViewModel["stages"][number], index: number, total: number): string {
+  if (stage.isStart) return tr("Start", "Start");
+  if (stage.isEnd && index < total - 1) return `${tr("Step", "Schritt")} ${index + 1} · ${tr("some cases end here", "einige Fälle enden hier")}`;
+  return stage.isEnd ? tr("End", "Ende") : `${tr("Step", "Schritt")} ${index + 1}`;
 }
 
 function StoryMessage({ title, children, tone = "neutral", action }: { title: string; children: React.ReactNode; tone?: "neutral" | "danger"; action?: React.ReactNode }) {
@@ -174,9 +181,9 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
   if (state === "loading") {
     return (
       <section className="process-story" aria-busy="true" aria-label="Building your process story">
-        <p className="eyebrow">Current process</p>
+        <p className="eyebrow">{tr("Current process", "Aktueller Prozess")}</p>
         <div className="process-story-skeleton title" />
-        <p className="process-story-loading-copy">Finding the work sequence and checking timing.</p>
+        <p className="process-story-loading-copy">{tr("Finding the work sequence and checking timing.", "Arbeitsablauf und Zeitangaben werden geprüft.")}</p>
         <div className="process-story-path process-story-skeletons" aria-hidden="true">
           {[1, 2, 3, 4].map((item) => <span className="process-story-skeleton stage" key={item} />)}
         </div>
@@ -187,17 +194,17 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
   if (state === "failed") {
     return (
       <StoryMessage
-        action={onRetry && <button onClick={onRetry} type="button">Try again</button>}
-        title="Traceory could not build this process story"
+        action={onRetry && <button onClick={onRetry} type="button">{tr("Try again", "Erneut versuchen")}</button>}
+        title={tr("Traceory could not build this process story", "Traceory konnte diese Prozessübersicht nicht erstellen")}
         tone="danger"
       >
-        {errorMessage ?? "Please check the selected files and mappings, then try again."}
+        {errorMessage ?? tr("Please check the selected files and mappings, then try again.", "Prüfen Sie die ausgewählten Dateien und Zuordnungen und versuchen Sie es erneut.")}
       </StoryMessage>
     );
   }
 
   if (state === "empty" || !story) {
-    return <StoryMessage title="A process story is not available yet">These rows do not show a reliable sequence of work. Check the case, activity, and time columns, or choose another file.</StoryMessage>;
+    return <StoryMessage title={tr("A process story is not available yet", "Eine Prozessübersicht ist noch nicht verfügbar")}>{tr("These rows do not show a reliable sequence of work. Check the case, activity, and time columns, or choose another file.", "Diese Zeilen zeigen keinen verlässlichen Arbeitsablauf. Prüfen Sie die Fall-, Aktivitäts- und Zeitspalten oder wählen Sie eine andere Datei.")}</StoryMessage>;
   }
 
   const priorityFinding = story.findings.find((finding) => finding.findingId === story.priorityFindingId) ?? story.findings[0];
@@ -258,18 +265,21 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
     <section className="process-story" aria-label={`${story.title} process story`}>
       <header className="process-story-header">
         <div>
-          <p className="eyebrow">Current process</p>
+          <p className="eyebrow">{tr("Current process", "Aktueller Prozess")}</p>
           <h1>{story.title}</h1>
           <p>{story.summary}</p>
         </div>
-        <p className="process-story-scope">{story.scope.caseCount.toLocaleString()} {story.perspective.caseLabel.toLowerCase()}s in scope</p>
+        <div className="process-story-header-actions">
+          <p className="process-story-scope">{story.scope.caseCount.toLocaleString(localeTag())} {tr("cases in scope", "Fälle im Umfang")}</p>
+          <a href={`/?log_id=${encodeURIComponent(story.generatedLogId)}&screen=map`}>{tr("Advanced map", "Erweiterte Prozesskarte")}</a>
+        </div>
       </header>
 
       {state === "degraded" && (
-        <StoryMessage title="Some process details are unavailable">The work sequence is available, but at least one timing comparison could not be completed.</StoryMessage>
+        <StoryMessage title={tr("Some process details are unavailable", "Einige Prozessdetails sind nicht verfügbar")}>{tr("The work sequence is available, but at least one timing comparison could not be completed.", "Der Arbeitsablauf ist verfügbar, aber mindestens ein Zeitvergleich konnte nicht abgeschlossen werden.")}</StoryMessage>
       )}
 
-      <ol className="process-story-path" aria-label="Main process path">
+      <ol className="process-story-path" aria-label={tr("Main process path", "Hauptprozesspfad")}>
         {orderedStages.map((stage, index) => (
           <li className="process-story-stage" key={stage.stageId}>
             <button
@@ -278,7 +288,7 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
               onClick={() => selectStage(stage.stageId)}
               type="button"
             >
-              <span className="process-story-stage-position">{stage.isStart ? "Start" : stage.isEnd ? "End" : `Step ${index + 1}`}</span>
+              <span className="process-story-stage-position">{stagePositionLabel(stage, index, orderedStages.length)}</span>
               <strong>{stage.label}</strong>
               <span>{formatDuration(stage.medianDurationSeconds)}</span>
             </button>
@@ -290,11 +300,11 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
 
       {priorityFinding && !selectedFinding && (
         <section className="process-story-finding" aria-labelledby="process-story-finding-title">
-          <p className="eyebrow">What Traceory found</p>
-          <h2 id="process-story-finding-title">Check first: {priorityFinding.title}</h2>
+          <p className="eyebrow">{tr("What Traceory found", "Was Traceory gefunden hat")}</p>
+          <h2 id="process-story-finding-title">{tr("Check first", "Zuerst prüfen")}: {priorityFinding.title}</h2>
           <p>{priorityFinding.observedFact}</p>
           <button onClick={() => selectFinding(priorityFinding.findingId)} type="button">
-            Review {priorityFinding.affectedCaseCount.toLocaleString()} {story.perspective.caseLabel.toLowerCase()}s
+            {tr("Review", "Prüfen")} {priorityFinding.affectedCaseCount.toLocaleString(localeTag())} {tr("cases", "Fälle")}
           </button>
         </section>
       )}
@@ -303,22 +313,22 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
         <section className="process-story-panel" aria-labelledby="selected-stage-title">
           <div className="process-story-panel-header">
             <div>
-              <p className="eyebrow">Selected stage</p>
+              <p className="eyebrow">{tr("Selected stage", "Ausgewählter Schritt")}</p>
               <h2 id="selected-stage-title">{selectedStage.label}</h2>
             </div>
-            <button className="ghost" onClick={() => setSelectedStageId(null)} type="button">Close</button>
+            <button className="ghost" onClick={() => setSelectedStageId(null)} type="button">{tr("Close", "Schließen")}</button>
           </div>
-          <p>{selectedStage.caseCount.toLocaleString()} {story.perspective.caseLabel.toLowerCase()}s reached this stage. {formatDuration(selectedStage.medianDurationSeconds)}.</p>
+          <p>{selectedStage.caseCount.toLocaleString(localeTag())} {tr("cases reached this stage.", "Fälle erreichten diesen Schritt.")} {formatDuration(selectedStage.medianDurationSeconds)}.</p>
           {relatedFindings.length > 0 ? (
             <div className="process-story-list" aria-label="Related findings">
               {relatedFindings.map((finding) => (
                 <button className="process-story-list-item" key={finding.findingId} onClick={() => selectFinding(finding.findingId)} type="button">
                   <strong>{finding.title}</strong>
-                  <span>{finding.affectedCaseCount.toLocaleString()} affected {story.perspective.caseLabel.toLowerCase()}s</span>
+                  <span>{finding.affectedCaseCount.toLocaleString(localeTag())} {tr("affected cases", "betroffene Fälle")}</span>
                 </button>
               ))}
             </div>
-          ) : <p>No evidence-backed finding is linked to this stage yet.</p>}
+          ) : <p>{tr("No evidence-backed finding is linked to this stage yet.", "Mit diesem Schritt ist noch kein belegter Befund verknüpft.")}</p>}
         </section>
       )}
 
@@ -326,15 +336,15 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
         <section className="process-story-panel" aria-labelledby="selected-finding-title">
           <div className="process-story-panel-header">
             <div>
-              <p className="eyebrow">Finding evidence</p>
+              <p className="eyebrow">{tr("Finding evidence", "Nachweise zum Befund")}</p>
               <h2 id="selected-finding-title">{selectedFinding.title}</h2>
             </div>
-            <button className="ghost" onClick={() => setSelectedFindingId(null)} type="button">Close</button>
+            <button className="ghost" onClick={() => setSelectedFindingId(null)} type="button">{tr("Close", "Schließen")}</button>
           </div>
           <p>{selectedFinding.observedFact}</p>
           {selectedFinding.limitations.length > 0 && <p className="process-story-panel-note">{selectedFinding.limitations.join(" ")}</p>}
 
-          <h3>Affected {story.perspective.caseLabel.toLowerCase()}s</h3>
+          <h3>{tr("Affected cases", "Betroffene Fälle")}</h3>
           <div className="process-story-list" aria-label="Affected cases">
             {selectedFinding.affectedCaseIds.map((caseId) => (
               <button
@@ -345,7 +355,7 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
                 type="button"
               >
                 <strong>{caseId}</strong>
-                <span>View timeline and source records</span>
+                <span>{tr("View timeline and source records", "Zeitverlauf und Quelldatensätze anzeigen")}</span>
               </button>
             ))}
           </div>
@@ -354,16 +364,16 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
             <section className="process-story-case" aria-live="polite" aria-labelledby="selected-case-title">
               <h3 id="selected-case-title">{selectedCaseId}</h3>
               {caseError && <p className="process-story-panel-error">{caseError}</p>}
-              {!caseError && !caseDetail && <p>Loading the case timeline…</p>}
+              {!caseError && !caseDetail && <p>{tr("Loading the case timeline…", "Fallverlauf wird geladen…")}</p>}
               {caseDetail && (
                 <>
-                  <p>{caseDetail.event_count.toLocaleString()} events in this {story.perspective.caseLabel.toLowerCase()}.</p>
+                  <p>{caseDetail.event_count.toLocaleString(localeTag())} {tr("events in this case.", "Ereignisse in diesem Fall.")}</p>
                   <ol className="process-story-event-list">
-                    {caseDetail.events.map((event, index) => <li key={`${event.activity}-${event.timestamp ?? index}`}>{event.activity}{event.timestamp ? ` · ${event.timestamp}` : ""}</li>)}
+                    {caseDetail.events.map((event, index) => <li key={`${event.activity}-${event.timestamp ?? ""}-${index}`}>{event.activity}{event.timestamp ? ` · ${event.timestamp}` : ""}</li>)}
                   </ol>
                 </>
               )}
-              <h3>Source records</h3>
+              <h3>{tr("Source records", "Quelldatensätze")}</h3>
               {visibleEvidence.length > 0 ? (
                 <div className="process-story-list">
                   {visibleEvidence.map((reference) => {
@@ -377,23 +387,23 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
                         type="button"
                       >
                         <strong>{reference.label}</strong>
-                        <span>{available ? `${reference.source_filename ?? "Source file"}, row ${reference.source_row_number}` : "Source-row reference unavailable"}</span>
+                        <span>{available ? `${reference.source_filename ?? tr("Source file", "Quelldatei")}, ${tr("row", "Zeile")} ${reference.source_row_number}` : tr("Source-row reference unavailable", "Quellzeilenverweis nicht verfügbar")}</span>
                       </button>
                     );
                   })}
                 </div>
-              ) : <p>No source-row reference is available for this case.</p>}
+              ) : <p>{tr("No source-row reference is available for this case.", "Für diesen Fall ist kein Quellzeilenverweis verfügbar.")}</p>}
             </section>
           )}
 
           {sourceReference && (
             <section className="process-story-source" aria-live="polite" aria-labelledby="source-row-title">
               <div className="process-story-panel-header">
-                <h3 id="source-row-title">Source row</h3>
-                <button className="ghost" onClick={() => setSourceReference(null)} type="button">Back</button>
+                <h3 id="source-row-title">{tr("Source row", "Quellzeile")}</h3>
+                <button className="ghost" onClick={() => setSourceReference(null)} type="button">{tr("Back", "Zurück")}</button>
               </div>
               {sourceError && <p className="process-story-panel-error">{sourceError}</p>}
-              {!sourceError && !sourceRow && <p>Loading source row…</p>}
+              {!sourceError && !sourceRow && <p>{tr("Loading source row…", "Quellzeile wird geladen…")}</p>}
               {sourceRow && (
                 <>
                   <p>{sourceRow.filename}, row {sourceRow.source_row_number}</p>
@@ -409,22 +419,22 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
 
       {story.limitations.length > 0 && (
         <section className="process-story-limitations" aria-labelledby="process-story-limitations-title">
-          <h2 id="process-story-limitations-title">What to keep in mind</h2>
+          <h2 id="process-story-limitations-title">{tr("What to keep in mind", "Was zu beachten ist")}</h2>
           <ul>{story.limitations.map((limitation) => <li key={limitation.code}>{limitation.message}</li>)}</ul>
         </section>
       )}
 
       <section className="process-story-ask" aria-labelledby="process-story-ask-title">
         <div>
-          <p className="eyebrow">Ask Traceory</p>
-          <h2 id="process-story-ask-title">Ask about this process</h2>
-          <p>Traceory uses the current process selection and its source-backed evidence.</p>
+          <p className="eyebrow">{tr("Ask Traceory", "Traceory fragen")}</p>
+          <h2 id="process-story-ask-title">{tr("Ask about this process", "Fragen zu diesem Prozess stellen")}</h2>
+          <p>{tr("Traceory uses the current process selection and its source-backed evidence.", "Traceory verwendet die aktuelle Prozessauswahl und die zugehörigen Quelldaten.")}</p>
         </div>
         {conversation.length > 0 && (
           <div className="process-story-conversation" aria-live="polite">
             {conversation.map((message, index) => (
               <article className={`process-story-message-bubble ${message.role}`} key={`${message.role}-${message.runId ?? index}`}>
-                <strong>{message.role === "user" ? "You" : "Traceory"}</strong>
+                <strong>{message.role === "user" ? tr("You", "Sie") : "Traceory"}</strong>
                 <p>{message.text}</p>
               </article>
             ))}
@@ -441,15 +451,15 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
         {runtimeError && <p className="process-story-panel-error">{runtimeError}</p>}
         {polledRun.error && <p className="process-story-panel-error">{polledRun.error}</p>}
         <div className="process-story-ask-form">
-          <label className="sr-only" htmlFor="process-story-question">Question about this process</label>
+          <label className="sr-only" htmlFor="process-story-question">{tr("Question about this process", "Frage zu diesem Prozess")}</label>
           <textarea
             id="process-story-question"
             onChange={(event) => setQuestion(event.target.value)}
-            placeholder="Ask what is slowing this process down, what repeats, or what to improve first."
+            placeholder={tr("Ask what is slowing this process down, what repeats, or what to improve first.", "Fragen Sie, was den Prozess verlangsamt, was sich wiederholt oder was zuerst verbessert werden sollte.")}
             value={question}
           />
           <button disabled={!question.trim() || isRunning} onClick={() => void askAboutSelection()} type="button">
-            {isRunning ? "Analyzing…" : "Ask Traceory"}
+            {isRunning ? tr("Analyzing…", "Analyse läuft…") : tr("Ask Traceory", "Traceory fragen")}
           </button>
         </div>
       </section>

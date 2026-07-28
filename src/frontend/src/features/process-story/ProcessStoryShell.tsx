@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { getProcessStory } from "../../api/journeys";
+import { tr } from "../../locale";
 import { adaptProcessStory, type ProcessStoryViewModel } from "./adapter";
 import { ProcessStoryView } from "./ProcessStoryView";
 
@@ -60,7 +61,7 @@ export function ProcessStoryShell() {
       .catch((error: unknown) => {
         if (!current) return;
         setStory(null);
-        setStoryError(error instanceof Error ? error.message : "The process story could not be loaded.");
+        setStoryError(error instanceof Error ? error.message : tr("The process story could not be loaded.", "Die Prozessübersicht konnte nicht geladen werden."));
         setStoryState("failed");
       });
 
@@ -76,10 +77,10 @@ export function ProcessStoryShell() {
     <main className="process-story-shell">
       <header className="process-story-shell-header">
         <div>
-          <p className="eyebrow">Traceory preview</p>
-          <h1>Understand how your work moves</h1>
+          <p className="eyebrow">{tr("Traceory preview", "Traceory-Vorschau")}</p>
+          <h1>{tr("Understand how your work moves", "Verstehen Sie, wie Ihre Arbeit abläuft")}</h1>
         </div>
-        <nav aria-label="Process Story navigation" className="process-story-nav">
+        <nav aria-label={tr("Process Story navigation", "Navigation der Prozessübersicht")} className="process-story-nav">
           {(["home", "process", "files"] as const).map((item) => (
             <button
               aria-current={screen === item ? "page" : undefined}
@@ -88,7 +89,7 @@ export function ProcessStoryShell() {
               onClick={() => navigate(item)}
               type="button"
             >
-              {item === "home" ? "Home" : item === "process" ? "Process" : "Files"}
+              {item === "home" ? tr("Home", "Start") : item === "process" ? tr("Process", "Prozess") : tr("Files", "Dateien")}
             </button>
           ))}
         </nav>
@@ -114,16 +115,16 @@ export function ProcessStoryShell() {
       )}
       {screen === "home" && (
         <section className="process-story-placeholder" aria-labelledby="story-home-title">
-          <p className="eyebrow">Home</p>
-          <h2 id="story-home-title">Your process story starts with connected work files</h2>
-          <p>This preview shows the simpler Process Story layout. Your current Workbench remains available when this preview is not selected.</p>
+          <p className="eyebrow">{tr("Home", "Start")}</p>
+          <h2 id="story-home-title">{tr("Your process story starts with connected work files", "Ihre Prozessübersicht beginnt mit verbundenen Arbeitsdateien")}</h2>
+          <p>{tr("This preview shows the simpler Process Story layout. Your current Workbench remains available when this preview is not selected.", "Diese Vorschau zeigt die vereinfachte Prozessübersicht. Die bisherige Arbeitsoberfläche bleibt weiterhin verfügbar.")}</p>
         </section>
       )}
       {screen === "files" && (
         <section className="process-story-placeholder" aria-labelledby="story-files-title">
-          <p className="eyebrow">Files</p>
-          <h2 id="story-files-title">Files will appear here</h2>
-          <p>This preview does not load files yet. The Process screen uses the selected Journey when its ID is present in the URL.</p>
+          <p className="eyebrow">{tr("Files", "Dateien")}</p>
+          <h2 id="story-files-title">{tr("Files will appear here", "Dateien werden hier angezeigt")}</h2>
+          <p>{tr("This preview does not load files yet. The Process screen uses the selected Journey when its ID is present in the URL.", "Diese Vorschau lädt noch keine Dateien. Die Prozessansicht verwendet die ausgewählte Journey aus der URL.")}</p>
         </section>
       )}
     </main>
