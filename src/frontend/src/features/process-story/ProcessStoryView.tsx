@@ -1,3 +1,7 @@
+import { useEffect, useMemo, useState } from "react";
+import { getCaseDetail } from "../../api/cases";
+import { getSourceRow } from "../../api/logs";
+import type { CaseDetailResponse, SourceRowResponse } from "../../types/api";
 import type { ProcessStoryViewModel } from "./adapter";
 
 export type ProcessStoryDisplayState = "ready" | "loading" | "empty" | "degraded" | "failed";
@@ -25,7 +29,81 @@ function StoryMessage({ title, children, tone = "neutral", action }: { title: st
   );
 }
 
+type EvidenceRef = ProcessStoryViewModel["findings"][number]["evidenceRefs"][number];
+
+function sourceReferenceKey(reference: EvidenceRef): string {
+  return `${reference.source_log_id ?? ""}:${reference.source_row_number ?? ""}`;
+}
+
 export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry }: ProcessStoryViewProps) {
+  const [selectedStageId, setSelectedStageId] = useState<string | null>(null);
+  const [selectedFindingId, setSelectedFindingId] = useState<string | null>(null);
+  const [selectedCaseId, setSelectedCaseId] = useState<string | null>(null);
+  const [caseDetail, setCaseDetail] = useState<CaseDetailResponse | null>(null);
+  const [caseError, setCaseError] = useState("");
+  const [sourceReference, setSourceReference] = useState<EvidenceRef | null>(null);
+  const [sourceRow, setSourceRow] = useState<SourceRowResponse | null>(null);
+  const [sourceError, setSourceError] = useState("");
+
+  useEffect(() => {
+    setSelectedStageId(null);
+    setSelectedFindingId(null);
+    setSelectedCaseId(null);
+    setCaseDetail(null);
+    setCaseError("");
+    setSourceReference(null);
+    setSourceRow(null);
+    setSourceError("");
+  }, [story?.journeyId]);
+
+  useEffect(() => {
+    if (!story || !selectedCaseId) {
+      setCaseDetail(null);
+      setCaseError("");
+      return;
+    }
+
+    let current = true;
+    setCaseDetail(null);
+    setCaseError("");
+    getCaseDetail(story.generatedLogId, selectedCaseId)
+      .then((detail) => { if (current) setCaseDetail(detail); })
+      .catch((error: unknown) => {
+        if (current) setCaseError(error instanceof Error ? error.message : "This case could not be loaded.");
+      });
+    return () => { current = false; };
+  }, [selectedCaseId, story]);
+
+  useEffect(() => {
+    if (!sourceReference?.source_log_id || !sourceReference.source_row_number) {
+      setSourceRow(null);
+      setSourceError("");
+      return;
+    }
+
+    let current = true;
+    setSourceRow(null);
+    setSourceError("");
+    getSourceRow(sourceReference.source_log_id, sourceReference.source_row_number)
+      .then((row) => { if (current) setSourceRow(row); })
+      .catch((error: unknown) => {
+        if (current) setSourceError(error instanceof Error ? error.message : "This source row could not be loaded.");
+      });
+    return () => { current = false; };
+  }, [sourceReference]);
+
+  useEffect(() => {
+    const closePanel = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      if (sourceReference) setSourceReference(null);
+      else if (selectedCaseId) setSelectedCaseId(null);
+      else if (selectedFindingId) setSelectedFindingId(null);
+      else if (selectedStageId) setSelectedStageId(null);
+    };
+    window.addEventListener("keydown", closePanel);
+    return () => window.removeEventListener("keydown", closePanel);
+  }, [selectedCaseId, selectedFindingId, selectedStageId, sourceReference]);
+
   if (state === "loading") {
     return (
       <section className="process-story" aria-busy="true" aria-label="Building your process story">
@@ -57,6 +135,33 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
 
   const priorityFinding = story.findings.find((finding) => finding.findingId === story.priorityFindingId) ?? story.findings[0];
   const orderedStages = [...story.stages].sort((left, right) => left.position - right.position);
+  const selectedStage = orderedStages.find((stage) => stage.stageId === selectedStageId) ?? null;
+  const selectedFinding = story.findings.find((finding) => finding.findingId === selectedFindingId) ?? null;
+  const relatedFindings = selectedStage
+    ? story.findings.filter((finding) => finding.stageIds.includes(selectedStage.stageId))
+    : story.findings;
+  const visibleEvidence = useMemo(() => {
+    if (!selectedFinding) return [];
+    const matchingCaseReferences = selectedCaseId
+      ? selectedFinding.evidenceRefs.filter((reference) => reference.case_id === selectedCaseId)
+      : [];
+    return matchingCaseReferences.length > 0 ? matchingCaseReferences : selectedFinding.evidenceRefs;
+  }, [selectedCaseId, selectedFinding]);
+
+  function selectStage(stageId: string) {
+    setSelectedStageId(stageId);
+    setSelectedFindingId(null);
+    setSelectedCaseId(null);
+    setSourceReference(null);
+  }
+
+  function selectFinding(findingId: string) {
+    const finding = story!.findings.find((item) => item.findingId === findingId);
+    setSelectedFindingId(findingId);
+    setSelectedStageId(finding?.stageIds[0] ?? null);
+    setSelectedCaseId(null);
+    setSourceReference(null);
+  }
 
   return (
     <section className="process-story" aria-label={`${story.title} process story`}>
@@ -76,23 +181,138 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
       <ol className="process-story-path" aria-label="Main process path">
         {orderedStages.map((stage, index) => (
           <li className="process-story-stage" key={stage.stageId}>
-            <div className="process-story-stage-card">
+            <button
+              aria-pressed={selectedStage?.stageId === stage.stageId}
+              className={`process-story-stage-card${selectedStage?.stageId === stage.stageId ? " selected" : ""}`}
+              onClick={() => selectStage(stage.stageId)}
+              type="button"
+            >
               <span className="process-story-stage-position">{stage.isStart ? "Start" : stage.isEnd ? "End" : `Step ${index + 1}`}</span>
               <strong>{stage.label}</strong>
               <span>{formatDuration(stage.medianDurationSeconds)}</span>
-            </div>
+            </button>
             {index < orderedStages.length - 1 && <span className="process-story-transition" aria-hidden="true">→</span>}
           </li>
         ))}
       </ol>
       <p className="sr-only">{orderedStages.map((stage) => stage.label).join(", then ")}.</p>
 
-      {priorityFinding && (
+      {priorityFinding && !selectedFinding && (
         <section className="process-story-finding" aria-labelledby="process-story-finding-title">
           <p className="eyebrow">What Traceory found</p>
           <h2 id="process-story-finding-title">Check first: {priorityFinding.title}</h2>
           <p>{priorityFinding.observedFact}</p>
-          <span>{priorityFinding.affectedCaseCount.toLocaleString()} {story.perspective.caseLabel.toLowerCase()}s affected</span>
+          <button onClick={() => selectFinding(priorityFinding.findingId)} type="button">
+            Review {priorityFinding.affectedCaseCount.toLocaleString()} {story.perspective.caseLabel.toLowerCase()}s
+          </button>
+        </section>
+      )}
+
+      {selectedStage && !selectedFinding && (
+        <section className="process-story-panel" aria-labelledby="selected-stage-title">
+          <div className="process-story-panel-header">
+            <div>
+              <p className="eyebrow">Selected stage</p>
+              <h2 id="selected-stage-title">{selectedStage.label}</h2>
+            </div>
+            <button className="ghost" onClick={() => setSelectedStageId(null)} type="button">Close</button>
+          </div>
+          <p>{selectedStage.caseCount.toLocaleString()} {story.perspective.caseLabel.toLowerCase()}s reached this stage. {formatDuration(selectedStage.medianDurationSeconds)}.</p>
+          {relatedFindings.length > 0 ? (
+            <div className="process-story-list" aria-label="Related findings">
+              {relatedFindings.map((finding) => (
+                <button className="process-story-list-item" key={finding.findingId} onClick={() => selectFinding(finding.findingId)} type="button">
+                  <strong>{finding.title}</strong>
+                  <span>{finding.affectedCaseCount.toLocaleString()} affected {story.perspective.caseLabel.toLowerCase()}s</span>
+                </button>
+              ))}
+            </div>
+          ) : <p>No evidence-backed finding is linked to this stage yet.</p>}
+        </section>
+      )}
+
+      {selectedFinding && (
+        <section className="process-story-panel" aria-labelledby="selected-finding-title">
+          <div className="process-story-panel-header">
+            <div>
+              <p className="eyebrow">Finding evidence</p>
+              <h2 id="selected-finding-title">{selectedFinding.title}</h2>
+            </div>
+            <button className="ghost" onClick={() => setSelectedFindingId(null)} type="button">Close</button>
+          </div>
+          <p>{selectedFinding.observedFact}</p>
+          {selectedFinding.limitations.length > 0 && <p className="process-story-panel-note">{selectedFinding.limitations.join(" ")}</p>}
+
+          <h3>Affected {story.perspective.caseLabel.toLowerCase()}s</h3>
+          <div className="process-story-list" aria-label="Affected cases">
+            {selectedFinding.affectedCaseIds.map((caseId) => (
+              <button
+                aria-pressed={selectedCaseId === caseId}
+                className="process-story-list-item"
+                key={caseId}
+                onClick={() => { setSelectedCaseId(caseId); setSourceReference(null); }}
+                type="button"
+              >
+                <strong>{caseId}</strong>
+                <span>View timeline and source records</span>
+              </button>
+            ))}
+          </div>
+
+          {selectedCaseId && (
+            <section className="process-story-case" aria-live="polite" aria-labelledby="selected-case-title">
+              <h3 id="selected-case-title">{selectedCaseId}</h3>
+              {caseError && <p className="process-story-panel-error">{caseError}</p>}
+              {!caseError && !caseDetail && <p>Loading the case timeline…</p>}
+              {caseDetail && (
+                <>
+                  <p>{caseDetail.event_count.toLocaleString()} events in this {story.perspective.caseLabel.toLowerCase()}.</p>
+                  <ol className="process-story-event-list">
+                    {caseDetail.events.map((event, index) => <li key={`${event.activity}-${event.timestamp ?? index}`}>{event.activity}{event.timestamp ? ` · ${event.timestamp}` : ""}</li>)}
+                  </ol>
+                </>
+              )}
+              <h3>Source records</h3>
+              {visibleEvidence.length > 0 ? (
+                <div className="process-story-list">
+                  {visibleEvidence.map((reference) => {
+                    const available = reference.source_type === "event_log" && reference.source_log_id && reference.source_row_number;
+                    return (
+                      <button
+                        className="process-story-list-item"
+                        disabled={!available}
+                        key={sourceReferenceKey(reference)}
+                        onClick={() => setSourceReference(reference)}
+                        type="button"
+                      >
+                        <strong>{reference.label}</strong>
+                        <span>{available ? `${reference.source_filename ?? "Source file"}, row ${reference.source_row_number}` : "Source-row reference unavailable"}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : <p>No source-row reference is available for this case.</p>}
+            </section>
+          )}
+
+          {sourceReference && (
+            <section className="process-story-source" aria-live="polite" aria-labelledby="source-row-title">
+              <div className="process-story-panel-header">
+                <h3 id="source-row-title">Source row</h3>
+                <button className="ghost" onClick={() => setSourceReference(null)} type="button">Back</button>
+              </div>
+              {sourceError && <p className="process-story-panel-error">{sourceError}</p>}
+              {!sourceError && !sourceRow && <p>Loading source row…</p>}
+              {sourceRow && (
+                <>
+                  <p>{sourceRow.filename}, row {sourceRow.source_row_number}</p>
+                  <dl className="process-story-source-values">
+                    {Object.entries(sourceRow.values).map(([column, value]) => <div key={column}><dt>{column}</dt><dd>{String(value ?? "")}</dd></div>)}
+                  </dl>
+                </>
+              )}
+            </section>
+          )}
         </section>
       )}
 

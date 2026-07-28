@@ -218,6 +218,13 @@ export type CaseDetailResponse = CaseSummary & {
   events: CaseEvent[];
 };
 
+export type SourceRowResponse = {
+  log_id: string;
+  filename: string;
+  source_row_number: number;
+  values: Record<string, unknown>;
+};
+
 export type VariantSummary = {
   variant_id: string;
   activity_sequence: string[];

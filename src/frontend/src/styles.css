@@ -2613,11 +2613,20 @@ h3 {
   background: var(--color-surface);
   border: 1px solid var(--color-border);
   border-radius: 14px;
+  color: var(--color-text);
+  cursor: pointer;
   display: grid;
   gap: 6px;
   min-height: 108px;
   padding: 14px;
+  text-align: left;
   width: 176px;
+}
+
+.process-story-stage-card:hover,
+.process-story-stage-card.selected {
+  background: #f4f8ff;
+  border-color: #75aef5;
 }
 
 .process-story-stage-card strong {
@@ -2656,6 +2665,120 @@ h3 {
 
 .process-story-finding {
   border-left: 4px solid var(--color-accent);
+}
+
+.process-story-finding button {
+  margin-top: 14px;
+}
+
+.process-story-panel,
+.process-story-case,
+.process-story-source {
+  background: var(--color-surface-soft);
+  border: 1px solid var(--color-border-soft);
+  border-radius: var(--radius-md);
+  padding: 18px;
+}
+
+.process-story-panel {
+  display: grid;
+  gap: 14px;
+}
+
+.process-story-panel h2,
+.process-story-panel h3 {
+  margin: 0;
+}
+
+.process-story-panel > p,
+.process-story-case > p,
+.process-story-source > p {
+  color: var(--color-muted);
+  line-height: 1.5;
+  margin: 0;
+}
+
+.process-story-panel-header {
+  align-items: start;
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+}
+
+.process-story-list {
+  display: grid;
+  gap: 8px;
+}
+
+.process-story-list-item {
+  background: var(--color-surface);
+  border-color: var(--color-border);
+  color: var(--color-text);
+  display: grid;
+  gap: 4px;
+  padding: 12px;
+  text-align: left;
+}
+
+.process-story-list-item:hover,
+.process-story-list-item[aria-pressed="true"] {
+  background: #f4f8ff;
+  border-color: #75aef5;
+}
+
+.process-story-list-item span,
+.process-story-panel-note {
+  color: var(--color-muted);
+  font-size: 13px;
+}
+
+.process-story-case,
+.process-story-source {
+  display: grid;
+  gap: 12px;
+}
+
+.process-story-event-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  max-height: 220px;
+  overflow: auto;
+  padding-left: 20px;
+}
+
+.process-story-event-list li {
+  line-height: 1.45;
+}
+
+.process-story-source-values {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+
+.process-story-source-values div {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border-soft);
+  border-radius: var(--radius-sm);
+  display: grid;
+  gap: 3px;
+  padding: 10px;
+}
+
+.process-story-source-values dt {
+  color: var(--color-muted);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.process-story-source-values dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.process-story-panel-error {
+  color: var(--color-danger) !important;
 }
 
 .process-story-finding h2,

@@ -10,6 +10,7 @@ import type {
   MilestonePreviewResponse,
   ProcessMapMetric,
   ProcessMapResponse,
+  SourceRowResponse,
 } from "../types/api";
 import { caseFilterParams } from "./cases";
 
@@ -63,6 +64,13 @@ export function getLogProfile(logId: string): Promise<LogProfileResponse> {
 
 export function getLogPreview(logId: string): Promise<LogPreviewResponse> {
   return apiFetch<LogPreviewResponse>(`/api/logs/${logId}/preview?limit=20`);
+}
+
+export function getSourceRow(
+  logId: string,
+  sourceRowNumber: number,
+): Promise<SourceRowResponse> {
+  return apiFetch<SourceRowResponse>(`/api/logs/${logId}/source-rows/${sourceRowNumber}`);
 }
 
 export function getMilestonePreview(
