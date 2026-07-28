@@ -2802,6 +2802,105 @@ h3 {
   margin-top: 14px;
 }
 
+.process-story-ask {
+  background: var(--color-surface-soft);
+  border: 1px solid var(--color-border-soft);
+  border-radius: var(--radius-md);
+  display: grid;
+  gap: 16px;
+  padding: 18px;
+}
+
+.process-story-ask h2,
+.process-story-ask p {
+  margin: 0;
+}
+
+.process-story-ask > div > p:not(.eyebrow) {
+  color: var(--color-muted);
+  margin-top: 6px;
+}
+
+.process-story-conversation {
+  display: grid;
+  gap: 10px;
+  max-height: 320px;
+  overflow: auto;
+  padding: 2px;
+}
+
+.process-story-message-bubble {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  max-width: min(720px, 100%);
+  padding: 12px 14px;
+}
+
+.process-story-message-bubble.user {
+  background: #edf5ff;
+  border-color: #9ac6fb;
+  justify-self: end;
+}
+
+.process-story-message-bubble.assistant {
+  background: var(--color-surface);
+}
+
+.process-story-message-bubble strong {
+  display: block;
+  font-size: 13px;
+  margin-bottom: 4px;
+}
+
+.process-story-message-bubble p {
+  line-height: 1.5;
+}
+
+.process-story-run-progress {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.process-story-run-progress span {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border-soft);
+  border-radius: var(--radius-sm);
+  color: var(--color-muted);
+  font-size: 13px;
+  padding: 9px 10px;
+}
+
+.process-story-run-progress .active {
+  background: #f4f8ff;
+  border-color: #75aef5;
+  color: var(--color-accent);
+}
+
+.process-story-run-progress .complete {
+  background: #edf9f1;
+  border-color: #9bd9b0;
+  color: #176b3a;
+}
+
+.process-story-run-progress .failed {
+  background: #fff1f1;
+  border-color: #edb4b4;
+  color: var(--color-danger);
+}
+
+.process-story-ask-form {
+  align-items: end;
+  display: grid;
+  gap: 10px;
+  grid-template-columns: 1fr auto;
+}
+
+.process-story-ask-form textarea {
+  min-height: 82px;
+  resize: vertical;
+}
+
 .process-story-skeleton {
   animation: process-story-pulse 1.2s ease-in-out infinite alternate;
   background: #e7edf4;
@@ -2837,6 +2936,8 @@ h3 {
   .process-story-scope { white-space: normal; }
   .process-story-stage { flex-basis: 148px; min-width: 148px; }
   .process-story-stage-card { width: 148px; }
+  .process-story-run-progress,
+  .process-story-ask-form { grid-template-columns: 1fr; }
 }
 
 @media (max-width: 1120px) {

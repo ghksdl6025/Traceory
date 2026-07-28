@@ -2,11 +2,19 @@ import { apiFetch } from "./client";
 import { getAppLocale } from "../locale";
 import type { CaseFilterContext, RuntimeQueryResponse } from "../types/api";
 
+export type ProcessStoryRuntimeSelection = {
+  journeyId: string;
+  activeStageId?: string | null;
+  activeFindingId?: string | null;
+  activeCaseId?: string | null;
+};
+
 export function submitRuntimeQuery(
   logId: string,
   question: string,
   conversationId?: string | null,
   filterContext: CaseFilterContext = {},
+  processStorySelection?: ProcessStoryRuntimeSelection,
 ): Promise<RuntimeQueryResponse> {
   return apiFetch<RuntimeQueryResponse>("/api/runtime/query", {
     method: "POST",
@@ -20,6 +28,12 @@ export function submitRuntimeQuery(
       options: {
         use_web_evidence: true,
         response_language: getAppLocale() === "de" ? "German" : "English",
+        ...(processStorySelection && {
+          journey_id: processStorySelection.journeyId,
+          active_stage_id: processStorySelection.activeStageId,
+          active_finding_id: processStorySelection.activeFindingId,
+          active_case_id: processStorySelection.activeCaseId,
+        }),
       },
     }),
   });

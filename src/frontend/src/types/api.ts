@@ -348,6 +348,18 @@ export type RunArtifactsResponse = {
   artifacts: RunArtifact[];
 };
 
+export type RunEvent = {
+  activity: string;
+  status: "started" | "completed" | "skipped" | "failed" | "pending";
+  [key: string]: unknown;
+};
+
+export type RunEventsResponse = {
+  run_id: string;
+  status: string;
+  events: RunEvent[];
+};
+
 export type ApprovalResponse = {
   approval_id: string;
   status: string;

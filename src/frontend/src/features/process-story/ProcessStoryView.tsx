@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { getCaseDetail } from "../../api/cases";
 import { getSourceRow } from "../../api/logs";
-import type { CaseDetailResponse, SourceRowResponse } from "../../types/api";
+import { submitRuntimeQuery } from "../../api/runtime";
+import { getRunEvents } from "../../api/runs";
+import { useRunPolling } from "../../hooks/useRunPolling";
+import type { CaseDetailResponse, RunEvent, SourceRowResponse } from "../../types/api";
 import type { ProcessStoryViewModel } from "./adapter";
 
 export type ProcessStoryDisplayState = "ready" | "loading" | "empty" | "degraded" | "failed";
@@ -35,6 +38,30 @@ function sourceReferenceKey(reference: EvidenceRef): string {
   return `${reference.source_log_id ?? ""}:${reference.source_row_number ?? ""}`;
 }
 
+type ConversationMessage = {
+  role: "user" | "assistant";
+  text: string;
+  runId?: string;
+};
+
+type AskPhase = "Plan" | "Evidence" | "Answer";
+
+function hasCompletedActivity(events: RunEvent[], activities: string[]): boolean {
+  return events.some((event) => event.status === "completed" && activities.includes(event.activity));
+}
+
+function phaseStatus(phase: AskPhase, events: RunEvent[], lifecycleStatus?: string): "waiting" | "active" | "complete" | "failed" {
+  const activities = phase === "Plan"
+    ? ["Full MCP-backed flow started"]
+    : phase === "Evidence"
+      ? ["MCP tool called", "MCP evidence collection completed", "RAG policy retrieved"]
+      : ["Initial answer extracted", "Final answer composer completed", "Runtime completed"];
+  if (hasCompletedActivity(events, activities)) return "complete";
+  if (lifecycleStatus === "failed") return phase === "Answer" ? "failed" : "waiting";
+  if (lifecycleStatus === "running" && phase === "Plan" && events.length === 0) return "active";
+  return "waiting";
+}
+
 export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry }: ProcessStoryViewProps) {
   const [selectedStageId, setSelectedStageId] = useState<string | null>(null);
   const [selectedFindingId, setSelectedFindingId] = useState<string | null>(null);
@@ -44,6 +71,13 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
   const [sourceReference, setSourceReference] = useState<EvidenceRef | null>(null);
   const [sourceRow, setSourceRow] = useState<SourceRowResponse | null>(null);
   const [sourceError, setSourceError] = useState("");
+  const [question, setQuestion] = useState("");
+  const [conversationId, setConversationId] = useState<string | null>(null);
+  const [conversation, setConversation] = useState<ConversationMessage[]>([]);
+  const [runtimeRunId, setRuntimeRunId] = useState<string | null>(null);
+  const [runtimeEvents, setRuntimeEvents] = useState<RunEvent[]>([]);
+  const [runtimeError, setRuntimeError] = useState("");
+  const polledRun = useRunPolling(runtimeRunId);
 
   useEffect(() => {
     setSelectedStageId(null);
@@ -73,6 +107,30 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
       });
     return () => { current = false; };
   }, [selectedCaseId, story]);
+
+  useEffect(() => {
+    if (!runtimeRunId) {
+      setRuntimeEvents([]);
+      return;
+    }
+
+    let current = true;
+    getRunEvents(runtimeRunId)
+      .then((response) => { if (current) setRuntimeEvents(response.events); })
+      .catch((error: unknown) => {
+        if (current) setRuntimeError(error instanceof Error ? error.message : "Run events could not be loaded.");
+      });
+    return () => { current = false; };
+  }, [polledRun.run, runtimeRunId]);
+
+  useEffect(() => {
+    const run = polledRun.run;
+    if (!run || run.run_id !== runtimeRunId || (run.lifecycle_status !== "completed" && run.lifecycle_status !== "failed")) return;
+    const text = run.answer ?? run.error?.message ?? "The analysis finished without an answer.";
+    setConversation((messages) => messages.some((message) => message.role === "assistant" && message.runId === run.run_id)
+      ? messages
+      : [...messages, { role: "assistant", text, runId: run.run_id }]);
+  }, [polledRun.run, runtimeRunId]);
 
   useEffect(() => {
     if (!sourceReference?.source_log_id || !sourceReference.source_row_number) {
@@ -162,6 +220,37 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
     setSelectedCaseId(null);
     setSourceReference(null);
   }
+
+  async function askAboutSelection() {
+    const trimmedQuestion = question.trim();
+    if (!story || !trimmedQuestion || isRunning) return;
+    setRuntimeError("");
+    setRuntimeEvents([]);
+    setConversation((messages) => [...messages, { role: "user", text: trimmedQuestion }]);
+    setQuestion("");
+    try {
+      const submitted = await submitRuntimeQuery(
+        story.generatedLogId,
+        trimmedQuestion,
+        conversationId,
+        {},
+        {
+          journeyId: story.journeyId,
+          activeStageId: selectedStageId,
+          activeFindingId: selectedFindingId,
+          activeCaseId: selectedCaseId,
+        },
+      );
+      setConversationId(submitted.conversation_id ?? conversationId);
+      setRuntimeRunId(submitted.run_id);
+    } catch (error) {
+      setRuntimeError(error instanceof Error ? error.message : "Traceory could not start this question.");
+    }
+  }
+
+  const run = polledRun.run?.run_id === runtimeRunId ? polledRun.run : null;
+  const isRunning = Boolean(runtimeRunId && (!run || (run.lifecycle_status !== "completed" && run.lifecycle_status !== "failed")));
+  const phases: AskPhase[] = ["Plan", "Evidence", "Answer"];
 
   return (
     <section className="process-story" aria-label={`${story.title} process story`}>
@@ -322,6 +411,46 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
           <ul>{story.limitations.map((limitation) => <li key={limitation.code}>{limitation.message}</li>)}</ul>
         </section>
       )}
+
+      <section className="process-story-ask" aria-labelledby="process-story-ask-title">
+        <div>
+          <p className="eyebrow">Ask Traceory</p>
+          <h2 id="process-story-ask-title">Ask about this process</h2>
+          <p>Traceory uses the current process selection and its source-backed evidence.</p>
+        </div>
+        {conversation.length > 0 && (
+          <div className="process-story-conversation" aria-live="polite">
+            {conversation.map((message, index) => (
+              <article className={`process-story-message-bubble ${message.role}`} key={`${message.role}-${message.runId ?? index}`}>
+                <strong>{message.role === "user" ? "You" : "Traceory"}</strong>
+                <p>{message.text}</p>
+              </article>
+            ))}
+          </div>
+        )}
+        {runtimeRunId && (
+          <div className="process-story-run-progress" aria-live="polite" aria-label="Analysis progress">
+            {phases.map((phase) => {
+              const status = phaseStatus(phase, runtimeEvents, run?.lifecycle_status);
+              return <span className={status} key={phase}>{phase}: {status === "complete" ? "complete" : status === "active" ? "running" : status === "failed" ? "failed" : "waiting for events"}</span>;
+            })}
+          </div>
+        )}
+        {runtimeError && <p className="process-story-panel-error">{runtimeError}</p>}
+        {polledRun.error && <p className="process-story-panel-error">{polledRun.error}</p>}
+        <div className="process-story-ask-form">
+          <label className="sr-only" htmlFor="process-story-question">Question about this process</label>
+          <textarea
+            id="process-story-question"
+            onChange={(event) => setQuestion(event.target.value)}
+            placeholder="Ask what is slowing this process down, what repeats, or what to improve first."
+            value={question}
+          />
+          <button disabled={!question.trim() || isRunning} onClick={() => void askAboutSelection()} type="button">
+            {isRunning ? "Analyzing…" : "Ask Traceory"}
+          </button>
+        </div>
+      </section>
     </section>
   );
 }
