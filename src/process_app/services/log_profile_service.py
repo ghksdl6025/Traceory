@@ -13,6 +13,7 @@ from process_app.schemas.api_log_profile import (
     LogPreviewResponse,
     LogProfileResponse,
     LogValidationIssue,
+    SourceRowResponse,
 )
 from process_app.schemas.api_cases import (
     CaseDetailResponse,
@@ -275,6 +276,31 @@ class LogProfileService:
             for row in case_df.to_dict(orient="records")
         ]
         return CaseDetailResponse(**summary.model_dump(mode="json"), log_id=log_id, events=events)
+
+    def source_row(
+        self, log_id: str, source_row_number: int
+    ) -> SourceRowResponse | None:
+        """Resolve one stored source row without accepting a client file path."""
+        log = self.log_service.get_log(log_id)
+        if log is None:
+            return None
+        if source_row_number < 2:
+            raise ValueError("Source row numbers start at 2 because row 1 is the header.")
+        frame = _read_event_log(Path(log.stored_path))
+        row_index = source_row_number - 2
+        if row_index >= len(frame):
+            return None
+        row = frame.iloc[row_index]
+        return SourceRowResponse(
+            log_id=log_id,
+            filename=log.original_filename,
+            source_row_number=source_row_number,
+            values={
+                str(column): _source_value(value)
+                for column, value in row.items()
+                if pd.notna(value)
+            },
+        )
 
     def variants(
         self,
@@ -1091,3 +1117,11 @@ def _iso_or_none(value) -> str | None:
     if value is None or pd.isna(value):
         return None
     return value.isoformat() if hasattr(value, "isoformat") else str(value)
+
+
+def _source_value(value: Any) -> Any:
+    if hasattr(value, "isoformat"):
+        return value.isoformat()
+    if hasattr(value, "item"):
+        return value.item()
+    return value

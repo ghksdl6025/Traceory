@@ -158,6 +158,29 @@ def test_long_wait_requires_samples_and_nonzero_baseline():
     }
 
 
+def test_story_finding_evidence_resolves_case_and_original_source_row(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(settings, "uploads_dir", tmp_path / "uploads")
+    client = TestClient(create_app())
+    journey = _build_journey(client)
+
+    story = client.get(f"/api/journeys/{journey['journey_id']}/process-story").json()
+    reference = story["findings"][0]["evidence_refs"][0]
+    case = client.get(
+        f"/api/logs/{journey['generated_log_id']}/cases/{reference['case_id']}"
+    )
+    source_row = client.get(
+        f"/api/logs/{reference['source_log_id']}/source-rows/"
+        f"{reference['source_row_number']}"
+    )
+
+    assert case.status_code == 200
+    assert source_row.status_code == 200
+    assert source_row.json()["log_id"] == reference["source_log_id"]
+    assert source_row.json()["source_row_number"] == reference["source_row_number"]
+    assert source_row.json()["values"]
+
+
 def _wait_events(waits: list[int | None]) -> pd.DataFrame:
     rows = []
     for index, wait in enumerate(waits, start=1):

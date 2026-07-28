@@ -61,6 +61,13 @@ class LogPreviewResponse(BaseModel):
     preview_limit: int
 
 
+class SourceRowResponse(BaseModel):
+    log_id: str
+    filename: str
+    source_row_number: int
+    values: dict[str, Any] = Field(default_factory=dict)
+
+
 class DomainKpi(BaseModel):
     label: str
     value: str

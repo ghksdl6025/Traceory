@@ -15,6 +15,7 @@ from process_app.schemas.api_log_profile import (
     LogProfileResponse,
     MilestonePreviewRequest,
     MilestonePreviewResponse,
+    SourceRowResponse,
 )
 from process_app.schemas.api_logs import LogProcessContext, LogUploadResponse
 from process_app.schemas.api_process_map import ProcessMapResponse
@@ -94,6 +95,22 @@ def preview_log(log_id: str, limit: int = Query(default=20, ge=1, le=100)) -> Lo
     if preview is None:
         raise HTTPException(status_code=404, detail=error_detail("log_not_found", "Log not found"))
     return preview
+
+
+@router.get(
+    "/{log_id}/source-rows/{source_row_number}", response_model=SourceRowResponse
+)
+def source_row(log_id: str, source_row_number: int) -> SourceRowResponse:
+    try:
+        row = LogProfileService().source_row(log_id, source_row_number)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=error_detail("invalid_source_row", str(exc))) from exc
+    if row is None:
+        raise HTTPException(
+            status_code=404,
+            detail=error_detail("source_row_not_found", "Source row not found"),
+        )
+    return row
 
 
 @router.post("/{log_id}/milestone-preview", response_model=MilestonePreviewResponse)
