@@ -26,6 +26,10 @@ export function artifactUrl(runId: string, artifactId: string): string {
   return `${API_BASE_URL}/api/runs/${runId}/artifacts/${artifactId}`;
 }
 
+export function errorMessage(error: unknown, fallback = "Request failed."): string {
+  return error instanceof Error ? error.message : fallback;
+}
+
 function readMessage(detail: unknown): string | null {
   if (!detail || typeof detail !== "object") return null;
   const value = (detail as { detail?: unknown }).detail;

@@ -42,6 +42,8 @@ export type ProcessStoryViewModel = {
     eventCount: number;
     medianWaitingSeconds: number | null;
   }>;
+  primaryPathStageIds: string[];
+  branchStageIds: string[];
   findings: Array<{
     findingId: string;
     findingType: ProcessStory["findings"][number]["finding_type"];
@@ -112,6 +114,8 @@ export function adaptProcessStory(story: ProcessStory): ProcessStoryViewModel {
       eventCount: transition.event_count,
       medianWaitingSeconds: transition.median_waiting_seconds,
     })),
+    primaryPathStageIds: story.primary_path_stage_ids ?? [],
+    branchStageIds: story.branch_stage_ids ?? story.stages.map((stage) => stage.stage_id),
     findings: story.findings.map((finding) => ({
       findingId: finding.finding_id,
       findingType: finding.finding_type,

@@ -123,6 +123,8 @@ export const processStoryFixture = {
       median_waiting_seconds: 86400,
     },
   ],
+  primary_path_stage_ids: ["ordered", "payment", "warehouse", "shipment"],
+  branch_stage_ids: ["inquiry"],
   findings: [
     {
       finding_id: "wait-1",

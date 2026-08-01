@@ -11,6 +11,9 @@ export type LogUploadResponse = {
   file_size_bytes: number;
   created_at: string;
   detected_format: string;
+  csv_delimiter?: string | null;
+  text_encoding?: string | null;
+  header_detected?: boolean | null;
   columns: string[];
   row_count: number | null;
   detected_case_column: string | null;
@@ -117,6 +120,24 @@ export type LogProfileResponse = {
     average_waiting_seconds: number;
   }>;
   domain_kpis: DomainKpi[];
+  source_profile: SourceProfile;
+};
+
+export type SourceFieldProfile = {
+  name: string;
+  data_type: "empty" | "boolean" | "number" | "datetime" | "text";
+  roles: Array<"identifier" | "date" | "status" | "amount" | "description" | "sensitive">;
+  non_null_count: number;
+  null_rate: number;
+  unique_count: number;
+  unique_ratio: number;
+  examples: string[];
+  date_range: { start?: string | null; end?: string | null };
+};
+
+export type SourceProfile = {
+  fields: SourceFieldProfile[];
+  flags: Array<"empty" | "reference_only" | "sensitive">;
 };
 
 export type DomainKpi = {
@@ -411,10 +432,12 @@ export interface JourneyRecord {
   log_ids: string[];
   goal: string;
   case_label: string;
+  anchor_log_id?: string | null;
   created_at: string;
   status: "review_relationships" | "relationship_confirmed" | "steps_confirmed" | "built";
   confirmed_relationship: RelationshipSuggestion | null;
   confirmed_relationships: RelationshipSuggestion[];
+  rejected_relationships: RelationshipSuggestion[];
   warnings_reviewed: boolean;
   confirmed_steps: JourneyStep[];
   example_journey: JourneyStepEvent[];
@@ -429,6 +452,7 @@ export interface JourneyRecipe {
   recipe_id: string;
   name: string;
   created_at: string;
+  anchor_source_index?: number;
   sources: Array<{
     source_index: number;
     filename: string;
@@ -468,7 +492,9 @@ export interface RelationshipSuggestionsResponse {
   journey_id: string;
   files: JourneyFileSummary[];
   suggestions: RelationshipSuggestion[];
+  unsafe_suggestions: RelationshipSuggestion[];
   recommended_suggestion_ids: string[];
+  recommended_anchor_log_id?: string | null;
   warnings: string[];
 }
 
@@ -481,6 +507,75 @@ export interface ProcessDraftResponse {
   confirmation_required: boolean;
   clarification_question: string | null;
   advanced_relationships: RelationshipSuggestion[];
+  candidates: ProcessCandidate[];
+  selected_candidate_id: string | null;
+}
+
+export interface ProcessDataGap {
+  code: "missing_identifier" | "missing_dates" | "missing_history";
+  message: string;
+  source_filenames: string[];
+}
+
+export interface ProcessCandidate {
+  candidate_id: string;
+  title: string;
+  summary: string;
+  source_log_ids: string[];
+  source_filenames: string[];
+  relationships: RelationshipSuggestion[];
+  stages: JourneyStep[];
+  completeness_score: number;
+  status: "ready" | "needs_data";
+  gaps: ProcessDataGap[];
+}
+
+export interface AssistedProcessCandidate {
+  candidate_id: string;
+  title: string;
+  summary: string;
+  evidence_score: number;
+  source_filenames: string[];
+}
+
+export interface DesiredProcessAssessment {
+  requested_process: string;
+  matched_candidate_id: string | null;
+  summary: string;
+  required_fields: string[];
+  required_relationships: string[];
+}
+
+export interface ProcessAssistanceResponse {
+  journey_id: string;
+  source: "ai" | "deterministic";
+  candidates: AssistedProcessCandidate[];
+  desired_process: DesiredProcessAssessment | null;
+  validated_relationships?: RelationshipSuggestion[];
+  cache_hit: boolean;
+}
+
+export interface KnowledgeGraphNode {
+  node_id: string;
+  label: string;
+  kind: "process" | "file" | "missing_data";
+  status: "ready" | "needs_data" | "validated";
+  evidence_score: number | null;
+}
+
+export interface KnowledgeGraphEdge {
+  edge_id: string;
+  source: string;
+  target: string;
+  kind: "supported_by" | "validated_relationship" | "missing";
+  label: string;
+}
+
+export interface KnowledgeGraphResponse {
+  journey_id: string;
+  nodes: KnowledgeGraphNode[];
+  edges: KnowledgeGraphEdge[];
+  selected_candidate_id: string | null;
 }
 
 export interface JourneyStep {
@@ -489,6 +584,7 @@ export interface JourneyStep {
   source_filename: string;
   timestamp_column: string;
   activity_name: string;
+  activity_column?: string | null;
   included: boolean;
 }
 

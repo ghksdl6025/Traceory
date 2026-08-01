@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { getProcessStory } from "../../api/journeys";
+import { getLog } from "../../api/logs";
 import { tr } from "../../locale";
+import type { LogUploadResponse } from "../../types/api";
 import { adaptProcessStory, type ProcessStoryViewModel } from "./adapter";
 import { ProcessStoryView } from "./ProcessStoryView";
 
@@ -33,6 +35,8 @@ export function ProcessStoryShell() {
   const [story, setStory] = useState<ProcessStoryViewModel | null>(null);
   const [storyState, setStoryState] = useState<"idle" | "loading" | "loaded" | "failed">("idle");
   const [storyError, setStoryError] = useState("");
+  const [sourceLogs, setSourceLogs] = useState<LogUploadResponse[]>([]);
+  const [sourceState, setSourceState] = useState<"idle" | "loading" | "loaded" | "failed">("idle");
   const [retryVersion, setRetryVersion] = useState(0);
   const { screen, journeyId } = location;
 
@@ -43,7 +47,7 @@ export function ProcessStoryShell() {
   }, []);
 
   useEffect(() => {
-    if (screen !== "process" || !journeyId) {
+    if (!journeyId) {
       setStory(null);
       setStoryState("idle");
       setStoryError("");
@@ -67,12 +71,41 @@ export function ProcessStoryShell() {
       });
 
     return () => { current = false; };
-  }, [journeyId, retryVersion, screen]);
+  }, [journeyId, retryVersion]);
+
+  useEffect(() => {
+    if (screen !== "files" || !story?.scope.sourceLogIds.length) {
+      setSourceLogs([]);
+      setSourceState("idle");
+      return;
+    }
+
+    let current = true;
+    setSourceState("loading");
+    Promise.all(story.scope.sourceLogIds.map(getLog))
+      .then((logs) => {
+        if (!current) return;
+        setSourceLogs(logs);
+        setSourceState("loaded");
+      })
+      .catch(() => {
+        if (!current) return;
+        setSourceLogs([]);
+        setSourceState("failed");
+      });
+
+    return () => { current = false; };
+  }, [screen, story]);
 
   function navigate(nextScreen: StoryScreen) {
     updateStoryScreen(nextScreen);
     setLocation(readStoryLocation());
   }
+
+  const priorityFinding = story?.findings.find((finding) => finding.findingId === story.priorityFindingId);
+  const advancedHref = story
+    ? `/?experience=workbench&log_id=${encodeURIComponent(story.generatedLogId)}&screen=map`
+    : "/?experience=workbench&screen=import";
 
   return (
     <main className="process-story-shell">
@@ -93,8 +126,8 @@ export function ProcessStoryShell() {
               {item === "home" ? tr("Home", "Start") : item === "process" ? tr("Process", "Prozess") : tr("Files", "Dateien")}
             </button>
           ))}
-          <a className="ghost" href="/?experience=workbench&screen=import">
-            {tr("Advanced", "Erweitert")}
+          <a className="ghost" href={advancedHref}>
+            {tr("Advanced analysis", "Erweiterte Analyse")}
           </a>
         </nav>
       </header>
@@ -117,24 +150,106 @@ export function ProcessStoryShell() {
           story={story ?? undefined}
         />
       )}
+
       {screen === "home" && (
         <section className="process-story-placeholder" aria-labelledby="story-home-title">
           <p className="eyebrow">{tr("Home", "Start")}</p>
-          <h2 id="story-home-title">{tr("Your process story starts with connected work files", "Ihre Prozessübersicht beginnt mit verbundenen Arbeitsdateien")}</h2>
-          <p>{tr("Start with your files. Traceory will turn confirmed work data into a process story.", "Beginnen Sie mit Ihren Dateien. Traceory erstellt aus bestätigten Arbeitsdaten eine Prozessübersicht.")}</p>
-          <a className="primary-button button-link" href="/?experience=workbench&screen=import">
-            {tr("Add work files", "Arbeitsdateien hinzufügen")}
-          </a>
+          {storyState === "loading" ? (
+            <div className="process-story-screen-state" role="status">
+              <span className="loading-spinner" aria-hidden="true" />
+              <p>{tr("Loading your process story...", "Ihre Prozessübersicht wird geladen...")}</p>
+            </div>
+          ) : storyState === "failed" ? (
+            <div className="process-story-screen-state" role="alert">
+              <h2 id="story-home-title">{tr("This Journey could not be loaded", "Diese Journey konnte nicht geladen werden")}</h2>
+              <p>{storyError}</p>
+              <button className="primary-button" onClick={() => setRetryVersion((version) => version + 1)} type="button">
+                {tr("Try again", "Erneut versuchen")}
+              </button>
+            </div>
+          ) : story ? (
+            <>
+              <h2 id="story-home-title">{story.title}</h2>
+              <p>{story.summary}</p>
+              <div className="process-story-home-scope" aria-label={tr("Journey scope", "Journey-Umfang")}>
+                <span><strong>{story.scope.caseCount.toLocaleString()}</strong>{tr(" work items", " Vorgänge")}</span>
+                <span><strong>{story.scope.eventCount.toLocaleString()}</strong>{tr(" recorded events", " aufgezeichnete Ereignisse")}</span>
+                <span><strong>{story.scope.sourceLogIds.length.toLocaleString()}</strong>{tr(" source files", " Quelldateien")}</span>
+              </div>
+              {priorityFinding && (
+                <div className="process-story-home-finding">
+                  <span className="eyebrow">{tr("First issue to review", "Zuerst zu prüfender Hinweis")}</span>
+                  <strong>{priorityFinding.title}</strong>
+                  <p>{priorityFinding.observedFact}</p>
+                </div>
+              )}
+              <div className="process-story-screen-actions">
+                <button className="primary-button" onClick={() => navigate("process")} type="button">
+                  {tr("Continue process story", "Prozessübersicht fortsetzen")}
+                </button>
+                <button className="ghost" onClick={() => navigate("files")} type="button">
+                  {tr("Review source files", "Quelldateien prüfen")}
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <h2 id="story-home-title">{tr("Start with your work files", "Beginnen Sie mit Ihren Arbeitsdateien")}</h2>
+              <p>{tr("Traceory turns confirmed spreadsheet data into a process story you can review without AI.", "Traceory erstellt aus bestätigten Tabellendaten eine Prozessübersicht, die Sie ohne KI prüfen können.")}</p>
+              <a className="primary-button button-link" href="/?experience=workbench&screen=import">
+                {tr("Add work files", "Arbeitsdateien hinzufügen")}
+              </a>
+            </>
+          )}
         </section>
       )}
+
       {screen === "files" && (
         <section className="process-story-placeholder" aria-labelledby="story-files-title">
           <p className="eyebrow">{tr("Files", "Dateien")}</p>
-          <h2 id="story-files-title">{tr("Files will appear here", "Dateien werden hier angezeigt")}</h2>
-          <p>{tr("Add or review files in Advanced. The Process screen uses the selected Journey when its ID is present in the URL.", "Fügen Sie Dateien unter Erweitert hinzu oder prüfen Sie sie dort. Die Prozessansicht verwendet die ausgewählte Journey aus der URL.")}</p>
-          <a className="primary-button button-link" href="/?experience=workbench&screen=import">
-            {tr("Open files", "Dateien öffnen")}
-          </a>
+          <h2 id="story-files-title">{tr("Source files", "Quelldateien")}</h2>
+          {storyState === "loading" || sourceState === "loading" ? (
+            <div className="process-story-screen-state" role="status">
+              <span className="loading-spinner" aria-hidden="true" />
+              <p>{tr("Loading Journey files...", "Journey-Dateien werden geladen...")}</p>
+            </div>
+          ) : storyState === "failed" || sourceState === "failed" ? (
+            <div className="process-story-screen-state" role="alert">
+              <p>{tr("The source files could not be loaded. Your Process Story is unchanged.", "Die Quelldateien konnten nicht geladen werden. Ihre Prozessübersicht bleibt unverändert.")}</p>
+              <button className="primary-button" onClick={() => setRetryVersion((version) => version + 1)} type="button">
+                {tr("Try again", "Erneut versuchen")}
+              </button>
+            </div>
+          ) : sourceLogs.length ? (
+            <>
+              <p>{tr("These files supplied the confirmed work data used by this Journey.", "Diese Dateien lieferten die bestätigten Arbeitsdaten für diese Journey.")}</p>
+              <ul className="process-story-source-files">
+                {sourceLogs.map((log) => (
+                  <li key={log.log_id}>
+                    <div>
+                      <strong>{log.original_filename}</strong>
+                      <span>{log.row_count?.toLocaleString() ?? tr("Unknown", "Unbekannt")} {tr("rows", "Zeilen")}</span>
+                    </div>
+                    <span className={story?.perspective.confirmedByUser || log.column_mapping ? "status-success" : "status-warning"}>
+                      {story?.perspective.confirmedByUser || log.column_mapping
+                        ? tr("Journey mapping confirmed", "Journey-Zuordnung bestätigt")
+                        : tr("Journey mapping needs review", "Journey-Zuordnung prüfen")}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              <a className="ghost button-link" href="/?experience=workbench&screen=import">
+                {tr("Add or replace files", "Dateien hinzufügen oder ersetzen")}
+              </a>
+            </>
+          ) : (
+            <>
+              <p>{tr("No source file is connected to this Journey yet.", "Mit dieser Journey ist noch keine Quelldatei verbunden.")}</p>
+              <a className="primary-button button-link" href="/?experience=workbench&screen=import">
+                {tr("Add work files", "Arbeitsdateien hinzufügen")}
+              </a>
+            </>
+          )}
         </section>
       )}
     </main>

@@ -244,7 +244,7 @@ Only one right-side panel may be open at a time.
 ### 768–1023 px
 
 - navigation becomes compact top/side control;
-- process path stays horizontally scrollable;
+- process path becomes a connected vertical route;
 - finding panel moves below process path;
 - context drawer becomes `min(520px, 46vw)`.
 
@@ -252,7 +252,8 @@ Only one right-side panel may be open at a time.
 
 - top bar height: `56px`;
 - bottom navigation: Home / Process / Files;
-- process path is a horizontal snap strip;
+- process path remains a connected vertical route with start, direction, and
+  end visible without horizontal scrolling;
 - selected stage details open as a full-height bottom sheet;
 - findings appear in a vertical list;
 - Ask opens as a full-screen sheet;

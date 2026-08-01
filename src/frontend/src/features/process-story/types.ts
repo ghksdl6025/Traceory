@@ -103,6 +103,8 @@ export type ProcessStory = {
   confidence: ConfidenceAssessment;
   stages: ProcessStage[];
   transitions: ProcessTransition[];
+  primary_path_stage_ids: string[];
+  branch_stage_ids: string[];
   findings: ProcessFinding[];
   priority_finding_id: string | null;
   suggested_questions: SuggestedQuestion[];

@@ -1,12 +1,15 @@
 import { apiFetch } from "./client";
 import type { ProcessStory } from "../features/process-story/types";
+import { getAppLocale } from "../locale";
 import type {
   JourneyStep,
   JourneyStepPreviewResponse,
   JourneyRecord,
+  KnowledgeGraphResponse,
   JourneyRecipe,
   JourneyRecipeCompatibility,
   ProcessDraftResponse,
+  ProcessAssistanceResponse,
   RelationshipSuggestionsResponse,
 } from "../types/api";
 
@@ -75,6 +78,29 @@ export function getProcessDraft(journeyId: string): Promise<ProcessDraftResponse
   return apiFetch<ProcessDraftResponse>(`/api/journeys/${journeyId}/process-draft`);
 }
 
+export function getJourneyKnowledgeGraph(
+  journeyId: string,
+): Promise<KnowledgeGraphResponse> {
+  return apiFetch<KnowledgeGraphResponse>(`/api/journeys/${journeyId}/knowledge-graph`);
+}
+
+export function getProcessAssistance(
+  journeyId: string,
+  desiredProcess = "",
+): Promise<ProcessAssistanceResponse> {
+  return apiFetch<ProcessAssistanceResponse>(
+    `/api/journeys/${journeyId}/process-assistance`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        desired_process: desiredProcess || null,
+        language: getAppLocale() === "de" ? "German" : "English",
+      }),
+    },
+  );
+}
+
 export function getProcessStory(journeyId: string): Promise<ProcessStory> {
   return apiFetch<ProcessStory>(`/api/journeys/${journeyId}/process-story`);
 }
@@ -82,11 +108,17 @@ export function getProcessStory(journeyId: string): Promise<ProcessStory> {
 export function confirmJourneyRelationship(
   journeyId: string,
   suggestionIds: string[],
+  rejectedSuggestionIds: string[] = [],
+  anchorLogId?: string | null,
 ): Promise<JourneyRecord> {
   return apiFetch<JourneyRecord>(`/api/journeys/${journeyId}/relationship`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ suggestion_ids: suggestionIds }),
+    body: JSON.stringify({
+      suggestion_ids: suggestionIds,
+      rejected_suggestion_ids: rejectedSuggestionIds,
+      anchor_log_id: anchorLogId ?? null,
+    }),
   });
 }
 

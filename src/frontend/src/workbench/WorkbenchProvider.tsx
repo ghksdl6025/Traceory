@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState, type R
 import { decideApproval, getApproval } from "../api/approvals";
 import { getRunArtifacts } from "../api/artifacts";
 import { getCaseDetail, getCases } from "../api/cases";
+import { errorMessage } from "../api/client";
 import {
   convertMilestones,
   deleteLog,
@@ -428,6 +429,8 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
         loadPreview(log.log_id),
         loadProfile(log.log_id),
         loadProcessMap(log.log_id, requestedMetric, { preset: "all" }),
+      ]);
+      void Promise.all([
         loadCases(log.log_id, 0, { preset: "all" }),
         loadVariants(log.log_id),
       ]);
@@ -801,14 +804,13 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
   return <WorkbenchContext.Provider value={value}>{children}</WorkbenchContext.Provider>;
 }
 
-function readError(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  return "Request failed. Check that the backend is running.";
-}
-
 function readScreen(value: string | null): ScreenId | null {
   const screens: ScreenId[] = ["import", "logs", "map", "statistics", "cases", "agent", "artifacts", "settings"];
   return value && screens.includes(value as ScreenId) ? (value as ScreenId) : null;
+}
+
+function readError(error: unknown): string {
+  return errorMessage(error, "Request failed. Check that the backend is running.");
 }
 
 export function useWorkbench() {

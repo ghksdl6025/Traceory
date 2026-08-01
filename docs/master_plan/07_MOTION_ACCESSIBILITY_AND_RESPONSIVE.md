@@ -138,7 +138,7 @@ Do not require SVG exploration to understand the process.
 ### 768–1023
 
 - stage nodes width 160;
-- horizontal snap;
+- connected vertical route;
 - findings single column;
 - Ask below or sheet;
 - compact nav.
@@ -146,8 +146,8 @@ Do not require SVG exploration to understand the process.
 ### <768
 
 - bottom nav;
-- stage nodes width `148–164px`;
-- stage strip height around `160–190px`;
+- stage nodes use the available content width;
+- process direction remains visible in a vertical route;
 - full-screen progressive details;
 - tables become lists;
 - minimum touch target 44px;
