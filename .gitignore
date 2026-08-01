@@ -30,3 +30,8 @@ src/frontend/*-review.png
 /tests/
 /ROADMAP.md
 /plans/
+/access_workbench/
+/data/pytest*/
+/data/rel_debug/
+/data/validation/
+/src/frontend.zip

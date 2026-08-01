@@ -1,6 +1,6 @@
 {
-  "version": "0.2.0",
-  "date": "2026-07-27",
+  "version": "0.2.1",
+  "date": "2026-07-29",
   "product": "Traceory",
   "experience": "Process Story",
   "execution_order": [
@@ -19,7 +19,9 @@
     "12_BACKEND_IMPLEMENTATION_PLAN.md",
     "13_TESTING_AND_ACCEPTANCE_CRITERIA.md",
     "14_TERRA_EXECUTION_PLAYBOOK.md",
-    "15_DECISION_LOG_AND_OPEN_QUESTIONS.md"
+    "15_DECISION_LOG_AND_OPEN_QUESTIONS.md",
+    "16_POST_F7_UI_REMEDIATION_PLAN.md",
+    "17_PROCESS_ATLAS_AND_DATA_CATALOG_PLAN.md"
   ],
   "notes": [
     "Read documents in execution order.",
@@ -28,6 +30,8 @@
     "Reuse /api/journeys, /api/logs, and /api/runtime; do not add a parallel /api/analyses stack.",
     "Implement one bounded micro-phase per Terra run.",
     "Deterministic facts; agent explanations.",
-    "Preserve the current Workbench until Process Story acceptance."
+    "Preserve the current Workbench until Process Story acceptance.",
+    "After F7, execute U1 through U5 before Gate D or merge.",
+    "Process Atlas work follows document 17 and starts with truthful file ingestion."
   ]
 }

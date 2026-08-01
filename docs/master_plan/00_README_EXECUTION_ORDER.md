@@ -48,6 +48,8 @@ and advanced-map paths. Never create a parallel `/api/analyses` system or
 | 13 | `13_TESTING_AND_ACCEPTANCE_CRITERIA.md` | Verification and release gates |
 | 14 | `14_TERRA_EXECUTION_PLAYBOOK.md` | Copyable Terra prompts |
 | 15 | `15_DECISION_LOG_AND_OPEN_QUESTIONS.md` | Fixed and blocking decisions |
+| 16 | `16_POST_F7_UI_REMEDIATION_PLAN.md` | Gate D UI remediation after F7 |
+| 17 | `17_PROCESS_ATLAS_AND_DATA_CATALOG_PLAN.md` | Multi-file catalog, process candidates, and focused relationship UX |
 
 `manifest.json` records this order for tooling.
 
@@ -82,6 +84,12 @@ F5  progressive evidence frontend
 B5  contextual runtime resolution
 F6  contextual Ask frontend
 F7  default migration after acceptance
+U1  truthful main process state
+U2  meaning and action hierarchy
+U3  responsive process presentation
+U4  contextual evidence and Ask
+U5  navigation and Gate D validation
+P1-P7 Process Atlas and data catalog
 ```
 
 Backend and frontend phases are intentionally separate. A Terra run must not
@@ -150,3 +158,6 @@ remain contextual or Advanced features.
 
 Cleanup and deletion happen only in a separate owner-approved phase after
 usage, tests, and `rg` prove the old path is no longer required.
+
+After F7, Gate D remains blocked until the post-F7 UI remediation phases in
+document 16 pass. Execute U1 through U5 one at a time.
