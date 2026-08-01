@@ -1,1 +1,1 @@
-"""File-backed APP-1 storage helpers."""
+"""File-backed application storage helpers."""

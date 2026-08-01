@@ -25,10 +25,10 @@ from process_app.services.journey_service import JourneyService
 from process_app.services.log_service import LogService
 from tools.event_log_io import read_event_log
 from tools.event_log_tools import detect_rework_loops_core
-from tools.process_mining_core import discover_dfg, ordered_events
+from tools.process_mining_core import discover_dfg, ordered_events, variant_counts
 
 
-STAGE_GROUPING_VERSION = "1.0"
+STAGE_GROUPING_VERSION = "1.2"
 FINDING_ALGORITHM_VERSION = "rework-long-wait-v1"
 RANK_IMPACT_WEIGHT = 0.50
 RANK_MAGNITUDE_WEIGHT = 0.30
@@ -145,9 +145,18 @@ def _compose_story(journey, frame: pd.DataFrame, provenance: StoryProvenance) ->
             )
         )
 
-    activity_order = _activity_order(journey, work)
+    primary_variant = _representative_variant(work)
+    activity_order = _activity_order(journey, work, primary_variant)
     stages = _stages(activity_order, work, timed)
     transitions = _transitions(activity_order, timed)
+    stage_ids = {stage.label: stage.stage_id for stage in stages}
+    primary_path_stage_ids = [
+        stage_ids[activity] for activity in primary_variant if activity in stage_ids
+    ]
+    primary_stage_id_set = set(primary_path_stage_ids)
+    branch_stage_ids = [
+        stage.stage_id for stage in stages if stage.stage_id not in primary_stage_id_set
+    ]
     transition_samples = sum(transition.event_count for transition in transitions)
     if transition_samples < 5:
         limitations.append(
@@ -207,6 +216,8 @@ def _compose_story(journey, frame: pd.DataFrame, provenance: StoryProvenance) ->
         confidence=confidence,
         stages=stages,
         transitions=transitions,
+        primary_path_stage_ids=primary_path_stage_ids,
+        branch_stage_ids=branch_stage_ids,
         findings=findings,
         priority_finding_id=findings[0].finding_id if findings else None,
         limitations=limitations,
@@ -256,39 +267,47 @@ def _long_wait_findings(
     total_case_count: int,
 ) -> tuple[list[ProcessFinding], list[Limitation]]:
     """Find statistically unusual waits on direct, timestamped transitions."""
-    observations: dict[tuple[str, str], list[dict]] = defaultdict(list)
-    excluded: dict[tuple[str, str], int] = defaultdict(int)
-    for case_id, events in ordered_events(work).groupby("case_id", sort=False):
-        rows = list(events.to_dict(orient="records"))
-        for source, target in zip(rows, rows[1:]):
-            edge = (str(source["activity"]), str(target["activity"]))
-            source_time, target_time = source["timestamp"], target["timestamp"]
-            if pd.isna(source_time) or pd.isna(target_time):
-                excluded[edge] += 1
-                continue
-            waiting_seconds = (target_time - source_time).total_seconds()
-            if waiting_seconds < 0:
-                excluded[edge] += 1
-                continue
-            observations[edge].append(
-                {
-                    "case_id": str(case_id),
-                    "waiting_seconds": waiting_seconds,
-                    "target_row": target,
-                }
-            )
+    ordered = ordered_events(work)
+    grouped = ordered.groupby("case_id", sort=False)
+    pairs = pd.DataFrame(
+        {
+            "case_id": ordered["case_id"].astype(str),
+            "source": ordered["activity"].astype(str),
+            "target": grouped["activity"].shift(-1),
+            "source_time": ordered["timestamp"],
+            "target_time": grouped["timestamp"].shift(-1),
+        }
+    ).dropna(subset=["target"])
+    provenance_columns = [
+        column
+        for column in ("source_log_id", "source_file", "source_row_number", "_source_order")
+        if column in ordered.columns
+    ]
+    for column in provenance_columns:
+        pairs[f"target_{column}"] = grouped[column].shift(-1).loc[pairs.index]
+    pairs["waiting_seconds"] = (pairs["target_time"] - pairs["source_time"]).dt.total_seconds()
+    invalid = pairs["waiting_seconds"].isna() | pairs["waiting_seconds"].lt(0)
+    excluded = pairs.loc[invalid].groupby(["source", "target"], sort=False).size()
+    observations = pairs.loc[~invalid].copy()
+    statistics = observations.groupby(["source", "target"], sort=False)["waiting_seconds"].agg(
+        sample_count="size",
+        median="median",
+        q1=lambda values: values.quantile(0.25),
+        q3=lambda values: values.quantile(0.75),
+        p90=lambda values: values.quantile(0.90),
+    )
 
     stage_ids = {stage.label: stage.stage_id for stage in stages}
     findings: list[ProcessFinding] = []
     insufficient_edges = 0
     zero_baseline_edges = 0
-    for edge, values in sorted(observations.items()):
-        if len(values) < LONG_WAIT_MIN_SAMPLES:
+    for edge, stats in statistics.sort_index().iterrows():
+        sample_count = int(stats["sample_count"])
+        if sample_count < LONG_WAIT_MIN_SAMPLES:
             insufficient_edges += 1
             continue
-        waits = pd.Series([item["waiting_seconds"] for item in values], dtype=float)
-        median = float(waits.median())
-        q1, q3 = (float(waits.quantile(value)) for value in (0.25, 0.75))
+        median = float(stats["median"])
+        q1, q3 = float(stats["q1"]), float(stats["q3"])
         iqr = q3 - q1
         if median == 0 and iqr == 0:
             zero_baseline_edges += 1
@@ -297,16 +316,29 @@ def _long_wait_findings(
             q3 + LONG_WAIT_IQR_MULTIPLIER * iqr,
             median * LONG_WAIT_MEDIAN_MULTIPLIER,
         )
-        affected = [item for item in values if item["waiting_seconds"] > threshold]
+        edge_rows = observations[
+            observations["source"].eq(edge[0]) & observations["target"].eq(edge[1])
+        ]
+        affected_rows = edge_rows[edge_rows["waiting_seconds"].gt(threshold)]
+        affected = [
+            {
+                "case_id": str(row["case_id"]),
+                "waiting_seconds": float(row["waiting_seconds"]),
+                "target_row": {
+                    column: row.get(f"target_{column}") for column in provenance_columns
+                },
+            }
+            for _, row in affected_rows.iterrows()
+        ]
         if affected:
             findings.append(
                 _long_wait_finding(
                     edge=edge,
-                    values=values,
+                    sample_count=sample_count,
                     affected=affected,
-                    excluded_count=excluded[edge],
+                    excluded_count=int(excluded.get(edge, 0)),
                     median=median,
-                    p90=float(waits.quantile(0.90)),
+                    p90=float(stats["p90"]),
                     threshold=threshold,
                     stage_ids=stage_ids,
                     total_case_count=total_case_count,
@@ -314,7 +346,7 @@ def _long_wait_findings(
             )
 
     limitations: list[Limitation] = []
-    excluded_count = sum(excluded.values())
+    excluded_count = int(excluded.sum())
     if excluded_count:
         limitations.append(
             Limitation(
@@ -352,7 +384,7 @@ def _long_wait_findings(
 def _long_wait_finding(
     *,
     edge: tuple[str, str],
-    values: list[dict],
+    sample_count: int,
     affected: list[dict],
     excluded_count: int,
     median: float,
@@ -366,7 +398,7 @@ def _long_wait_finding(
     case_ids = sorted({item["case_id"] for item in affected})
     max_wait = max(item["waiting_seconds"] for item in affected)
     excess_ratio = (max_wait - threshold) / threshold if threshold else 0.0
-    confidence = _long_wait_confidence(values, excluded_count, affected)
+    confidence = _long_wait_confidence(sample_count, excluded_count, affected)
     rank_score = round(
         RANK_IMPACT_WEIGHT * len(case_ids) / total_case_count
         + RANK_MAGNITUDE_WEIGHT
@@ -381,7 +413,7 @@ def _long_wait_finding(
         observed_fact=(
             f"{len(case_ids)} of {total_case_count} cases ({len(case_ids) / total_case_count:.1%}) "
             f"waited longer than the usual {source} -> {target} range. "
-            f"{len(affected)} of {len(values)} valid transitions exceeded the "
+            f"{len(affected)} of {sample_count} valid transitions exceeded the "
             f"{threshold:.0f}-second statistical threshold (median {median:.0f}s, "
             f"p90 {p90:.0f}s; Q3 + 1.5 x IQR or 2 x median). "
             f"{excluded_count} transitions were excluded."
@@ -402,16 +434,16 @@ def _long_wait_finding(
 
 
 def _long_wait_confidence(
-    values: list[dict],
+    sample_count: int,
     excluded_count: int,
     affected: list[dict],
 ) -> ConfidenceAssessment:
     score = 1.0
     reasons = ["Confirmed Journey mappings and direct transition timestamps were used."]
-    if excluded_count / (len(values) + excluded_count) > 0.10:
+    if excluded_count / (sample_count + excluded_count) > 0.10:
         score -= 0.20
         reasons.append("More than 10% of relevant transition timestamps were excluded.")
-    if len(values) < 10:
+    if sample_count < 10:
         score -= 0.15
         reasons.append("Fewer than ten valid transition observations are available.")
     provenance_columns = {"source_log_id", "source_file", "source_row_number"}
@@ -610,12 +642,34 @@ def _optional_int(value) -> int | None:
         return None
 
 
-def _activity_order(journey, work: pd.DataFrame) -> list[str]:
-    confirmed = [step.activity_name for step in journey.confirmed_steps if step.included]
-    ordered = list(dict.fromkeys(confirmed))
-    return ordered + [
-        activity for activity in work["activity"].tolist() if activity not in ordered
-    ]
+def _representative_variant(work: pd.DataFrame) -> tuple[str, ...]:
+    variants = variant_counts(work)
+    return min(variants, key=lambda variant: (-variants[variant], variant))
+
+
+def _activity_order(
+    journey,
+    work: pd.DataFrame,
+    primary_variant: tuple[str, ...],
+) -> list[str]:
+    observed = ordered_events(work).copy()
+    observed["_position"] = observed.groupby("case_id", sort=False).cumcount()
+    median_positions = observed.groupby("activity", sort=False)["_position"].median()
+    confirmed = {
+        step.activity_name: index
+        for index, step in enumerate(journey.confirmed_steps)
+        if step.included
+    }
+    primary_activities = list(dict.fromkeys(primary_variant))
+    remaining = sorted(
+        set(observed["activity"].astype(str).unique()) - set(primary_activities),
+        key=lambda activity: (
+            median_positions.get(activity, float("inf")),
+            confirmed.get(activity, len(confirmed)),
+            activity,
+        ),
+    )
+    return primary_activities + remaining
 
 
 def _stages(activity_order: list[str], work: pd.DataFrame, timed: pd.DataFrame) -> list[ProcessStage]:
@@ -624,19 +678,23 @@ def _stages(activity_order: list[str], work: pd.DataFrame, timed: pd.DataFrame) 
     if not timed.empty:
         _, _, start_counts, end_counts = discover_dfg(timed)
         starts, ends = set(start_counts), set(end_counts)
+    summary = work.groupby("activity", sort=False).agg(
+        case_count=("case_id", "nunique"),
+        event_count=("case_id", "size"),
+    )
     stages = []
     for position, activity in enumerate(dict.fromkeys(activity_order), start=1):
-        events = work[work["activity"] == activity]
-        if events.empty:
+        if activity not in summary.index:
             continue
+        values = summary.loc[activity]
         stages.append(
             ProcessStage(
                 stage_id=f"stage-{position}",
                 label=activity,
                 activity_names=[activity],
                 position=position,
-                case_count=int(events["case_id"].nunique()),
-                event_count=len(events),
+                case_count=int(values["case_count"]),
+                event_count=int(values["event_count"]),
                 is_start=activity in starts,
                 is_end=activity in ends,
                 grouping_source="deterministic",
@@ -650,11 +708,16 @@ def _transitions(activity_order: list[str], timed: pd.DataFrame) -> list[Process
         return []
     stage_ids = {activity: f"stage-{index}" for index, activity in enumerate(dict.fromkeys(activity_order), start=1)}
     frequency, performance, _, _ = discover_dfg(timed)
-    case_counts: dict[tuple[str, str], set[str]] = defaultdict(set)
     ordered = ordered_events(timed)
-    for case_id, events in ordered.groupby("case_id", sort=False):
-        for source, target in zip(events["activity"], events["activity"].iloc[1:]):
-            case_counts[(str(source), str(target))].add(str(case_id))
+    grouped = ordered.groupby("case_id", sort=False)
+    edge_rows = pd.DataFrame(
+        {
+            "case_id": ordered["case_id"].astype(str),
+            "source": ordered["activity"].astype(str),
+            "target": grouped["activity"].shift(-1),
+        }
+    ).dropna(subset=["target"])
+    case_counts = edge_rows.groupby(["source", "target"], sort=False)["case_id"].nunique()
 
     transitions = []
     for (source, target), count in sorted(frequency.items()):
@@ -665,7 +728,7 @@ def _transitions(activity_order: list[str], timed: pd.DataFrame) -> list[Process
                 transition_id=f"{stage_ids[source]}-to-{stage_ids[target]}",
                 source_stage_id=stage_ids[source],
                 target_stage_id=stage_ids[target],
-                case_count=len(case_counts[(source, target)]),
+                case_count=int(case_counts.get((source, target), 0)),
                 event_count=count,
                 median_waiting_seconds=performance[(source, target)]["median"],
             )

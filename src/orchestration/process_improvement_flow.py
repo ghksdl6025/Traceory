@@ -1,4 +1,3 @@
-import json
 from typing import Any, Dict, Optional
 
 from orchestration.multi_agent_graph import multi_agent_graph
@@ -170,57 +169,3 @@ async def run_full_process_improvement_flow(
         result["status"] = "simulated_action_rejected"
 
     return result
-
-
-def print_full_process_improvement_result(result: Dict[str, Any]) -> None:
-    print("\n" + "=" * 80)
-    print("AGENTIC DIAGNOSIS ANSWER")
-    print("=" * 80)
-    print(
-        json.dumps(
-            result.get("agentic_answer"),
-            indent=2,
-            ensure_ascii=False,
-            default=str,
-        )
-    )
-
-    if not result.get("approval_required"):
-        print("\nNo human approval is required. No action simulation will be created.")
-        return
-
-    print("\n" + "=" * 80)
-    print("APPROVAL REQUEST CREATED")
-    print("=" * 80)
-    print(
-        json.dumps(
-            result.get("approval_request"),
-            indent=2,
-            ensure_ascii=False,
-            default=str,
-        )
-    )
-
-    print("\n" + "=" * 80)
-    print("APPROVAL DECISION RECORDED")
-    print("=" * 80)
-    print(
-        json.dumps(
-            result.get("approval_decision"),
-            indent=2,
-            ensure_ascii=False,
-            default=str,
-        )
-    )
-
-    print("\n" + "=" * 80)
-    print("SIMULATED ACTION EXECUTION RESULT")
-    print("=" * 80)
-    print(
-        json.dumps(
-            result.get("execution_result"),
-            indent=2,
-            ensure_ascii=False,
-            default=str,
-        )
-    )

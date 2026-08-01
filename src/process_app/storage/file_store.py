@@ -1,7 +1,11 @@
 import json
 from pathlib import Path
+from threading import Lock
 from typing import Any
 from uuid import uuid4
+
+
+_STORE_LOCK = Lock()
 
 
 def write_json_atomic(path: Path, payload: Any) -> None:
@@ -30,14 +34,16 @@ class JsonFileStore:
         return self.all().get(key)
 
     def set(self, key: str, value: dict[str, Any]) -> None:
-        data = self.all()
-        data[key] = value
-        write_json_atomic(self.path, data)
+        with _STORE_LOCK:
+            data = self.all()
+            data[key] = value
+            write_json_atomic(self.path, data)
 
     def delete(self, key: str) -> bool:
-        data = self.all()
-        if key not in data:
-            return False
-        del data[key]
-        write_json_atomic(self.path, data)
-        return True
+        with _STORE_LOCK:
+            data = self.all()
+            if key not in data:
+                return False
+            del data[key]
+            write_json_atomic(self.path, data)
+            return True

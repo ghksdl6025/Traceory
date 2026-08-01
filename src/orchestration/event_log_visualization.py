@@ -7,6 +7,15 @@ from typing import Any
 from tools.process_mining_core import discover_dfg, variant_counts
 
 
+def _pyplot():
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    return plt
+
+
 def load_event_log_csv(path: Path):
     """Load a normalized event-log CSV."""
     import pandas as pd
@@ -89,9 +98,9 @@ def _save_dfg(
     title: str,
     edge_labels: dict | None = None,
 ) -> Path:
-    import matplotlib.pyplot as plt
     import networkx as nx
 
+    plt = _pyplot()
     graph = nx.DiGraph()
     graph.add_nodes_from(starts)
     graph.add_nodes_from(ends)
@@ -143,8 +152,7 @@ def _format_duration(seconds: float) -> str:
 
 
 def _save_variant_summary_chart(df, path: Path) -> Path:
-    import matplotlib.pyplot as plt
-
+    plt = _pyplot()
     variants = variant_counts(df)
     labels = [f"V{i}" for i, _ in enumerate(variants.most_common(10), start=1)]
     values = [count for _, count in variants.most_common(10)]

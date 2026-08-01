@@ -122,6 +122,8 @@ class ProcessStory(BaseModel):
     confidence: ConfidenceAssessment
     stages: list[ProcessStage] = Field(default_factory=list)
     transitions: list[ProcessTransition] = Field(default_factory=list)
+    primary_path_stage_ids: list[str] = Field(default_factory=list)
+    branch_stage_ids: list[str] = Field(default_factory=list)
     findings: list[ProcessFinding] = Field(default_factory=list)
     priority_finding_id: str | None = None
     suggested_questions: list[SuggestedQuestion] = Field(default_factory=list)

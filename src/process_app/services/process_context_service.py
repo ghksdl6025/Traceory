@@ -37,7 +37,8 @@ class ProcessContextService:
         if log is None:
             return None
 
-        if not force and _has_useful_context(log):
+        language = "German" if language == "German" else "English"
+        if not force and _can_reuse_context(log, language):
             return log
 
         api_key = self.settings_service.get_openai_api_key()
@@ -48,7 +49,7 @@ class ProcessContextService:
             filename=log.original_filename,
             columns=log.columns,
             activities=_top_activities(log),
-            language="German" if language == "German" else "English",
+            language=language,
         )
         client = self.client or OpenAI(api_key=api_key)
         response = client.responses.create(
@@ -58,6 +59,8 @@ class ProcessContextService:
         payload = _load_json(getattr(response, "output_text", ""))
         context = LogProcessContext(
             summary=str(payload.get("summary") or "").strip(),
+            language=language,
+            source="ai",
             suggested_kpis=[
                 str(item).strip()
                 for item in payload.get("suggested_kpis", [])
@@ -143,3 +146,14 @@ def _load_json(text: str) -> dict[str, Any]:
 def _has_useful_context(log: LogUploadResponse) -> bool:
     summary = (log.process_context.summary if log.process_context else "").strip().lower()
     return bool(summary) and not summary.startswith("process context has not been inferred")
+
+
+def _can_reuse_context(log: LogUploadResponse, language: str) -> bool:
+    if not _has_useful_context(log):
+        return False
+    context = log.process_context
+    if context is None or context.source == "user":
+        return True
+    if context.source == "unknown" and context.language is None:
+        return language == "English"
+    return context.language == language

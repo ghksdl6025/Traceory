@@ -281,7 +281,10 @@ def save_column_mapping(log_id: str, mapping: LogColumnMapping) -> LogUploadResp
 
 @router.post("/{log_id}/process-context", response_model=LogUploadResponse)
 def save_process_context(log_id: str, context: LogProcessContext) -> LogUploadResponse:
-    log = LogService().save_process_context(log_id, context)
+    log = LogService().save_process_context(
+        log_id,
+        context.model_copy(update={"source": "user"}),
+    )
     if log is None:
         raise HTTPException(status_code=404, detail=error_detail("log_not_found", "Log not found"))
     return log

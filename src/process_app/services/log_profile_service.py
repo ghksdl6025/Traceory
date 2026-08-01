@@ -13,6 +13,8 @@ from process_app.schemas.api_log_profile import (
     LogPreviewResponse,
     LogProfileResponse,
     LogValidationIssue,
+    SourceFieldProfile,
+    SourceProfile,
     SourceRowResponse,
 )
 from process_app.schemas.api_cases import (
@@ -89,6 +91,7 @@ class LogProfileService:
             input_diagnosis=diagnosis,
             validation_issues=issues,
             event_count=len(df),
+            source_profile=_source_profile(df, mapping, log.original_filename),
             **stats,
         )
         return self.cache.set(log, "profile", {}, result)
@@ -746,6 +749,136 @@ def _counts(series) -> list[dict[str, Any]]:
     return [{"name": str(key), "count": int(value)} for key, value in series.items()]
 
 
+def _source_profile(
+    df: pd.DataFrame,
+    mapping: LogColumnMapping,
+    filename: str = "",
+) -> SourceProfile:
+    stem = _column_key(Path(filename).stem)
+    sensitive_file = any(
+        token in stem for token in ("password", "credential", "secret", "token")
+    )
+    reference_file = any(
+        stem.endswith(token)
+        for token in ("type", "reason", "category", "lookup", "reference")
+    )
+    fields = [
+        _field_profile(df[column], str(column), mapping, hide_examples=sensitive_file)
+        for column in df.columns
+    ]
+    flags = []
+    if df.empty:
+        flags.append("empty")
+    if reference_file or not any(field.data_type == "datetime" for field in fields):
+        flags.append("reference_only")
+    if sensitive_file or any("sensitive" in field.roles for field in fields):
+        flags.append("sensitive")
+    return SourceProfile(fields=fields, flags=flags)
+
+
+def _field_profile(
+    series: pd.Series,
+    name: str,
+    mapping: LogColumnMapping,
+    *,
+    hide_examples: bool = False,
+) -> SourceFieldProfile:
+    values = series.dropna()
+    non_null_count = int(len(values))
+    unique_count = int(values.nunique(dropna=True))
+    data_type, parsed_dates = _field_type(values, name)
+    roles = _field_roles(name, data_type, unique_count, non_null_count, mapping)
+    examples = (
+        []
+        if hide_examples or "sensitive" in roles
+        else [str(value)[:80] for value in values.drop_duplicates().head(3)]
+    )
+    date_range = {}
+    if parsed_dates is not None and not parsed_dates.empty:
+        date_range = {
+            "start": parsed_dates.min().isoformat(),
+            "end": parsed_dates.max().isoformat(),
+        }
+    row_count = len(series)
+    return SourceFieldProfile(
+        name=name,
+        data_type=data_type,
+        roles=roles,
+        non_null_count=non_null_count,
+        null_rate=round((row_count - non_null_count) / row_count, 4) if row_count else 0,
+        unique_count=unique_count,
+        unique_ratio=round(unique_count / non_null_count, 4) if non_null_count else 0,
+        examples=examples,
+        date_range=date_range,
+    )
+
+
+def _field_type(
+    values: pd.Series,
+    name: str,
+) -> tuple[str, pd.Series | None]:
+    if values.empty:
+        return "empty", None
+    if pd.api.types.is_bool_dtype(values):
+        return "boolean", None
+    if pd.api.types.is_numeric_dtype(values):
+        return "number", None
+    sample = values.astype(str).head(500)
+    key = _column_key(name)
+    date_named = any(token in key for token in ("date", "time", "timestamp"))
+    date_shaped = sample.str.contains(r"[-/:T]", regex=True).mean() >= 0.8
+    if date_named or date_shaped:
+        parsed = pd.to_datetime(values, errors="coerce", format="mixed")
+        if parsed.notna().mean() >= 0.8:
+            return "datetime", parsed.dropna()
+    return "text", None
+
+
+def _field_roles(
+    name: str,
+    data_type: str,
+    unique_count: int,
+    non_null_count: int,
+    mapping: LogColumnMapping,
+) -> list[str]:
+    key = _column_key(name)
+    roles = []
+    identifier_named = any(
+        key.endswith(token) for token in ("id", "number", "code", "key")
+    )
+    mostly_unique = non_null_count > 0 and unique_count / non_null_count >= 0.8
+    generic_identifier = (
+        key == "column1" and data_type in {"number", "text"} and mostly_unique
+    )
+    if name == mapping.case_id_column or (identifier_named and mostly_unique) or generic_identifier:
+        roles.append("identifier")
+    if data_type == "datetime":
+        roles.append("date")
+    if any(token in key for token in ("status", "state", "outcome", "result", "stage")):
+        roles.append("status")
+    if data_type == "number" and any(
+        token in key
+        for token in ("amount", "price", "cost", "total", "value", "revenue", "quantity")
+    ):
+        roles.append("amount")
+    if any(token in key for token in ("description", "comment", "note", "title", "label")):
+        roles.append("description")
+    sensitive_tokens = {
+        "email",
+        "phone",
+        "address",
+        "birthdate",
+        "dateofbirth",
+        "ssn",
+        "taxid",
+        "iban",
+        "bankaccount",
+    }
+    if key in sensitive_tokens or any(key.endswith(token) for token in sensitive_tokens):
+        roles.append("sensitive")
+    return roles
+
+
 def _direct_transitions(df: pd.DataFrame, case_col: str, activity_col: str) -> pd.DataFrame:
     transitions = df[[case_col, activity_col, "_ts"]].copy()
     grouped = transitions.groupby(case_col, sort=False)
@@ -1003,6 +1136,21 @@ def _apply_case_filter_context(
     context: CaseFilterContext,
     suggested_filters: list[SuggestedCaseFilter] | None = None,
 ) -> pd.DataFrame:
+    if context.preset in (None, "all") and all(
+        value is None
+        for value in (
+            context.start_time,
+            context.end_time,
+            context.variant,
+            context.min_duration_seconds,
+            context.max_duration_seconds,
+            context.activity,
+            context.attribute_column,
+            context.attribute_value,
+        )
+    ):
+        return work
+
     case_col = mapping.case_id_column
     activity_col = mapping.activity_column
     summaries = _case_summaries(work, mapping)

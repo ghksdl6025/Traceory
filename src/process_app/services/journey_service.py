@@ -2,14 +2,18 @@ from datetime import UTC, datetime
 import hashlib
 from itertools import combinations
 from pathlib import Path
+import re
 from uuid import uuid4
 
 import pandas as pd
 
+from pi_schemas.data_relationship import RelationshipHypothesis
 from process_app.config import settings
 from process_app.schemas.api_journeys import (
     JourneyCreateRequest,
     JourneyFileSummary,
+    ProcessCandidate,
+    ProcessDataGap,
     ProcessDraftResponse,
     JourneyRecipe,
     JourneyRecipeCompatibility,
@@ -17,6 +21,9 @@ from process_app.schemas.api_journeys import (
     JourneyRecipeSource,
     JourneyRecipeStep,
     JourneyRecord,
+    KnowledgeGraphEdge,
+    KnowledgeGraphNode,
+    KnowledgeGraphResponse,
     RelationshipSuggestion,
     RelationshipSuggestionsResponse,
     JourneyStep,
@@ -28,6 +35,7 @@ from process_app.schemas.api_logs import LogProcessContext
 from process_app.services.log_service import LogService
 from process_app.storage.file_store import JsonFileStore
 from tools.event_log_io import read_event_log
+from tools.business_file_tools import validate_business_relationship
 
 
 _IDENTIFIER_HINTS = ("id", "number", "no", "code", "reference", "ref")
@@ -131,11 +139,14 @@ class JourneyService:
         for step in journey.confirmed_steps:
             index = source_index[step.source_log_id]
             required_columns[index].add(step.timestamp_column)
+            if step.activity_column:
+                required_columns[index].add(step.activity_column)
             recipe_steps.append(
                 JourneyRecipeStep(
                     source_index=index,
                     timestamp_column=step.timestamp_column,
                     activity_name=step.activity_name,
+                    activity_column=step.activity_column,
                     included=step.included,
                 )
             )
@@ -147,6 +158,10 @@ class JourneyService:
             recipe_id=uuid4().hex,
             name=" + ".join(names[:3]) + (" + more" if len(names) > 3 else ""),
             created_at=datetime.now(UTC),
+            anchor_source_index=source_index.get(
+                journey.anchor_log_id or journey.log_ids[0],
+                0,
+            ),
             sources=[
                 JourneyRecipeSource(
                     source_index=index,
@@ -190,11 +205,8 @@ class JourneyService:
             if relationship is None:
                 raise ValueError("Saved identifier values no longer overlap reliably.")
             relationships.append(relationship)
-        mapped_sources = _propagate_case_ids(
-            journey.log_ids[0],
-            sources,
-            relationships,
-        )
+        anchor_log_id = sources[source_map[recipe.anchor_source_index]][0].log_id
+        mapped_sources = _propagate_case_ids(anchor_log_id, sources, relationships)
         steps = [
             JourneyStep(
                 step_id=hashlib.sha256(
@@ -204,6 +216,7 @@ class JourneyService:
                 source_filename=sources[source_map[item.source_index]][0].original_filename,
                 timestamp_column=item.timestamp_column,
                 activity_name=item.activity_name,
+                activity_column=item.activity_column,
                 included=item.included,
             )
             for item in recipe.steps
@@ -216,6 +229,7 @@ class JourneyService:
                 "status": "steps_confirmed",
                 "confirmed_relationship": relationships[0],
                 "confirmed_relationships": relationships,
+                "anchor_log_id": anchor_log_id,
                 "confirmed_steps": steps,
                 "example_journey": preview.events,
                 "warnings_reviewed": False,
@@ -250,13 +264,30 @@ class JourneyService:
             for log in logs
             if log is not None
         ]
-        suggestions = [
+        candidates = [
             suggestion
             for (left_log, left), (right_log, right) in combinations(sources, 2)
             for suggestion in _relationship_suggestions(
-                left_log, left, right_log, right, limit=3
+                left_log,
+                left,
+                right_log,
+                right,
+                limit=3,
+                include_many_to_many=True,
             )
         ]
+        unsafe_suggestions = [
+            item for item in candidates if item.cardinality == "many_to_many"
+        ]
+        suggestions = [
+            item for item in candidates if item.cardinality != "many_to_many"
+        ]
+        known_ids = {item.suggestion_id for item in suggestions}
+        suggestions.extend(
+            item
+            for item in journey.assisted_relationships
+            if item.suggestion_id not in known_ids
+        )
         suggestions.sort(
             key=lambda item: (
                 min(item.left_match_rate, item.right_match_rate),
@@ -265,17 +296,104 @@ class JourneyService:
             reverse=True,
         )
         warnings = [] if suggestions else ["No reliable shared identifier was found."]
+        if not suggestions and any(log.header_detected is False for log, _ in sources):
+            warnings.append(
+                "Unnamed columns cannot be connected safely. Add clear column "
+                "labels to identify the shared business ID."
+            )
+        if unsafe_suggestions:
+            warnings.append(
+                f"{len(unsafe_suggestions)} possible connection(s) were not offered "
+                "because identifiers repeat in both files and could duplicate cases."
+            )
+        recommended_ids = _recommended_relationships(journey.log_ids, suggestions)
+        recommended = [
+            item for item in suggestions if item.suggestion_id in recommended_ids
+        ]
         return RelationshipSuggestionsResponse(
             journey_id=journey_id,
             files=[_file_summary(log, frame) for log, frame in sources],
             suggestions=suggestions,
-            recommended_suggestion_ids=_recommended_relationships(
-                journey.log_ids, suggestions
+            unsafe_suggestions=unsafe_suggestions,
+            recommended_suggestion_ids=recommended_ids,
+            recommended_anchor_log_id=_recommended_anchor_log_id(
+                journey,
+                sources,
+                recommended,
             ),
             warnings=warnings,
         )
 
-    def confirm(self, journey_id: str, suggestion_ids: list[str]) -> JourneyRecord:
+    def validate_relationship_hypotheses(
+        self,
+        journey_id: str,
+        hypotheses: list[RelationshipHypothesis],
+    ) -> list[RelationshipSuggestion]:
+        """Persist only AI hypotheses supported by actual source values."""
+        journey = self.get(journey_id)
+        if journey is None:
+            raise LookupError("Journey was not found.")
+        logs = {log_id: self.logs.get_log(log_id) for log_id in journey.log_ids}
+        validated: dict[str, RelationshipSuggestion] = {}
+        for hypothesis in hypotheses[:12]:
+            left_log = logs.get(hypothesis.left_log_id)
+            right_log = logs.get(hypothesis.right_log_id)
+            if left_log is None or right_log is None or left_log.log_id == right_log.log_id:
+                continue
+            try:
+                evidence = validate_business_relationship(
+                    left_log.stored_path,
+                    hypothesis.left_column,
+                    right_log.stored_path,
+                    hypothesis.right_column,
+                )
+            except (KeyError, OSError, ValueError):
+                continue
+            if not evidence["supported"]:
+                continue
+            suggestion_id = hashlib.sha256(
+                f"{left_log.log_id}:{hypothesis.left_column}:{right_log.log_id}:{hypothesis.right_column}".encode()
+            ).hexdigest()[:12]
+            validated[suggestion_id] = RelationshipSuggestion(
+                suggestion_id=suggestion_id,
+                left_log_id=left_log.log_id,
+                right_log_id=right_log.log_id,
+                left_filename=left_log.original_filename,
+                right_filename=right_log.original_filename,
+                left_column=hypothesis.left_column,
+                right_column=hypothesis.right_column,
+                left_row_count=evidence["left_row_count"],
+                right_row_count=evidence["right_row_count"],
+                matched_distinct_count=evidence["matched_distinct_count"],
+                left_match_rate=evidence["left_match_rate"],
+                right_match_rate=evidence["right_match_rate"],
+                unmatched_left_distinct_count=evidence["unmatched_left_distinct_count"],
+                unmatched_right_distinct_count=evidence["unmatched_right_distinct_count"],
+                duplicate_left_rows=evidence["duplicate_left_rows"],
+                duplicate_right_rows=evidence["duplicate_right_rows"],
+                cardinality=evidence["cardinality"],
+                sample_matches=evidence["sample_matches"],
+                unmatched_left_examples=[],
+                unmatched_right_examples=[],
+                rationale=[
+                    hypothesis.rationale or "AI proposed this relationship for validation.",
+                    evidence["reason"],
+                ],
+            )
+        combined = {item.suggestion_id: item for item in journey.assisted_relationships}
+        combined.update(validated)
+        updated = journey.model_copy(update={"assisted_relationships": list(combined.values())})
+        self.store.set(journey_id, updated.model_dump(mode="json"))
+        return list(validated.values())
+
+    def confirm(
+        self,
+        journey_id: str,
+        suggestion_ids: list[str],
+        *,
+        rejected_suggestion_ids: list[str] | None = None,
+        anchor_log_id: str | None = None,
+    ) -> JourneyRecord:
         journey = self.get(journey_id)
         if journey is None:
             raise LookupError("Journey was not found.")
@@ -283,16 +401,43 @@ class JourneyService:
             item.suggestion_id: item
             for item in self.suggest_relationships(journey_id).suggestions
         }
-        selected = [available[item] for item in dict.fromkeys(suggestion_ids) if item in available]
-        if len(selected) != len(set(suggestion_ids)) or not selected:
+        selected_ids = list(dict.fromkeys(suggestion_ids))
+        rejected_ids = list(dict.fromkeys(rejected_suggestion_ids or []))
+        if set(selected_ids) & set(rejected_ids):
+            raise ValueError("A connection cannot be both used and rejected.")
+        if any(item not in available for item in selected_ids + rejected_ids):
             raise ValueError("Relationship suggestion is no longer available.")
+        selected = [available[item] for item in selected_ids]
+        rejected = [available[item] for item in rejected_ids]
+        if not selected:
+            raise ValueError("Relationship suggestion is no longer available.")
+        selected_pairs = [
+            frozenset((item.left_log_id, item.right_log_id)) for item in selected
+        ]
+        if len(selected_pairs) != len(set(selected_pairs)):
+            raise ValueError("Choose only one connection between the same two files.")
         if not _all_files_connected(journey.log_ids, selected):
             raise ValueError("Connect every file to the first file before continuing.")
+        sources = self._source_files(journey)
+        anchor_log_id = anchor_log_id or _recommended_anchor_log_id(
+            journey,
+            sources,
+            selected,
+        )
+        if anchor_log_id not in journey.log_ids:
+            raise ValueError("Choose a main file from this journey.")
+        if not any(
+            anchor_log_id in (item.left_log_id, item.right_log_id)
+            for item in selected
+        ):
+            raise ValueError("The main file must use one of the confirmed connections.")
         updated = journey.model_copy(
             update={
                 "status": "relationship_confirmed",
                 "confirmed_relationship": selected[0],
                 "confirmed_relationships": selected,
+                "rejected_relationships": rejected,
+                "anchor_log_id": anchor_log_id,
             }
         )
         return self._save_update(journey, updated)
@@ -302,46 +447,117 @@ class JourneyService:
         if journey is None:
             raise LookupError("Journey was not found.")
         relationship_response = self.suggest_relationships(journey_id)
-        recommended = {
-            item.suggestion_id: item
-            for item in relationship_response.suggestions
-        }
-        relationships = [
-            recommended[item]
-            for item in relationship_response.recommended_suggestion_ids
-            if item in recommended
-        ]
-        if len(relationships) != len(journey.log_ids) - 1:
+        sources = self._source_files(journey)
+        candidates = _process_candidates(
+            journey,
+            sources,
+            relationship_response.suggestions,
+        )
+        selected = candidates[0]
+        if selected.status != "ready":
             return ProcessDraftResponse(
                 journey_id=journey_id,
-                title="Your process needs one quick check",
-                summary="Traceory could not safely tell how every file belongs in the same process.",
-                warnings=[
-                    "You can continue with the files that match, or review the file matching in advanced settings."
-                ],
-                clarification_question="Do these files describe the same work items?",
+                title=selected.title,
+                summary=selected.summary,
+                stages=selected.stages,
+                warnings=[gap.message for gap in selected.gaps],
+                clarification_question=selected.gaps[0].message if selected.gaps else None,
                 advanced_relationships=relationship_response.suggestions,
+                candidates=candidates,
+                selected_candidate_id=selected.candidate_id,
             )
 
-        sources = self._source_files(journey)
-        mapped_sources = _propagate_case_ids(
-            journey.log_ids[0], sources, relationships
-        )
+        excluded_count = len(journey.log_ids) - len(selected.source_log_ids)
+        warnings = _plain_relationship_warnings(selected.relationships)
+        if excluded_count:
+            warnings.append(
+                f"{excluded_count} file(s) are not part of this process candidate."
+            )
         return ProcessDraftResponse(
             journey_id=journey_id,
-            title="Your estimated process",
-            summary=(
-                f"Traceory found {len(_suggest_steps(mapped_sources))} dated steps across "
-                f"{len(sources)} files. Please check whether this looks right."
-            ),
-            stages=_suggest_steps(mapped_sources),
-            warnings=_plain_relationship_warnings(relationships),
-            advanced_relationships=relationships,
+            title=selected.title,
+            summary=selected.summary,
+            stages=selected.stages,
+            warnings=warnings,
+            advanced_relationships=relationship_response.suggestions,
+            candidates=candidates,
+            selected_candidate_id=selected.candidate_id,
+        )
+
+    def knowledge_graph(self, journey_id: str) -> KnowledgeGraphResponse:
+        draft = self.process_draft(journey_id)
+        nodes: dict[str, KnowledgeGraphNode] = {}
+        edges: dict[str, KnowledgeGraphEdge] = {}
+        for candidate in draft.candidates:
+            process_id = f"process:{candidate.candidate_id}"
+            nodes[process_id] = KnowledgeGraphNode(
+                node_id=process_id,
+                label=candidate.title,
+                kind="process",
+                status=candidate.status,
+                evidence_score=candidate.completeness_score,
+            )
+            for log_id, filename in zip(
+                candidate.source_log_ids,
+                candidate.source_filenames,
+                strict=True,
+            ):
+                file_id = f"file:{log_id}"
+                nodes[file_id] = KnowledgeGraphNode(
+                    node_id=file_id,
+                    label=filename,
+                    kind="file",
+                    status="validated",
+                )
+                edge_id = f"support:{candidate.candidate_id}:{log_id}"
+                edges[edge_id] = KnowledgeGraphEdge(
+                    edge_id=edge_id,
+                    source=process_id,
+                    target=file_id,
+                    kind="supported_by",
+                    label="supports",
+                )
+            for relationship in candidate.relationships:
+                edge_id = f"relationship:{relationship.suggestion_id}"
+                edges[edge_id] = KnowledgeGraphEdge(
+                    edge_id=edge_id,
+                    source=f"file:{relationship.left_log_id}",
+                    target=f"file:{relationship.right_log_id}",
+                    kind="validated_relationship",
+                    label=f"{relationship.left_column} = {relationship.right_column}",
+                )
+            for index, gap in enumerate(candidate.gaps):
+                gap_id = f"gap:{candidate.candidate_id}:{index}"
+                nodes[gap_id] = KnowledgeGraphNode(
+                    node_id=gap_id,
+                    label=gap.message,
+                    kind="missing_data",
+                    status="needs_data",
+                )
+                edges[gap_id] = KnowledgeGraphEdge(
+                    edge_id=gap_id,
+                    source=process_id,
+                    target=gap_id,
+                    kind="missing",
+                    label="needs",
+                )
+        return KnowledgeGraphResponse(
+            journey_id=journey_id,
+            nodes=list(nodes.values()),
+            edges=list(edges.values()),
+            selected_candidate_id=draft.selected_candidate_id,
         )
 
     def suggest_steps(self, journey_id: str) -> JourneyStepPreviewResponse:
-        journey, _, sources = self._mapped_sources(journey_id)
-        steps = _suggest_steps(sources)
+        journey, relationships, sources = self._mapped_sources(journey_id)
+        steps = _suggest_steps(
+            _event_sources(
+                journey.anchor_log_id
+                or _recommended_anchor_log_id(journey, sources, relationships),
+                sources,
+                relationships,
+            )
+        )
         return self.preview_steps(journey.journey_id, steps)
 
     def preview_steps(
@@ -384,42 +600,59 @@ class JourneyService:
         if journey.generated_log_id and self.logs.get_log(journey.generated_log_id):
             return journey
 
-        rows: list[dict] = []
+        anchor_log_id = journey.anchor_log_id or journey.log_ids[0]
+        event_frames: list[pd.DataFrame] = []
         source_by_id = {log.log_id: (log, frame) for log, frame in sources}
-        for step in journey.confirmed_steps:
+        for step_order, step in enumerate(journey.confirmed_steps):
             if not step.included or step.source_log_id not in source_by_id:
                 continue
             log, frame = source_by_id[step.source_log_id]
             if step.timestamp_column not in frame.columns:
                 continue
-            for row_index, row in frame.iterrows():
-                timestamp = pd.to_datetime(row[step.timestamp_column], errors="coerce")
-                case_id = str(row["__case_id__"]).strip()
-                if pd.isna(timestamp) or not case_id or case_id == "nan":
-                    continue
-                rows.append(
+            timestamps = pd.to_datetime(frame[step.timestamp_column], errors="coerce")
+            case_ids = frame["__case_id__"].astype("string").str.strip()
+            valid = timestamps.notna() & case_ids.notna() & case_ids.ne("") & case_ids.ne("nan")
+            if not valid.any():
+                continue
+            selected = frame.loc[valid]
+            activities = pd.Series(step.activity_name, index=selected.index, dtype="string")
+            if step.activity_column and step.activity_column in selected.columns:
+                values = selected[step.activity_column].astype("string").str.strip()
+                present = values.notna() & values.ne("")
+                base, separator, lifecycle = step.activity_name.partition(":")
+                display = values.str.replace(r"\.0$", "", regex=True)
+                activities.loc[present] = base + " " + display.loc[present] + separator + lifecycle
+            source_rows = [
+                int(index) + 2 if isinstance(index, int) else str(index)
+                for index in selected.index
+            ]
+            event_frames.append(
+                pd.DataFrame(
                     {
-                        "case_id": case_id,
-                        "activity": step.activity_name,
-                        "timestamp": timestamp.isoformat(),
+                        "case_id": case_ids.loc[valid].astype(str).tolist(),
+                        "activity": activities.astype(str).tolist(),
+                        "timestamp": [value.isoformat() for value in timestamps.loc[valid]],
                         "source_file": log.original_filename,
                         "source_log_id": log.log_id,
-                        "source_row_number": int(row_index) + 2 if isinstance(row_index, int) else str(row_index),
+                        "source_row_number": source_rows,
                         "source_column": step.timestamp_column,
-                        "relationship_status": "anchor" if log.log_id == journey.log_ids[0] else "matched",
+                        "relationship_status": "anchor" if log.log_id == anchor_log_id else "matched",
                         "transformation_type": "confirmed_journey_step",
+                        "_step_order": step_order,
+                        "_source_order": range(len(selected)),
                     }
                 )
-        if not rows:
+            )
+        if not event_frames:
             raise ValueError("The confirmed steps did not produce any events.")
 
-        event_frame = pd.DataFrame(rows).sort_values(
-            ["case_id", "timestamp", "activity"],
+        event_frame = pd.concat(event_frames, ignore_index=True).sort_values(
+            ["case_id", "timestamp", "_step_order", "_source_order"],
             kind="stable",
-        )
+        ).drop(columns=["_step_order", "_source_order"])
         finding = _first_finding(event_frame)
         generated = self.logs.save_generated_event_log(
-            source_log_id=journey.log_ids[0],
+            source_log_id=anchor_log_id,
             filename=f"journey_{journey_id[:8]}.csv",
             content=event_frame.to_csv(index=False).encode("utf-8"),
             transformation_type="journey_event_log",
@@ -488,7 +721,10 @@ class JourneyService:
             if log is not None
         ]
         return journey, relationships, _propagate_case_ids(
-            journey.log_ids[0], sources, relationships
+            journey.anchor_log_id
+            or _recommended_anchor_log_id(journey, sources, relationships),
+            sources,
+            relationships,
         )
 
 
@@ -530,7 +766,7 @@ def _preview_steps(
             events.append(
                 JourneyStepEvent(
                     step_id=step.step_id,
-                    activity_name=step.activity_name,
+                    activity_name=_row_activity_name(step, row),
                     timestamp=timestamp.isoformat(),
                     source_filename=step.source_filename,
                     source_row_number=row_number,
@@ -550,14 +786,23 @@ def _preview_steps(
 def _suggest_steps(sources) -> list[JourneyStep]:
     steps: list[JourneyStep] = []
     for log, frame in sources:
-        for column in _timestamp_columns(frame):
+        activity_column = _suggest_activity_column(frame)
+        case_sizes = frame["__case_id__"].value_counts() if "__case_id__" in frame else pd.Series(dtype=int)
+        if case_sizes.empty or case_sizes.gt(1).mean() < 0.25:
+            activity_column = None
+        for column in _event_timestamp_columns(frame):
             steps.append(
                 JourneyStep(
                     step_id=hashlib.sha256(f"{log.log_id}:{column}".encode()).hexdigest()[:12],
                     source_log_id=log.log_id,
                     source_filename=log.original_filename,
                     timestamp_column=column,
-                    activity_name=_contextual_activity_name(log.original_filename, column),
+                    activity_name=(
+                        _dynamic_activity_name(activity_column, column)
+                        if activity_column
+                        else _contextual_activity_name(log.original_filename, column)
+                    ),
+                    activity_column=activity_column,
                 )
             )
     shared_case_ids = _shared_case_ids(sources)
@@ -571,6 +816,88 @@ def _contextual_activity_name(filename: str, column: str) -> str:
         return activity
     source = Path(filename).stem.replace("_", " ").replace("-", " ").strip()
     return f"{source.title()}: {activity}"
+
+
+def _event_sources(anchor_log_id, sources, relationships):
+    anchor_relationships = [
+        item
+        for item in relationships
+        if anchor_log_id in (item.left_log_id, item.right_log_id)
+    ]
+    if not anchor_relationships:
+        return [item for item in sources if item[0].log_id == anchor_log_id]
+    primary = max(anchor_relationships, key=lambda item: item.matched_distinct_count)
+    anchor_column = (
+        primary.left_column
+        if primary.left_log_id == anchor_log_id
+        else primary.right_column
+    )
+    case_subject = set(_name_words(anchor_column)) - set(_IDENTIFIER_HINTS)
+    event_ids = {anchor_log_id}
+    changed = True
+    while changed:
+        changed = False
+        for item in relationships:
+            left_subject = set(_name_words(item.left_column)) - set(_IDENTIFIER_HINTS)
+            right_subject = set(_name_words(item.right_column)) - set(_IDENTIFIER_HINTS)
+            if not case_subject.intersection(left_subject, right_subject):
+                continue
+            if item.left_log_id in event_ids or item.right_log_id in event_ids:
+                before = len(event_ids)
+                event_ids.update((item.left_log_id, item.right_log_id))
+                changed = changed or len(event_ids) > before
+    return [item for item in sources if item[0].log_id in event_ids]
+
+
+def _event_timestamp_columns(frame: pd.DataFrame) -> list[str]:
+    ignored = {"scheduled", "planned", "due", "modified"}
+    return [
+        column
+        for column in _timestamp_columns(frame)
+        if not ignored.intersection(_name_words(column))
+    ]
+
+
+def _suggest_activity_column(frame: pd.DataFrame) -> str | None:
+    hints = {"activity", "operation", "stage", "step", "status", "task", "event"}
+    candidates: list[tuple[int, int, str]] = []
+    for column in frame.columns:
+        words = set(_name_words(str(column)))
+        series = frame[column].dropna()
+        distinct = series.nunique()
+        if not words.intersection(hints) or distinct < 2 or distinct > 100:
+            continue
+        candidates.append((len(words.intersection(hints)), -distinct, str(column)))
+    return max(candidates, default=(0, 0, ""))[-1] or None
+
+
+def _dynamic_activity_name(activity_column: str, timestamp_column: str) -> str:
+    base_words = [
+        word
+        for word in _name_words(activity_column)
+        if word not in {"sequence", "code", "id", "number", "no"}
+    ]
+    base = " ".join(base_words).title() or "Activity"
+    timestamp_words = set(_name_words(timestamp_column))
+    lifecycle = (
+        "started"
+        if "start" in timestamp_words
+        else "completed"
+        if timestamp_words.intersection({"end", "complete", "completed"})
+        else _activity_name(timestamp_column)
+    )
+    return f"{base}: {lifecycle}"
+
+
+def _row_activity_name(step: JourneyStep, row: pd.Series) -> str:
+    if not step.activity_column or step.activity_column not in row:
+        return step.activity_name
+    value = row[step.activity_column]
+    if pd.isna(value) or not str(value).strip():
+        return step.activity_name
+    base, separator, lifecycle = step.activity_name.partition(":")
+    display = str(value).strip().removesuffix(".0")
+    return f"{base} {display}{separator}{lifecycle}"
 
 
 def _plain_relationship_warnings(
@@ -591,6 +918,175 @@ def _plain_relationship_warnings(
                 f"{relationship.left_filename}. They remain available for review."
             )
     return warnings
+
+
+def _process_candidates(
+    journey: JourneyRecord,
+    sources,
+    suggestions: list[RelationshipSuggestion],
+) -> list[ProcessCandidate]:
+    source_by_id = {log.log_id: (log, frame) for log, frame in sources}
+    candidates: list[ProcessCandidate] = []
+    for component in _relationship_components(journey.log_ids, suggestions):
+        component_suggestions = [
+            suggestion
+            for suggestion in suggestions
+            if suggestion.left_log_id in component
+            and suggestion.right_log_id in component
+        ]
+        selected_ids = set(
+            _recommended_relationships(component, component_suggestions)
+        )
+        relationships = [
+            suggestion
+            for suggestion in component_suggestions
+            if suggestion.suggestion_id in selected_ids
+        ]
+        component_sources = [source_by_id[log_id] for log_id in component]
+        connected = len(component) > 1 and len(relationships) == len(component) - 1
+        if connected:
+            anchor_log_id = _recommended_anchor_log_id(
+                journey,
+                component_sources,
+                relationships,
+            )
+            mapped_sources = _propagate_case_ids(
+                anchor_log_id,
+                component_sources,
+                relationships,
+            )
+        else:
+            mapped_sources = []
+            for log, frame in component_sources:
+                prepared = frame.copy()
+                prepared["__case_id__"] = pd.NA
+                mapped_sources.append((log, prepared))
+
+        event_sources = (
+            _event_sources(anchor_log_id, mapped_sources, relationships)
+            if connected
+            else mapped_sources
+        )
+        stages = _suggest_steps(event_sources)
+        preview = _preview_steps(journey.journey_id, stages, mapped_sources)
+        filenames = [log.original_filename for log, _ in component_sources]
+        gaps: list[ProcessDataGap] = []
+        if not connected:
+            unnamed = any(log.header_detected is False for log, _ in component_sources)
+            gaps.append(
+                ProcessDataGap(
+                    code="missing_identifier",
+                    message=(
+                        "These files have no column labels. Add clear labels for "
+                        "the shared business ID before Traceory connects them."
+                        if unnamed
+                        else
+                        "Traceory could not find a shared identifier that safely "
+                        "connects these files."
+                    ),
+                    source_filenames=filenames,
+                )
+            )
+        if len(stages) < 2:
+            gaps.append(
+                ProcessDataGap(
+                    code="missing_dates",
+                    message=(
+                        "Add at least two usable date columns to show how this "
+                        "work changes over time."
+                    ),
+                    source_filenames=filenames,
+                )
+            )
+        if connected and len(stages) >= 2 and len(preview.events) < 2:
+            gaps.append(
+                ProcessDataGap(
+                    code="missing_history",
+                    message=(
+                        "The identifiers connect, but no dated history could be "
+                        "matched for the same business item."
+                    ),
+                    source_filenames=filenames,
+                )
+            )
+
+        date_score = 40 if len(stages) >= 2 else 20 if stages else 0
+        completeness_score = (
+            (40 if connected else 0)
+            + date_score
+            + (20 if len(preview.events) >= 2 else 0)
+        )
+        title = (
+            f"{_file_summary(*source_by_id[anchor_log_id]).likely_role} process"
+            if connected and any(step.activity_column for step in stages)
+            else f"{stages[0].activity_name} to {stages[-1].activity_name}"
+            if len(stages) >= 2
+            else (
+                f"{stages[0].activity_name} process"
+                if stages
+                else f"{_file_summary(*component_sources[0]).likely_role} process"
+            )
+        )
+        candidates.append(
+            ProcessCandidate(
+                candidate_id=hashlib.sha256(
+                    ":".join(sorted(component)).encode()
+                ).hexdigest()[:12],
+                title=title,
+                summary=(
+                    f"{len(component)} files support {len(stages)} dated steps "
+                    f"linked by {len(relationships)} identifier connections."
+                    if not gaps
+                    else (
+                        f"{len(component)} file(s) contain partial process evidence, "
+                        "but more data is needed before Traceory can build it safely."
+                    )
+                ),
+                source_log_ids=component,
+                source_filenames=filenames,
+                relationships=relationships,
+                stages=stages,
+                completeness_score=completeness_score,
+                status="ready" if not gaps else "needs_data",
+                gaps=gaps,
+            )
+        )
+    return sorted(
+        candidates,
+        key=lambda item: (
+            item.status != "ready",
+            -item.completeness_score,
+            -len(item.source_log_ids),
+            item.title.casefold(),
+        ),
+    )[:5]
+
+
+def _relationship_components(
+    log_ids: list[str],
+    suggestions: list[RelationshipSuggestion],
+) -> list[list[str]]:
+    adjacent = {log_id: set() for log_id in log_ids}
+    for suggestion in suggestions:
+        adjacent[suggestion.left_log_id].add(suggestion.right_log_id)
+        adjacent[suggestion.right_log_id].add(suggestion.left_log_id)
+
+    components: list[list[str]] = []
+    seen: set[str] = set()
+    for log_id in log_ids:
+        if log_id in seen:
+            continue
+        pending = [log_id]
+        component: set[str] = set()
+        while pending:
+            current = pending.pop()
+            if current in component:
+                continue
+            component.add(current)
+            pending.extend(adjacent[current] - component)
+        seen.update(component)
+        components.append([item for item in log_ids if item in component])
+    return components
 
 
 def _match_recipe_sources(recipe: JourneyRecipe, sources):
@@ -672,7 +1168,7 @@ def _file_summary(log, frame: pd.DataFrame) -> JourneyFileSummary:
     stem = Path(log.original_filename).stem
     words = [
         word
-        for word in stem.replace("-", "_").split("_")
+        for word in _name_words(stem)
         if word and not word.isdigit()
     ]
     return JourneyFileSummary(
@@ -738,6 +1234,42 @@ def _all_files_connected(
     return set(log_ids) <= connected
 
 
+def _recommended_anchor_log_id(journey, sources, relationships) -> str:
+    if journey.anchor_log_id in {log.log_id for log, _ in sources}:
+        return journey.anchor_log_id
+
+    frames = {log.log_id: frame for log, frame in sources}
+    filenames = {log.log_id: log.original_filename for log, _ in sources}
+    source_order = {log_id: index for index, log_id in enumerate(journey.log_ids)}
+    case_words = {
+        word
+        for word in journey.case_label.casefold().replace("_", " ").replace("-", " ").split()
+        if len(word) > 1
+    }
+    candidates: list[tuple[tuple, str]] = []
+    for relationship in relationships:
+        for log_id, column in (
+            (relationship.left_log_id, relationship.left_column),
+            (relationship.right_log_id, relationship.right_column),
+        ):
+            frame = frames[log_id]
+            values = frame[column].dropna().astype(str).str.strip().replace("", pd.NA).dropna()
+            text = f"{filenames[log_id]} {column}".casefold().replace("_", " ").replace("-", " ")
+            candidates.append(
+                (
+                    (
+                        sum(word in text.split() for word in case_words),
+                        _identifier_name_score(column),
+                        values.nunique() / max(len(values), 1),
+                        values.nunique(),
+                        -source_order[log_id],
+                    ),
+                    log_id,
+                )
+            )
+    return max(candidates)[1] if candidates else journey.log_ids[0]
+
+
 def _propagate_case_ids(anchor_log_id, sources, relationships):
     frames = {log.log_id: frame.copy() for log, frame in sources}
     anchor_relationship = next(
@@ -794,6 +1326,7 @@ def _relationship_suggestions(
     right: pd.DataFrame,
     *,
     limit: int = 5,
+    include_many_to_many: bool = False,
 ):
     candidates: list[
         tuple[tuple[int, float, int, str, str], RelationshipSuggestion]
@@ -801,6 +1334,8 @@ def _relationship_suggestions(
     for left_column in _identifier_columns(left):
         left_values = _value_index(left[left_column])
         for right_column in _identifier_columns(right):
+            if not _identifier_names_match(left_column, right_column):
+                continue
             right_values = _value_index(right[right_column])
             shared = set(left_values) & set(right_values)
             if len(shared) < 2:
@@ -813,7 +1348,7 @@ def _relationship_suggestions(
             left_duplicates = sum(max(0, len(rows) - 1) for rows in left_values.values())
             right_duplicates = sum(max(0, len(rows) - 1) for rows in right_values.values())
             cardinality = _cardinality(left_values, right_values, shared)
-            if cardinality == "many_to_many":
+            if cardinality == "many_to_many" and not include_many_to_many:
                 continue
             suggestion = RelationshipSuggestion(
                 suggestion_id=hashlib.sha256(
@@ -856,40 +1391,59 @@ def _relationship_suggestions(
                 str(right_column),
             )
             candidates.append((score, suggestion))
-    return [
-        item
-        for _, item in sorted(candidates, key=lambda pair: pair[0], reverse=True)[:limit]
+    ranked = [
+        item for _, item in sorted(candidates, key=lambda pair: pair[0], reverse=True)
     ]
+    safe = [item for item in ranked if item.cardinality != "many_to_many"][:limit]
+    unsafe = [item for item in ranked if item.cardinality == "many_to_many"][:limit]
+    return safe + unsafe if include_many_to_many else safe
 
 
 def _identifier_columns(frame: pd.DataFrame) -> list[str]:
     columns: list[str] = []
     for column in frame.columns:
         series = frame[column].dropna()
+        name = str(column)
+        generated_name = re.fullmatch(r"column\s+\d+", name.casefold().strip())
         if (
             series.empty
-            or _is_non_identifier_column(str(column))
+            or generated_name
+            or _is_non_identifier_column(name)
             or pd.api.types.is_datetime64_any_dtype(series)
             or (
                 pd.api.types.is_numeric_dtype(series)
-                and _identifier_name_score(str(column)) == 0
+                and _identifier_name_score(name) == 0
             )
         ):
             continue
         distinct = series.astype(str).str.strip().replace("", pd.NA).dropna().nunique()
-        if distinct >= 2 and distinct / len(series) >= 0.5:
-            columns.append(str(column))
+        if distinct >= 2 and (
+            _identifier_name_score(name) > 0 or distinct / len(series) >= 0.5
+        ):
+            columns.append(name)
     return columns
 
 
 def _identifier_name_score(column: str) -> int:
-    name = column.casefold().replace("_", " ").replace("-", " ")
-    return sum(hint in name.split() for hint in _IDENTIFIER_HINTS)
+    return sum(hint in _name_words(column) for hint in _IDENTIFIER_HINTS)
 
 
 def _is_non_identifier_column(column: str) -> bool:
-    name = column.casefold().replace("_", " ").replace("-", " ")
-    return any(hint in name.split() for hint in _NON_IDENTIFIER_HINTS)
+    return any(hint in _name_words(column) for hint in _NON_IDENTIFIER_HINTS)
+
+
+def _name_words(value: str) -> list[str]:
+    spaced = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", value)
+    return spaced.casefold().replace("_", " ").replace("-", " ").split()
+
+
+def _identifier_names_match(left: str, right: str) -> bool:
+    left_words = _name_words(left)
+    right_words = _name_words(right)
+    if left_words == right_words:
+        return True
+    generic = set(_IDENTIFIER_HINTS)
+    return bool((set(left_words) - generic) & (set(right_words) - generic))
 
 
 def _value_index(series: pd.Series) -> dict[str, list[str]]:
@@ -923,9 +1477,10 @@ def _timestamp_columns(frame: pd.DataFrame) -> list[str]:
         series = frame[column].dropna()
         if series.empty:
             continue
+        column_name = str(column).casefold().replace("_", " ").replace("-", " ")
         if not (
             pd.api.types.is_datetime64_any_dtype(series)
-            or any(word in str(column).casefold() for word in ("date", "time", " at"))
+            or any(word in column_name for word in ("date", "time", " at"))
         ):
             continue
         parsed = pd.to_datetime(series, errors="coerce")

@@ -7,6 +7,10 @@ from typing import Any
 from mcp.server.fastmcp import FastMCP
 
 from tools.documentation_tools import retrieve_process_policy_core
+from tools.business_file_tools import (
+    profile_business_file as profile_business_file_core,
+    validate_business_relationship as validate_business_relationship_core,
+)
 
 from orchestration.action_approval import (
     create_approval_request_from_parts,
@@ -72,6 +76,30 @@ def clear_process_analysis_tool_call_records() -> None:
     PROCESS_ANALYSIS_TOOL_CALL_RECORDS.clear()
 
 mcp = FastMCP("Process Mining MCP Server", json_response=True)
+
+
+@mcp.tool()
+def profile_business_file(file_path: str) -> dict[str, Any]:
+    """Return read-only structural metadata for one local CSV or XLSX file."""
+    return {"result": profile_business_file_core(file_path)}
+
+
+@mcp.tool()
+def validate_business_relationship(
+    left_file_path: str,
+    left_column: str,
+    right_file_path: str,
+    right_column: str,
+) -> dict[str, Any]:
+    """Check an AI-proposed file relationship against actual source values."""
+    return {
+        "result": validate_business_relationship_core(
+            left_file_path,
+            left_column,
+            right_file_path,
+            right_column,
+        )
+    }
 
 @mcp.tool()
 def find_transitions(keyword: str, event_log_path: str | None = None) -> dict[str, Any]:

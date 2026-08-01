@@ -117,6 +117,8 @@ def test_process_story_validates_machine_resolvable_findings_and_defaults():
     serialized = story.model_dump(mode="json")
 
     assert serialized["schema_version"] == "1.0"
+    assert serialized["primary_path_stage_ids"] == []
+    assert serialized["branch_stage_ids"] == []
     assert serialized["suggested_questions"] == []
     assert serialized["limitations"] == []
     assert [finding["finding_type"] for finding in serialized["findings"]] == [

@@ -30,14 +30,6 @@ class CustomFunctionGenerationRequest(BaseModel):
     output_schema: dict[str, Any]
 
 
-class CustomFunctionGenerationApproval(BaseModel):
-    proposal_id: str
-    approved_by_user: bool = False
-    approved_at: datetime | None = None
-    decision: str = "skip"
-    reason: str | None = None
-
-
 class GeneratedCustomFunctionTest(BaseModel):
     name: str
     test_code: str

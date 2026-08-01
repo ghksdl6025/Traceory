@@ -9,7 +9,7 @@ from agents import function_tool
 from tools.event_log_io import read_event_log
 from tools.process_mining_core import ordered_events, variant_counts
 
-LOG_PATH = "data/sample_log2.csv"
+DEFAULT_EVENT_LOG_PATH = Path("data/sample_log2.csv")
 CASE_ID_CANDIDATES = ["case_id", "case:concept:name", "Case ID", "case", "id", "ID"]
 ACTIVITY_CANDIDATES = ["activity", "activity_name", "concept:name", "Activity", "task"]
 TIMESTAMP_CANDIDATES = ["timestamp", "time:timestamp", "Timestamp", "Complete Timestamp", "completeTime"]
@@ -20,7 +20,8 @@ TIMESTAMP_CANDIDATES = ["timestamp", "time:timestamp", "Timestamp", "Complete Ti
 
 def load_log(event_log_path: str | Path | None = None) -> pd.DataFrame:
     """Load an event log and normalize required process-mining columns."""
-    df = read_event_log(event_log_path or LOG_PATH)
+    path = DEFAULT_EVENT_LOG_PATH if event_log_path is None else event_log_path
+    df = read_event_log(path)
     case_col = _find_column(df, CASE_ID_CANDIDATES)
     activity_col = _find_column(df, ACTIVITY_CANDIDATES)
     timestamp_col = _find_column(df, TIMESTAMP_CANDIDATES)
@@ -140,28 +141,32 @@ def detect_rework_loops_core(
     variants = variant_counts(df)
     df = ordered_events(df)
     rows = []
+    sequences = df.groupby("case_id", sort=False)["activity"].agg(tuple)
+    repeated_counts = (
+        df.groupby(["case_id", "activity"], sort=False)
+        .size()
+        .loc[lambda values: values > 1]
+    )
 
-    for case_id, case_df in df.groupby("case_id"):
-        activities = case_df["activity"].tolist()
+    for case_id, counts in repeated_counts.groupby(level=0, sort=False):
+        activities = list(sequences.loc[case_id])
         repeated = [
             {"activity": activity, "count": int(count)}
-            for activity, count in case_df["activity"].value_counts().items()
-            if count > 1
+            for (_, activity), count in counts.items()
         ]
-        if repeated:
-            rows.append(
-                {
-                    "algorithm": "variant_repetition_heuristic",
-                    "basis": "direct_variant_statistics",
-                    "case_id": str(case_id),
-                    "variant": " -> ".join(activities),
-                    "variant_case_count": int(variants.get(tuple(activities), 1)),
-                    "repeated_activities": repeated,
-                    "two_step_loops": _two_step_loops(activities),
-                    "repeat_count": int(sum(item["count"] - 1 for item in repeated)),
-                    "activity_sequence": activities,
-                }
-            )
+        rows.append(
+            {
+                "algorithm": "variant_repetition_heuristic",
+                "basis": "direct_variant_statistics",
+                "case_id": str(case_id),
+                "variant": " -> ".join(activities),
+                "variant_case_count": int(variants.get(tuple(activities), 1)),
+                "repeated_activities": repeated,
+                "two_step_loops": _two_step_loops(activities),
+                "repeat_count": int(sum(item["count"] - 1 for item in repeated)),
+                "activity_sequence": activities,
+            }
+        )
 
     return sorted(rows, key=lambda row: (-row["repeat_count"], row["case_id"]))
 

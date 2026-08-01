@@ -75,6 +75,27 @@ class DomainKpi(BaseModel):
     source: str = "backend"
 
 
+class SourceFieldProfile(BaseModel):
+    name: str
+    data_type: Literal["empty", "boolean", "number", "datetime", "text"]
+    roles: list[
+        Literal["identifier", "date", "status", "amount", "description", "sensitive"]
+    ] = Field(default_factory=list)
+    non_null_count: int
+    null_rate: float
+    unique_count: int
+    unique_ratio: float
+    examples: list[str] = Field(default_factory=list)
+    date_range: dict[str, str | None] = Field(default_factory=dict)
+
+
+class SourceProfile(BaseModel):
+    fields: list[SourceFieldProfile] = Field(default_factory=list)
+    flags: list[Literal["empty", "reference_only", "sensitive"]] = Field(
+        default_factory=list
+    )
+
+
 class LogProfileResponse(BaseModel):
     log_id: str
     detected_format: str
@@ -97,3 +118,4 @@ class LogProfileResponse(BaseModel):
     median_case_duration_seconds: float | None = None
     simple_bottleneck_candidates: list[dict[str, Any]] = Field(default_factory=list)
     domain_kpis: list[DomainKpi] = Field(default_factory=list)
+    source_profile: SourceProfile

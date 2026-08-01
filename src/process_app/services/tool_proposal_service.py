@@ -32,7 +32,7 @@ class ToolProposalService:
                     decision=ProposalReviewDecision.APPROVE,
                     comment=request.comment or "Approved in app API.",
                 )
-                # TODO: APP-5 can call the approved custom-function lifecycle here.
+                # Approval records intent only; generation remains a separate guarded lifecycle.
                 response = _proposal_response(
                     proposal_id,
                     status="approved_pending_implementation",

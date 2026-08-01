@@ -118,9 +118,6 @@ class RuntimeEventLogger:
         self.events.append(event)
         return event
 
-    def to_dicts(self) -> list[dict[str, Any]]:
-        return [event.model_dump(mode="json") for event in self.events]
-
     def write_jsonl(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("w", encoding="utf-8") as f:

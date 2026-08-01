@@ -17,7 +17,7 @@ from process_app.schemas.api_log_profile import (
 from process_app.schemas.api_logs import LogProcessContext, LogUploadResponse
 from process_app.storage.file_store import JsonFileStore
 from process_app.storage.paths import ensure_app_dirs
-from tools.event_log_io import read_event_log
+from tools.event_log_io import detect_delimited_text_format, read_event_log
 
 
 class LogUploadError(ValueError):
@@ -67,6 +67,7 @@ class LogService:
                 payload for payload in existing.values()
                 if payload.get("original_filename") == filename
                 and payload.get("content_hash") == content_hash
+                and Path(payload.get("stored_path", "")).is_file()
             ),
             None,
         )
@@ -226,20 +227,30 @@ def _detect_metadata(path: Path) -> dict:
         )
 
     try:
-        with path.open(newline="", encoding="utf-8-sig") as handle:
-            reader = csv.reader(handle)
-            columns = next(reader, [])
-            row_count = 0
-            for row in reader:
-                row_count += 1
+        text_format = detect_delimited_text_format(path)
+        with path.open(newline="", encoding=text_format.encoding) as handle:
+            reader = csv.reader(handle, delimiter=text_format.delimiter)
+            first_row = next(reader, [])
+            columns = (
+                first_row
+                if text_format.has_header
+                else [f"Column {index}" for index in range(1, len(first_row) + 1)]
+            )
+            row_count = sum(1 for _ in reader) + (0 if text_format.has_header else bool(first_row))
     except (UnicodeDecodeError, csv.Error):
         return {"detected_format": "csv", "columns": [], "row_count": None}
 
-    return _metadata_for_columns(
+    metadata = _metadata_for_columns(
         detected_format="csv",
         columns=columns,
         row_count=row_count,
     )
+    metadata.update(
+        csv_delimiter=text_format.delimiter,
+        text_encoding=text_format.encoding,
+        header_detected=text_format.has_header,
+    )
+    return metadata
 
 
 def _metadata_for_columns(

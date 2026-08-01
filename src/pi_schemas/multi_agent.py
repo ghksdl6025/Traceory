@@ -23,13 +23,6 @@ class AnalysisPlanningResult(BaseModel):
     planning_notes: List[str] = Field(default_factory=list)
 
 
-class SpecialistStatus(str, Enum):
-    COMPLETED = "completed"
-    INSUFFICIENT_EVIDENCE = "insufficient_evidence"
-    NEEDS_CLARIFICATION = "needs_clarification"
-    NEEDS_NEW_TOOL = "needs_new_tool"
-    NEEDS_WEB_EVIDENCE = "needs_web_evidence"
-
 class ToolParameterSpec(BaseModel):
     name: str
     data_type: Literal["string", "integer", "number", "boolean"]

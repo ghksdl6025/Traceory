@@ -7,6 +7,9 @@ from process_app.schemas.api_journeys import (
     JourneyRecipe,
     JourneyRecipeCompatibility,
     JourneyRecord,
+    KnowledgeGraphResponse,
+    ProcessAssistanceRequest,
+    ProcessAssistanceResponse,
     ProcessDraftResponse,
     RelationshipConfirmRequest,
     RelationshipSuggestionsResponse,
@@ -14,6 +17,7 @@ from process_app.schemas.api_journeys import (
     JourneyStepPreviewResponse,
 )
 from process_app.services.journey_service import JourneyService
+from process_app.services.process_assistance_service import ProcessAssistanceService
 from process_app.services.process_story_service import ProcessStoryError, ProcessStoryService
 
 
@@ -99,13 +103,41 @@ def process_draft(journey_id: str) -> ProcessDraftResponse:
         raise HTTPException(400, error_detail("process_draft_failed", str(error))) from error
 
 
+@router.get("/{journey_id}/knowledge-graph", response_model=KnowledgeGraphResponse)
+def knowledge_graph(journey_id: str) -> KnowledgeGraphResponse:
+    try:
+        return JourneyService().knowledge_graph(journey_id)
+    except LookupError as error:
+        raise HTTPException(404, error_detail("journey_not_found", str(error))) from error
+    except (OSError, ValueError) as error:
+        raise HTTPException(400, error_detail("knowledge_graph_failed", str(error))) from error
+
+
+@router.post("/{journey_id}/process-assistance", response_model=ProcessAssistanceResponse)
+def process_assistance(
+    journey_id: str,
+    request: ProcessAssistanceRequest,
+) -> ProcessAssistanceResponse:
+    try:
+        return ProcessAssistanceService().assist(journey_id, request)
+    except LookupError as error:
+        raise HTTPException(404, error_detail("journey_not_found", str(error))) from error
+    except (OSError, ValueError) as error:
+        raise HTTPException(400, error_detail("process_assistance_failed", str(error))) from error
+
+
 @router.post("/{journey_id}/relationship", response_model=JourneyRecord)
 def confirm_relationship(journey_id: str, request: RelationshipConfirmRequest) -> JourneyRecord:
     try:
         suggestion_ids = request.suggestion_ids or (
             [request.suggestion_id] if request.suggestion_id else []
         )
-        return JourneyService().confirm(journey_id, suggestion_ids)
+        return JourneyService().confirm(
+            journey_id,
+            suggestion_ids,
+            rejected_suggestion_ids=request.rejected_suggestion_ids,
+            anchor_log_id=request.anchor_log_id,
+        )
     except LookupError as error:
         raise HTTPException(404, error_detail("journey_not_found", str(error))) from error
     except ValueError as error:

@@ -29,6 +29,8 @@ class SuggestedKpiDefinition(BaseModel):
 
 class LogProcessContext(BaseModel):
     summary: str = ""
+    language: Literal["English", "German"] | None = None
+    source: Literal["ai", "user", "unknown"] = "unknown"
     suggested_kpis: list[str] = Field(default_factory=list)
     suggested_kpi_definitions: list[SuggestedKpiDefinition] = Field(default_factory=list)
     suggested_case_filters: list[SuggestedCaseFilter] = Field(default_factory=list)
@@ -41,6 +43,9 @@ class LogUploadResponse(BaseModel):
     file_size_bytes: int
     created_at: str
     detected_format: str
+    csv_delimiter: str | None = None
+    text_encoding: str | None = None
+    header_detected: bool | None = None
     columns: list[str] = Field(default_factory=list)
     row_count: int | None = None
     detected_case_column: str | None = None

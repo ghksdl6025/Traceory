@@ -40,6 +40,7 @@ class JourneyStep(BaseModel):
     source_filename: str
     timestamp_column: str
     activity_name: str
+    activity_column: str | None = None
     included: bool = True
 
 
@@ -90,6 +91,7 @@ class JourneyRecipeStep(BaseModel):
     source_index: int
     timestamp_column: str
     activity_name: str
+    activity_column: str | None = None
     included: bool = True
 
 
@@ -97,6 +99,7 @@ class JourneyRecipe(BaseModel):
     recipe_id: str
     name: str
     created_at: datetime
+    anchor_source_index: int = 0
     sources: list[JourneyRecipeSource]
     relationships: list[JourneyRecipeRelationship]
     steps: list[JourneyRecipeStep]
@@ -113,6 +116,7 @@ class JourneyRecord(BaseModel):
     log_ids: list[str]
     goal: str
     case_label: str
+    anchor_log_id: str | None = None
     created_at: datetime
     status: Literal[
         "review_relationships",
@@ -122,6 +126,8 @@ class JourneyRecord(BaseModel):
     ]
     confirmed_relationship: RelationshipSuggestion | None = None
     confirmed_relationships: list[RelationshipSuggestion] = Field(default_factory=list)
+    rejected_relationships: list[RelationshipSuggestion] = Field(default_factory=list)
+    assisted_relationships: list[RelationshipSuggestion] = Field(default_factory=list)
     warnings_reviewed: bool = False
     confirmed_steps: list[JourneyStep] = Field(default_factory=list)
     example_journey: list[JourneyStepEvent] = Field(default_factory=list)
@@ -136,8 +142,29 @@ class RelationshipSuggestionsResponse(BaseModel):
     journey_id: str
     files: list[JourneyFileSummary] = Field(default_factory=list)
     suggestions: list[RelationshipSuggestion]
+    unsafe_suggestions: list[RelationshipSuggestion] = Field(default_factory=list)
     recommended_suggestion_ids: list[str] = Field(default_factory=list)
+    recommended_anchor_log_id: str | None = None
     warnings: list[str] = Field(default_factory=list)
+
+
+class ProcessDataGap(BaseModel):
+    code: Literal["missing_identifier", "missing_dates", "missing_history"]
+    message: str
+    source_filenames: list[str] = Field(default_factory=list)
+
+
+class ProcessCandidate(BaseModel):
+    candidate_id: str
+    title: str
+    summary: str
+    source_log_ids: list[str]
+    source_filenames: list[str]
+    relationships: list[RelationshipSuggestion] = Field(default_factory=list)
+    stages: list[JourneyStep] = Field(default_factory=list)
+    completeness_score: int = Field(ge=0, le=100)
+    status: Literal["ready", "needs_data"]
+    gaps: list[ProcessDataGap] = Field(default_factory=list)
 
 
 class ProcessDraftResponse(BaseModel):
@@ -149,8 +176,65 @@ class ProcessDraftResponse(BaseModel):
     confirmation_required: bool = True
     clarification_question: str | None = None
     advanced_relationships: list[RelationshipSuggestion] = Field(default_factory=list)
+    candidates: list[ProcessCandidate] = Field(default_factory=list)
+    selected_candidate_id: str | None = None
+
+
+class ProcessAssistanceRequest(BaseModel):
+    desired_process: str | None = Field(default=None, max_length=300)
+    language: Literal["English", "German"] = "English"
+
+
+class AssistedProcessCandidate(BaseModel):
+    candidate_id: str
+    title: str
+    summary: str
+    evidence_score: int = Field(default=0, ge=0, le=100)
+    source_filenames: list[str] = Field(default_factory=list)
+
+
+class DesiredProcessAssessment(BaseModel):
+    requested_process: str
+    matched_candidate_id: str | None = None
+    summary: str
+    required_fields: list[str] = Field(default_factory=list)
+    required_relationships: list[str] = Field(default_factory=list)
+
+
+class ProcessAssistanceResponse(BaseModel):
+    journey_id: str
+    source: Literal["ai", "deterministic"]
+    candidates: list[AssistedProcessCandidate] = Field(default_factory=list)
+    desired_process: DesiredProcessAssessment | None = None
+    validated_relationships: list[RelationshipSuggestion] = Field(default_factory=list)
+    cache_hit: bool = False
+
+
+class KnowledgeGraphNode(BaseModel):
+    node_id: str
+    label: str
+    kind: Literal["process", "file", "missing_data"]
+    status: Literal["ready", "needs_data", "validated"]
+    evidence_score: int | None = Field(default=None, ge=0, le=100)
+
+
+class KnowledgeGraphEdge(BaseModel):
+    edge_id: str
+    source: str
+    target: str
+    kind: Literal["supported_by", "validated_relationship", "missing"]
+    label: str
+
+
+class KnowledgeGraphResponse(BaseModel):
+    journey_id: str
+    nodes: list[KnowledgeGraphNode] = Field(default_factory=list)
+    edges: list[KnowledgeGraphEdge] = Field(default_factory=list)
+    selected_candidate_id: str | None = None
 
 
 class RelationshipConfirmRequest(BaseModel):
     suggestion_id: str | None = None
     suggestion_ids: list[str] = Field(default_factory=list)
+    rejected_suggestion_ids: list[str] = Field(default_factory=list)
+    anchor_log_id: str | None = None

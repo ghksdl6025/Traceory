@@ -7,7 +7,10 @@ import pandas as pd
 from process_app.config import settings
 from process_app.main import create_app
 from process_app.schemas.api_process_story import ProcessStage
-from process_app.services.process_story_service import _long_wait_findings
+from process_app.services.process_story_service import (
+    _long_wait_findings,
+    _representative_variant,
+)
 
 
 def test_process_story_returns_structured_404_for_missing_journey(tmp_path, monkeypatch):
@@ -52,7 +55,31 @@ def test_built_journey_returns_cached_deterministic_story(tmp_path, monkeypatch)
         "Delivered",
     ]
     assert payload["transitions"]
+    stages_by_id = {stage["stage_id"]: stage["label"] for stage in payload["stages"]}
+    assert [
+        stages_by_id[stage_id] for stage_id in payload["primary_path_stage_ids"]
+    ] == ["Ordered", "Shipped", "Delivered"]
+    assert payload["branch_stage_ids"] == []
     assert payload == second.json()
+
+
+def test_representative_variant_prefers_frequency_then_stable_sequence():
+    frame = pd.DataFrame(
+        [
+            {"case_id": "1", "activity": "Start", "timestamp": "2024-01-01T00:00:00"},
+            {"case_id": "1", "activity": "Review", "timestamp": "2024-01-01T01:00:00"},
+            {"case_id": "1", "activity": "Done", "timestamp": "2024-01-01T02:00:00"},
+            {"case_id": "2", "activity": "Start", "timestamp": "2024-01-02T00:00:00"},
+            {"case_id": "2", "activity": "Review", "timestamp": "2024-01-02T01:00:00"},
+            {"case_id": "2", "activity": "Done", "timestamp": "2024-01-02T02:00:00"},
+            {"case_id": "3", "activity": "Start", "timestamp": "2024-01-03T00:00:00"},
+            {"case_id": "3", "activity": "Manual", "timestamp": "2024-01-03T01:00:00"},
+            {"case_id": "3", "activity": "Done", "timestamp": "2024-01-03T02:00:00"},
+        ]
+    )
+    frame["timestamp"] = pd.to_datetime(frame["timestamp"])
+
+    assert _representative_variant(frame) == ("Start", "Review", "Done")
 
 
 def test_process_story_degrades_without_usable_timestamps(tmp_path, monkeypatch):

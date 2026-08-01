@@ -28,9 +28,6 @@ class RuntimeService:
         self.log_service = log_service or LogService()
         self.conversation_service = conversation_service or ConversationService()
 
-    async def run_query(self, request: RuntimeQueryRequest) -> RuntimeQueryResponse:
-        return await self.submit_runtime_query(request)
-
     async def submit_runtime_query(
         self,
         request: RuntimeQueryRequest,

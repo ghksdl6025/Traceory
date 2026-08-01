@@ -84,7 +84,7 @@ def validate_process_analysis_tool_proposal(
             ProposalValidationIssue(
                 severity="error",
                 field="safety_level",
-                message="Phase 5B process-analysis proposals must be read_only.",
+                message="Process-analysis proposals must be read_only.",
             )
         )
 
