@@ -90,6 +90,15 @@ export function WorkbenchApp() {
   }, []);
 
   useEffect(() => {
+    const url = new URL(window.location.href);
+    if (!activeLog && url.searchParams.has("log_id")) return;
+    url.searchParams.set("experience", "workbench");
+    url.searchParams.set("screen", screen);
+    if (activeLog) url.searchParams.set("log_id", activeLog.log_id);
+    window.history.replaceState(null, "", url);
+  }, [activeLog?.log_id, screen]);
+
+  useEffect(() => {
     if (updateProgress?.status !== "downloading") return;
     const timer = window.setInterval(() => {
       getUpdateProgress()

@@ -122,8 +122,12 @@ def get_average_waiting_times_core(event_log_path: str | Path | None = None) -> 
         return []
 
     result = (
-        wait_df.groupby("transition")["waiting_hours"]
-        .mean()
+        wait_df.groupby("transition")
+        .agg(
+            waiting_hours=("waiting_hours", "mean"),
+            count=("case_id", "size"),
+            case_count=("case_id", "nunique"),
+        )
         .reset_index()
         .sort_values("waiting_hours", ascending=False)
     )

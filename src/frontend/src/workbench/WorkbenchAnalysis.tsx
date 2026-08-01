@@ -149,8 +149,8 @@ export function MapScreen() {
           <section className="process-context-card">
             <div className="process-context-heading">
               <div>
-                <h3>{tr("Estimated process context", "Geschätzter Prozesskontext")}</h3>
-                <p className="muted">{tr("Used as metadata for later agent questions and domain-specific KPI ideas.", "Wird als Kontext für spätere Agentenfragen und domänenspezifische KPI-Ideen verwendet.")}</p>
+                <p className="eyebrow">{tr("PROCESS SUMMARY", "PROZESSÜBERSICHT")}</p>
+                <h3>{tr("What this log shows", "Was dieses Log zeigt")}</h3>
               </div>
               <div className="button-row">
                 <button
@@ -190,7 +190,26 @@ export function MapScreen() {
             ) : loadingContext ? (
               <LoadingPanel title={tr("Asking AI...", "KI wird gefragt...")} text={tr("Inspecting activity names and log metadata.", "Aktivitätsnamen und Log-Metadaten werden geprüft.")} />
             ) : (
-              <p className="process-context-summary">{activeLog.process_context?.summary ?? tr("No process context yet.", "Noch kein Prozesskontext vorhanden.")}</p>
+              <p className="process-context-summary">
+                {activeLog.process_context?.summary
+                  ?? (uiProfile
+                    ? tr(
+                        `We found ${uiProfile.activityCount} activities across ${uiProfile.caseCount} cases. AI can add a plain-language process description.`,
+                        `Wir haben ${uiProfile.activityCount} Aktivitäten in ${uiProfile.caseCount} Fällen gefunden. Die KI kann eine verständliche Prozessbeschreibung ergänzen.`,
+                      )
+                    : tr("The process summary will appear after the log is ready.", "Die Prozessübersicht erscheint, sobald das Log bereit ist."))}
+              </p>
+            )}
+            {uiProfile && (
+              <div className="process-summary-facts">
+                <div><span>{tr("Cases analyzed", "Analysierte Fälle")}</span><strong>{uiProfile.caseCount}</strong></div>
+                <div><span>{tr("Events checked", "Geprüfte Ereignisse")}</span><strong>{uiProfile.eventCount}</strong></div>
+                <div>
+                  <span>{tr("Longest average wait", "Längste durchschnittliche Wartezeit")}</span>
+                  <strong>{uiProfile.bottlenecks[0]?.[1] ?? tr("No delay found", "Keine Verzögerung gefunden")}</strong>
+                  {uiProfile.bottlenecks[0]?.[0] && <small title={uiProfile.bottlenecks[0][0]}>{uiProfile.bottlenecks[0][0]}</small>}
+                </div>
+              </div>
             )}
             {processContextError && <span className="error-text">{processContextError}</span>}
           </section>

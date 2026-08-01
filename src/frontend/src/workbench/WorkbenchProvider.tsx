@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { decideApproval, getApproval } from "../api/approvals";
 import { getRunArtifacts } from "../api/artifacts";
 import { getCaseDetail, getCases } from "../api/cases";
@@ -260,6 +260,9 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     } catch (error) {
       setUploadStatus("error");
       setUploadError(readError(error));
+      const url = new URL(window.location.href);
+      url.searchParams.delete("log_id");
+      window.history.replaceState(null, "", url);
     }
   }
 
@@ -294,7 +297,12 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
   async function deleteUploadedLog(logId: string) {
     await deleteLog(logId);
     setRecentLogs((logs) => logs.filter((log) => log.log_id !== logId));
-    if (activeLog?.log_id === logId) setActiveLog(null);
+    if (activeLog?.log_id === logId) {
+      setActiveLog(null);
+      const url = new URL(window.location.href);
+      url.searchParams.delete("log_id");
+      window.history.replaceState(null, "", url);
+    }
   }
 
   async function confirmColumnMapping(mapping: LogColumnMapping) {
@@ -434,6 +442,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
         loadCases(log.log_id, 0, { preset: "all" }),
         loadVariants(log.log_id),
       ]);
+      if (!log.process_context?.summary) void refreshProcessContext(log.log_id);
       const caseId = params.get("case_id");
       if (caseId) await loadCaseDetail(log.log_id, caseId);
       const requestedRunId = params.get("run_id");
@@ -667,8 +676,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     }
   }
 
-  const value = useMemo(
-    () => ({
+  const value: WorkbenchContextValue = {
       screen,
       setScreen,
       imported,
@@ -743,63 +751,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
       conversation,
       runId,
       askAgent,
-    }),
-    [
-      screen,
-      imported,
-      activeLog,
-      uploadStatus,
-      uploadError,
-      recentLogs,
-      recentLogsStatus,
-      recentLogsError,
-      activeLog?.log_id,
-      preview,
-      previewStatus,
-      previewError,
-      mappingStatus,
-      mappingError,
-      processContextStatus,
-      processContextError,
-      profile,
-      profileStatus,
-      profileError,
-      processMap,
-      processMapMetric,
-      processMapStatus,
-      processMapError,
-      cases,
-      casesStatus,
-      casesError,
-      casesOffset,
-      selectedCaseFilterKey,
-      caseFilterContext,
-      selectedCase,
-      selectedCaseStatus,
-      selectedCaseError,
-      variants,
-      variantsStatus,
-      variantsError,
-      activeRun,
-      runtimeStatus,
-      runtimeError,
-      polled.error,
-      approval,
-      approvalStatus,
-      approvalError,
-      toolProposal,
-      toolProposalStatus,
-      toolProposalError,
-      artifacts,
-      artifactsStatus,
-      artifactsError,
-      phase,
-      question,
-      answer,
-      conversation,
-      runId,
-    ],
-  );
+    };
 
   return <WorkbenchContext.Provider value={value}>{children}</WorkbenchContext.Provider>;
 }

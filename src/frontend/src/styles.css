@@ -2006,6 +2006,34 @@ h3 {
   min-height: 74px;
 }
 
+.process-summary-facts {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.process-summary-facts > div {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border-soft);
+  border-radius: var(--radius-sm);
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  padding: 10px 12px;
+}
+
+.process-summary-facts span,
+.process-summary-facts small {
+  color: var(--color-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.process-summary-facts span { font-size: 12px; }
+.process-summary-facts strong { font-size: 20px; }
+.process-summary-facts small { font-size: 11px; }
+
 .inline-loading-panel {
   align-items: center;
   background: var(--color-surface);
@@ -2139,6 +2167,69 @@ h3 {
   margin: 0;
   overflow: hidden;
   position: relative;
+  width: 100%;
+}
+
+.map-canvas > .react-flow {
+  height: 100%;
+  width: 100%;
+}
+
+.evidence-summary {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: minmax(0, 1.4fr) minmax(180px, 0.8fr) minmax(160px, 0.6fr);
+  margin-top: 14px;
+}
+
+.evidence-summary > div {
+  background: var(--color-surface-soft);
+  border: 1px solid var(--color-border-soft);
+  border-radius: var(--radius-sm);
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  padding: 12px 14px;
+}
+
+.evidence-summary span,
+.evidence-file-list article > span {
+  color: var(--color-muted);
+  font-size: 12px;
+}
+
+.evidence-summary strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.evidence-file-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.evidence-file-list article {
+  align-items: center;
+  background: var(--color-surface-soft);
+  border: 1px solid var(--color-border-soft);
+  border-radius: var(--radius-sm);
+  display: grid;
+  gap: 12px;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  padding: 12px 14px;
+}
+
+.evidence-file-list article > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.evidence-file-list article > div span {
+  color: var(--color-muted);
+  font-size: 13px;
 }
 
 .map-loading-overlay {
@@ -2763,8 +2854,6 @@ h3 {
   align-self: start;
   display: grid;
   gap: var(--space-2);
-  max-height: calc(100vh - 90px);
-  overflow: auto;
 }
 
 .skeleton,

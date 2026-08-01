@@ -67,7 +67,7 @@ import {
 } from "../api/settings";
 import { compareVariants } from "../api/variants";
 import { deleteDocument, listDocuments, uploadDocument, type DocumentRecord } from "../api/documents";
-import { artifactRows, formatBytes } from "../adapters/artifactAdapter";
+import { formatBytes } from "../adapters/artifactAdapter";
 import { adaptProcessMap, type WorkbenchFlowNode, type WorkbenchMapEdgeData } from "../adapters/processMapAdapter";
 import { adaptProfile, formatSeconds } from "../adapters/profileAdapter";
 import { runStatusLabel } from "../adapters/runAdapter";
@@ -300,37 +300,52 @@ function DocumentPanel() {
 }
 
 export function ArtifactsScreen() {
-  const { activeRun, artifacts, artifactsStatus, artifactsError, retryArtifacts } = useWorkbench();
-  const rows = artifactRows(artifacts);
+  const { activeLog, activeRun, artifacts, artifactsStatus, artifactsError, retryArtifacts } = useWorkbench();
 
   return (
     <div className="screen-grid">
       <section className="panel">
-        <PageIntro title={tr("Artifacts", "Analysedateien")} description={tr("Open generated run files, traces, and visualization artifacts.", "Öffnen Sie erzeugte Ergebnisdateien, Traces und Visualisierungen.")} />
-        <p className="muted">{activeRun ? tr(`Artifacts for run ${activeRun.run_id}`, `Dateien für Analyse ${activeRun.run_id}`) : tr("Run the agent before opening artifacts.", "Führen Sie zuerst eine Agentenanalyse aus.")}</p>
+        <PageIntro title={tr("Evidence used", "Verwendete Nachweise")} description={tr("See what the answer was based on. Technical files remain available when you need them.", "Sehen Sie, worauf die Antwort basiert. Technische Dateien bleiben bei Bedarf verfügbar.")} />
+        {activeRun ? (
+          <div className="evidence-summary">
+            <div><span>{tr("Question", "Frage")}</span><strong>{activeRun.question}</strong></div>
+            <div><span>{tr("Event log", "Event Log")}</span><strong>{activeLog?.original_filename ?? activeRun.log_id}</strong></div>
+            <div><span>{tr("Result", "Ergebnis")}</span><strong>{runStatusLabel(activeRun)}</strong></div>
+          </div>
+        ) : <p className="muted">{tr("Ask the agent a question to create evidence files.", "Stellen Sie dem Agenten eine Frage, um Nachweisdateien zu erstellen.")}</p>}
       </section>
       {artifactsStatus === "loading" && <section className="panel">{tr("Loading artifacts...", "Analysedateien werden geladen...")}</section>}
       {artifactsError && <ErrorMessage message={artifactsError} onRetry={retryArtifacts} />}
-      <section className="panel table-panel">
-        <h3>{tr("Run artifacts", "Analysedateien")}</h3>
-        {rows.length ? (
-          <table>
-            <thead><tr>{[tr("File", "Datei"), tr("Kind", "Typ"), tr("Size", "Größe"), tr("Created", "Erstellt"), tr("Download", "Öffnen")].map((column) => <th key={column}>{column}</th>)}</tr></thead>
-            <tbody>
-              {artifacts.map((artifact, index) => (
-                <tr key={artifact.artifact_id}>
-                  {rows[index].map((cell, cellIndex) => <td key={`${artifact.artifact_id}-${cellIndex}`}>{cell}</td>)}
-                  <td><a href={artifactUrl(artifact.run_id, artifact.artifact_id)}>{tr("Open", "Öffnen")}</a></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+      <section className="panel">
+        <h3>{tr("Supporting files", "Nachweisdateien")}</h3>
+        {artifacts.length ? (
+          <div className="evidence-file-list">
+            {artifacts.map((artifact) => (
+              <article key={artifact.artifact_id}>
+                <FileText size={18} />
+                <div>
+                  <strong>{artifact.filename}</strong>
+                  <span>{artifactPurpose(artifact.filename, artifact.description)}</span>
+                </div>
+                <span>{formatBytes(artifact.size_bytes)}</span>
+                <a href={artifactUrl(artifact.run_id, artifact.artifact_id)}>{tr("Open", "Öffnen")}</a>
+              </article>
+            ))}
+          </div>
         ) : (
           <p className="muted">{tr("No artifacts available for the active run.", "Für die aktive Analyse sind keine Dateien verfügbar.")}</p>
         )}
       </section>
     </div>
   );
+}
+
+function artifactPurpose(filename: string, description?: string | null): string {
+  if (description) return description;
+  if (filename === "analysis_input.csv") return tr("Event rows used for this answer", "Für diese Antwort verwendete Ereignisse");
+  if (filename === "run.json") return tr("Question, status, and answer metadata", "Frage, Status und Antwortdaten");
+  if (filename.endsWith(".jsonl")) return tr("Step-by-step analysis trace", "Schrittweiser Analyseverlauf");
+  return tr("Supporting analysis file", "Unterstützende Analysedatei");
 }
 
 function RightAgentPanel() {
@@ -379,7 +394,7 @@ function RightAgentPanel() {
           </div>
           <p className="agent-side-copy">{runStatusLabel(activeRun)}</p>
           <button className="side-link-button" onClick={() => setScreen("artifacts")} type="button">
-            <FolderOpen size={16} /> {tr("Open run files", "Analysedateien öffnen")}
+            <FolderOpen size={16} /> {tr("View evidence", "Nachweise ansehen")}
           </button>
         </section>
       )}
