@@ -1,102 +1,38 @@
-import { useEffect, useMemo, useRef, useState, type DragEvent, type FocusEvent, type MouseEvent, type ReactNode } from "react";
 import {
-  Background,
   BaseEdge,
-  Controls,
   EdgeLabelRenderer,
   getSmoothStepPath,
   Handle,
-  MarkerType,
   Position,
-  ReactFlow,
-  type Edge,
   type EdgeProps,
   type NodeProps,
 } from "@xyflow/react";
-import "@xyflow/react/dist/style.css";import {
+import "@xyflow/react/dist/style.css";
+import {
   ArrowUp,
-  Bot,
-  CheckCircle2,
-  ChevronDown,
-  ChevronUp,
-  Database,
-  FilePlus2,
-  FileText,
-  FolderOpen,
   LoaderCircle,
-  RotateCcw,
-  Save,
-  ShieldCheck,
-  Sparkles,
 } from "lucide-react";
-import { artifactUrl } from "../api/artifacts";
-import { getCaseFilterOptions } from "../api/cases";
-import { getHealth, type HealthResponse } from "../api/health";
-import {
-  buildJourney,
-  applyJourneyRecipe,
-  confirmJourneySteps,
-  confirmJourneyRelationship,
-  createJourney,
-  getJourneyStepSuggestions,
-  getJourneyRecipeOptions,
-  getProcessDraft,
-  getRelationshipSuggestions,
-  markJourneyInvestigationReviewed,
-  previewJourneySteps,
-  saveJourneyRecipe,
-  undoJourney,
-} from "../api/journeys";
-import { getMilestonePreview, uploadLog } from "../api/logs";
-import {
-  clearRuntimeArtifacts,
-  clearStorageCaches,
-  checkForUpdate,
-  getAppSettings,
-  getStorageStatus,
-  getUpdateProgress,
-  installDownloadedUpdate,
-  startUpdateDownload,
-  updateAppSettings,
-  type AppSettings,
-  type StorageAreaStatus,
-  type UpdateInfo,
-  type UpdateProgress,
-} from "../api/settings";
+import { useEffect, useState, type FocusEvent, type MouseEvent, type ReactNode } from "react";
+import { type WorkbenchFlowNode, type WorkbenchMapEdgeData } from "../adapters/processMapAdapter";
+import { formatSeconds } from "../adapters/profileAdapter";
 import { compareVariants } from "../api/variants";
-import { deleteDocument, listDocuments, uploadDocument, type DocumentRecord } from "../api/documents";
-import { artifactRows, formatBytes } from "../adapters/artifactAdapter";
-import { adaptProcessMap, type WorkbenchFlowNode, type WorkbenchMapEdgeData } from "../adapters/processMapAdapter";
-import { adaptProfile, formatSeconds } from "../adapters/profileAdapter";
-import { runStatusLabel } from "../adapters/runAdapter";
-import { getAppLocale, localeTag, setAppLocale, tr, type AppLocale } from "../locale";
+import { localeTag, tr } from "../locale";
 import type {
-  CaseFilterContext,
-  CaseFilterMetadataResponse,
   CaseFilterOption,
   LogColumnMapping,
   LogInputDiagnosis,
+  LogProfileResponse,
   LogUploadResponse,
-  MilestonePreviewRequest,
-  MilestonePreviewResponse,
   ProcessMapMetric,
-  JourneyRecord,
-  JourneyRecipeCompatibility,
-  ProcessDraftResponse,
-  JourneyStep,
-  JourneyStepPreviewResponse,
-  RelationshipSuggestionsResponse,
-  VariantListResponse,
   VariantComparisonResponse,
+  VariantListResponse,
   VariantSummary,
 } from "../types/api";
-import { OnboardingGuide } from "./OnboardingGuide";
 import { useWorkbench } from "./WorkbenchProvider";
 import { type ScreenId } from "./workbenchTypes";
-import type { LogProfileResponse } from "../types/api";
 
-export function StatusPill({ label, tone }: { label: string; tone: "success" | "warning" | "danger" | "info" }) {
-  return <span className={`status-pill ${tone}`}><i />{label}</span>;
+export function StatusPill({ label, status, tone }: { label: string; status: string; tone: "success" | "warning" | "danger" | "info" }) {
+  return <span aria-label={`${label}: ${status}`} className={`status-pill ${tone}`} role="status" title={`${label}: ${status}`}>{label}<i /></span>;
 }
 
 export const nodeTypes = {
@@ -155,7 +91,6 @@ export function CaseFilterGroups({
   selected: string;
   onSelect: (key: string) => Promise<void>;
 }) {
-  const selectedFilter = filters.find((filter) => filter.key === selected);
   const [tooltip, setTooltip] = useState<{ filter: CaseFilterOption; x: number; y: number } | null>(null);
   const groups = filters.reduce<Record<string, CaseFilterOption[]>>((result, filter) => {
     (result[filter.group] ??= []).push(filter);

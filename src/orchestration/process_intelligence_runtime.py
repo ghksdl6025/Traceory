@@ -37,7 +37,6 @@ from tool_registry.custom_function_sandbox import (
 from tool_registry.custom_function_schemas import (
     CustomAnalysisExecutionResult,
     CustomFunctionGenerationRequest,
-    CustomFunctionLifecycleStatus,
     GeneratedCustomFunction,
     RegisteredCustomAnalysisTool,
     StoredCustomFunctionArtifact,

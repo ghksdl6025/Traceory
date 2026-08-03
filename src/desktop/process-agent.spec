@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_all, collect_data_files
+from PyInstaller.utils.hooks import collect_data_files
 
 repo_root = Path(SPECPATH).parents[1]
 source_root = repo_root / "src"
@@ -14,13 +14,12 @@ datas = [
 datas += collect_data_files("agents")
 binaries = []
 
-# pywebview needs its bundled runtime resources. The other application
-# dependencies are statically discoverable; collecting all of them also pulls
-# optional cloud, voice, scientific, and sandbox integrations into the bundle.
-webview_datas, webview_binaries, webview_hiddenimports = collect_all("webview")
-datas += webview_datas
-binaries += webview_binaries
-hiddenimports = webview_hiddenimports
+hiddenimports = [
+    "webview.platforms.edgechromium",
+    "webview.platforms.mshtml",
+    "webview.platforms.win32",
+    "webview.platforms.winforms",
+]
 
 analysis = Analysis(
     [str(source_root / "process_app" / "desktop.py")],
@@ -28,6 +27,7 @@ analysis = Analysis(
     binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
+    hookspath=[str(source_root / "desktop" / "hooks")],
     hooksconfig={"matplotlib": {"backends": "Agg"}},
     excludes=[
         "boto3",
@@ -41,6 +41,7 @@ analysis = Analysis(
         "scipy",
         "temporalio",
         "tests",
+        "webview.platforms.android",
     ],
     noarchive=False,
 )
@@ -50,7 +51,7 @@ exe = EXE(
     analysis.scripts,
     [],
     exclude_binaries=True,
-    name="AgenticProcessAnalyst",
+    name="Traceory",
     icon=str(source_root / "resources" / "traceory.ico"),
     console=False,
 )
@@ -60,5 +61,5 @@ collection = COLLECT(
     analysis.datas,
     strip=False,
     upx=False,
-    name="AgenticProcessAnalyst",
+    name="Traceory",
 )

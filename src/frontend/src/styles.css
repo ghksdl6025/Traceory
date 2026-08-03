@@ -424,35 +424,40 @@ h3 {
 
 .status-pill {
   align-items: center;
-  background: var(--color-surface-soft);
-  border: 1px solid var(--color-border);
-  border-radius: 999px;
+  color: var(--color-muted);
   display: inline-flex;
   font-size: 12px;
-  gap: 7px;
-  padding: 7px 10px;
+  font-weight: 600;
+  gap: 6px;
+  white-space: nowrap;
 }
 
-.status-pill span {
+.status-pill i {
   border-radius: 999px;
   height: 8px;
+  box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 12%, transparent);
+  display: block;
   width: 8px;
 }
 
-.status-pill.success span {
-  background: var(--color-success);
+.status-pill.success i {
+  background: #22a06b;
+  color: #22a06b;
 }
 
-.status-pill.warning span {
-  background: #d97706;
+.status-pill.warning i {
+  background: #d9822b;
+  color: #d9822b;
 }
 
-.status-pill.danger span {
-  background: var(--color-danger);
+.status-pill.danger i {
+  background: #df4d4d;
+  color: #df4d4d;
 }
 
-.status-pill.info span {
+.status-pill.info i {
   background: var(--color-accent);
+  color: var(--color-accent);
 }
 
 .workbench-content {

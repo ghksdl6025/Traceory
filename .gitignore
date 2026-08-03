@@ -28,6 +28,13 @@ src/frontend/*-review.png
 /dist/
 /.github/
 /tests/
+/docs/
+/*.md
+!/README.md
+/data/*
+!/data/sample_log.csv
+!/data/sample_log2.csv
+!/data/sample_log3.csv
 /ROADMAP.md
 /plans/
 /access_workbench/

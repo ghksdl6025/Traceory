@@ -161,20 +161,22 @@ export function WorkbenchApp() {
         <header className="workbench-header">
           <div>
             <p className="eyebrow">{screenLabel}</p>
-            <h1>Agentic Process Analyst</h1>
+            <h1>Traceory</h1>
             <p>{activeLog?.original_filename ?? tr("Upload a CSV or XLSX event log to begin", "Laden Sie zum Start ein CSV- oder XLSX-Event-Log hoch")}</p>
           </div>
           <div className="status-row">
             <StatusPill
-              tone={healthError ? "danger" : "success"}
-              label={healthError ? tr("System offline", "System offline") : tr("System online", "System online")}
+              label={tr("System", "System")}
+              status={healthError ? tr("Unavailable", "Nicht verfügbar") : health ? tr("Operational", "Betriebsbereit") : tr("Checking", "Wird geprüft")}
+              tone={healthError ? "danger" : health ? "success" : "warning"}
             />
             <StatusPill
-              tone={health?.ai_configured ? "success" : "warning"}
-              label={health?.ai_configured ? `${tr("AI ready", "KI bereit")}: ${health.ai_model}` : tr("AI key not set", "KI-Schlüssel fehlt")}
+              label="AI"
+              status={healthError ? tr("Unavailable", "Nicht verfügbar") : health?.ai_configured ? tr("Operational", "Betriebsbereit") : tr("Limited", "Eingeschränkt verfügbar")}
+              tone={healthError ? "danger" : health?.ai_configured ? "success" : "warning"}
             />
             {(phase === "queued" || phase === "running") && (
-              <StatusPill tone="info" label={tr("Analyzing", "Analyse läuft")} />
+              <StatusPill label={tr("Analyzing", "Analyse läuft")} status={tr("In progress", "In Bearbeitung")} tone="info" />
             )}
             {updateInfo?.update_available && (
               <button className="ghost icon-button" onClick={() => setShowUpdate(true)} type="button">

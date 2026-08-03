@@ -1,7 +1,9 @@
 const configuredApiBaseUrl = import.meta.env.VITE_API_BASE_URL?.trim();
 
 export const API_BASE_URL =
-  configuredApiBaseUrl || (import.meta.env.PROD ? "" : "http://localhost:8000");
+  import.meta.env.MODE === "desktop"
+    ? ""
+    : configuredApiBaseUrl || (import.meta.env.PROD ? "" : "http://localhost:8000");
 
 export class ApiError extends Error {
   constructor(

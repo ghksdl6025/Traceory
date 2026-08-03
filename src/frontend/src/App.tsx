@@ -4,7 +4,8 @@ import { WorkbenchApp } from "./workbench/WorkbenchApp";
 import { WorkbenchProvider } from "./workbench/WorkbenchProvider";
 
 function isWorkbenchExperience(): boolean {
-  return new URLSearchParams(window.location.search).get("experience") === "workbench";
+  const params = new URLSearchParams(window.location.search);
+  return params.get("experience") !== "story" || !params.get("journey");
 }
 
 export default function App() {

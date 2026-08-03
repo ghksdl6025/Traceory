@@ -1,6 +1,5 @@
 """Deterministic Process Story projection for built Journeys."""
 
-from collections import defaultdict
 from datetime import UTC, datetime
 from hashlib import sha256
 import json

@@ -11,8 +11,8 @@ import traceback
 from pathlib import Path
 from typing import Any
 
-APP_NAME = "Agentic Process Analyst"
-APP_DATA_DIR_NAME = "AgenticProcessAnalyst"
+APP_NAME = "Traceory"
+APP_DATA_DIR_NAME = "Traceory"
 
 
 def splash_html(logo_path: Path) -> str:

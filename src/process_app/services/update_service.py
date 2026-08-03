@@ -8,7 +8,6 @@ import sys
 import threading
 import time
 import urllib.request
-from pathlib import Path
 from typing import Any
 
 from process_app.config import settings
@@ -16,7 +15,7 @@ from process_app.version import __version__
 
 
 RELEASE_API_URL = "https://api.github.com/repos/ghksdl6025/Traceory/releases/latest"
-INSTALLER_PREFIX = "AgenticProcessAnalyst-Setup-"
+INSTALLER_PREFIX = "Traceory-Setup-"
 _lock = threading.Lock()
 # ponytail: one desktop user and one update at a time; use per-user jobs if this becomes a hosted service.
 _download: dict[str, Any] = {"status": "idle", "progress": 0}

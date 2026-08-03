@@ -83,7 +83,7 @@ try {
     & $python -m PyInstaller --noconfirm --clean src\desktop\process-agent.spec
     Assert-NativeSuccess "PyInstaller build"
 
-    $desktopExe = Join-Path $repoRoot "dist\AgenticProcessAnalyst\AgenticProcessAnalyst.exe"
+    $desktopExe = Join-Path $repoRoot "dist\Traceory\Traceory.exe"
     if ($signingReady) {
         Sign-ReleaseFile $desktopExe $signTool
     }
@@ -92,7 +92,7 @@ try {
     }
 
     if ($SkipInstaller) {
-        Write-Host "Desktop bundle: dist\AgenticProcessAnalyst\AgenticProcessAnalyst.exe"
+        Write-Host "Desktop bundle: dist\Traceory\Traceory.exe"
         exit 0
     }
 
@@ -104,13 +104,13 @@ try {
     ) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
 
     if (-not $iscc) {
-        Write-Warning "Inno Setup 6 was not found. The runnable desktop bundle is ready under dist\AgenticProcessAnalyst."
+        Write-Warning "Inno Setup 6 was not found. The runnable desktop bundle is ready under dist\Traceory."
         exit 0
     }
 
     & $iscc "/DAppVersion=$version" src\desktop\windows-installer.iss
     Assert-NativeSuccess "Inno Setup build"
-    $installer = Join-Path $repoRoot "dist\installer\AgenticProcessAnalyst-Setup-$version.exe"
+    $installer = Join-Path $repoRoot "dist\installer\Traceory-Setup-$version.exe"
     if ($signingReady) {
         Sign-ReleaseFile $installer $signTool
     }

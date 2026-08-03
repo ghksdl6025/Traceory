@@ -289,11 +289,6 @@ def _safe_import(allowed_imports: set[str]):
     return import_module
 
 
-def _check_timeout(started: float, timeout_seconds: float) -> None:
-    if time.perf_counter() - started > timeout_seconds:
-        raise TimeoutError("Generated function sandbox timed out.")
-
-
 def _json_error(value: Any):
     raise TypeError(f"Generated function output is not JSON-serializable: {type(value).__name__}")
 

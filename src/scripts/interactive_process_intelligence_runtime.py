@@ -1,6 +1,5 @@
 import argparse
 import asyncio
-import json
 from pathlib import Path
 import sys
 from typing import Callable
@@ -17,7 +16,6 @@ from orchestration.process_intelligence_runtime import (
     run_process_intelligence_runtime,
 )
 from orchestration.runtime_event_log import RuntimeEventLogger
-from orchestration.trace_logger import to_jsonable
 
 
 DEFAULT_PROPOSAL_STORE = Path("logs/process_intelligence_tool_proposals.json")

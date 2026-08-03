@@ -1,46 +1,22 @@
-import { useEffect, useMemo, useRef, useState, type DragEvent, type FocusEvent, type MouseEvent, type ReactNode } from "react";
 import {
-  Background,
-  BaseEdge,
-  Controls,
-  EdgeLabelRenderer,
-  getSmoothStepPath,
-  Handle,
-  MarkerType,
-  Position,
-  ReactFlow,
-  type Edge,
-  type EdgeProps,
-  type NodeProps,
-} from "@xyflow/react";
-import "@xyflow/react/dist/style.css";import {
-  ArrowUp,
-  Bot,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
-  Database,
   FilePlus2,
   FileText,
-  FolderOpen,
-  LoaderCircle,
   RotateCcw,
   Save,
-  ShieldCheck,
   Sparkles,
 } from "lucide-react";
-import { artifactUrl } from "../api/artifacts";
-import { getCaseFilterOptions } from "../api/cases";
-import { errorMessage } from "../api/client";
-import { getHealth, type HealthResponse } from "../api/health";
+import { useEffect, useState, type DragEvent } from "react";
 import {
-  buildJourney,
   applyJourneyRecipe,
-  confirmJourneySteps,
+  buildJourney,
   confirmJourneyRelationship,
+  confirmJourneySteps,
   createJourney,
-  getJourneyStepSuggestions,
   getJourneyRecipeOptions,
+  getJourneyStepSuggestions,
   getProcessAssistance,
   getProcessDraft,
   getRelationshipSuggestions,
@@ -49,60 +25,26 @@ import {
   saveJourneyRecipe,
   undoJourney,
 } from "../api/journeys";
-import { getMilestonePreview, uploadLog } from "../api/logs";
-import {
-  clearRuntimeArtifacts,
-  clearStorageCaches,
-  checkForUpdate,
-  getAppSettings,
-  getStorageStatus,
-  getUpdateProgress,
-  installDownloadedUpdate,
-  startUpdateDownload,
-  updateAppSettings,
-  type AppSettings,
-  type StorageAreaStatus,
-  type UpdateInfo,
-  type UpdateProgress,
-} from "../api/settings";
-import { compareVariants } from "../api/variants";
-import { deleteDocument, listDocuments, uploadDocument, type DocumentRecord } from "../api/documents";
-import { artifactRows, formatBytes } from "../adapters/artifactAdapter";
-import { adaptProcessMap, type WorkbenchFlowNode, type WorkbenchMapEdgeData } from "../adapters/processMapAdapter";
-import { adaptProfile, formatSeconds } from "../adapters/profileAdapter";
-import { runStatusLabel } from "../adapters/runAdapter";
-import { getAppLocale, localeTag, setAppLocale, tr, type AppLocale } from "../locale";
+import { uploadLog } from "../api/logs";
+import { tr } from "../locale";
 import type {
-  CaseFilterContext,
-  CaseFilterMetadataResponse,
-  CaseFilterOption,
-  LogColumnMapping,
-  LogInputDiagnosis,
-  LogProfileResponse,
-  LogUploadResponse,
-  MilestonePreviewRequest,
-  MilestonePreviewResponse,
-  ProcessMapMetric,
-  JourneyRecord,
   JourneyRecipeCompatibility,
-  ProcessAssistanceResponse,
-  ProcessDraftResponse,
+  JourneyRecord,
   JourneyStep,
   JourneyStepPreviewResponse,
+  ProcessAssistanceResponse,
+  ProcessDraftResponse,
   RelationshipSuggestionsResponse,
-  VariantListResponse,
-  VariantComparisonResponse,
-  VariantSummary,
 } from "../types/api";
-import { OnboardingGuide } from "./OnboardingGuide";
-import { useWorkbench } from "./WorkbenchProvider";
-import { type ScreenId } from "./workbenchTypes";
 import { JourneyKnowledgeGraph } from "./JourneyKnowledgeGraph";
+import { useWorkbench } from "./WorkbenchProvider";
 
 import {
-  ErrorMessage, LoadingPanel, MappingSelect, Metric, PageIntro, PreviewTable,
-  SourceProfileSummary, Step, Table, defaultMilestoneName, delimiterLabel, emptyMapping,
-  formatShortDateTime, fourWordContext, inputTypeLabel, readUiError, roleForUploadColumn,
+  ErrorMessage,
+  formatShortDateTime,
+  LoadingPanel,
+  Metric,
+  readUiError,
 } from "./WorkbenchUi";
 
 export function ProcessFirstJourneyBuilder() {

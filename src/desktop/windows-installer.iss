@@ -1,17 +1,17 @@
-#define AppName "Agentic Process Analyst"
+#define AppName "Traceory"
 #ifndef AppVersion
-#define AppVersion "0.6.3"
+#define AppVersion "0.6.4"
 #endif
-#define AppExeName "AgenticProcessAnalyst.exe"
+#define AppExeName "Traceory.exe"
 
 [Setup]
 AppId={{A82D36E5-9D6D-44B8-89C0-12EC8B7D1D6A}
 AppName={#AppName}
 AppVersion={#AppVersion}
-DefaultDirName={localappdata}\Programs\AgenticProcessAnalyst
+DefaultDirName={localappdata}\Programs\Traceory
 DefaultGroupName={#AppName}
 OutputDir=..\..\dist\installer
-OutputBaseFilename=AgenticProcessAnalyst-Setup-{#AppVersion}
+OutputBaseFilename=Traceory-Setup-{#AppVersion}
 Compression=lzma2
 SolidCompression=yes
 PrivilegesRequired=lowest
@@ -23,7 +23,7 @@ UninstallDisplayIcon={app}\{#AppExeName}
 LicenseFile=..\..\LICENSE
 
 [Files]
-Source: "..\..\dist\AgenticProcessAnalyst\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\..\dist\Traceory\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExeName}"

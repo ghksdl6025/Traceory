@@ -12,13 +12,13 @@
 
 <p align="center">
   <img alt="Windows" src="https://img.shields.io/badge/Windows-x64-2f80ed?style=flat-square">
-  <img alt="Release" src="https://img.shields.io/badge/release-v0.6.3_preview-39b98a?style=flat-square">
+  <img alt="Release" src="https://img.shields.io/badge/release-v0.6.4_preview-39b98a?style=flat-square">
   <img alt="License" src="https://img.shields.io/badge/license-MIT-f28b66?style=flat-square">
 </p>
 
 <p align="center">
   <strong>
-    <a href="https://github.com/ghksdl6025/Traceory/releases/download/v0.6.3/AgenticProcessAnalyst-Setup-0.6.3.exe">
+    <a href="https://github.com/ghksdl6025/Traceory/releases/download/v0.6.4/Traceory-Setup-0.6.4.exe">
       🪟 Download for Windows
     </a>
   </strong>
@@ -92,43 +92,6 @@ The preview is currently available for Windows x64. An unsigned preview may
 show a Windows SmartScreen warning. Release downloads include a matching
 SHA-256 checksum.
 
-<details>
-<summary><strong>Build from source</strong></summary>
-
-### Requirements
-
-- Python 3.14
-- Node.js 22
-
-### Backend
-
-```bash
-git clone https://github.com/ghksdl6025/Traceory.git
-cd Traceory
-python -m pip install -r requirements-dev.txt
-python -m pytest
-```
-
-### Frontend
-
-```bash
-cd src/frontend
-npm install
-npm run build
-```
-
-### Windows desktop bundle
-
-```powershell
-powershell -ExecutionPolicy Bypass -File src/scripts/build_windows_app.ps1
-```
-
-All application source lives under `src/`. Tests and sample logs stay at the
-repository root.
-
-</details>
-
 ## 📄 License
 
 Traceory is available under the [MIT License](LICENSE).
-See [Privacy](PRIVACY.md) and [Security](SECURITY.md) for details.
