@@ -14,6 +14,10 @@ export type LogUploadResponse = {
   csv_delimiter?: string | null;
   text_encoding?: string | null;
   header_detected?: boolean | null;
+  confirmed_header_mode?: "first_row_is_names" | "all_rows_are_data" | null;
+  source_row_offset?: number;
+  structure_fingerprint?: string | null;
+  structure_confirmed_at?: string | null;
   columns: string[];
   row_count: number | null;
   detected_case_column: string | null;
@@ -23,9 +27,10 @@ export type LogUploadResponse = {
   content_hash?: string | null;
   version?: number;
   source_log_id?: string | null;
-  transformation_type?: "milestone_to_event_log" | null;
+  transformation_type?: "milestone_to_event_log" | "journey_event_log" | null;
   milestone_mapping?: MilestonePreviewRequest | null;
   transformation_warnings?: LogValidationIssue[];
+  attribute_provenance?: Array<Record<string, unknown>>;
   column_mapping?: LogColumnMapping | null;
   process_context?: {
     summary: string;
@@ -509,6 +514,8 @@ export interface ProcessDraftResponse {
   advanced_relationships: RelationshipSuggestion[];
   candidates: ProcessCandidate[];
   selected_candidate_id: string | null;
+  files?: JourneyFileSummary[];
+  source_purposes?: Record<string, "process_steps" | "descriptive_attributes" | "excluded">;
 }
 
 export interface ProcessDataGap {

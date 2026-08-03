@@ -23,6 +23,14 @@ class DelimitedTextFormat:
     has_header: bool
 
 
+@dataclass(frozen=True)
+class SourceStructure:
+    """Confirmed (or detected) interpretation of the first spreadsheet row."""
+    header_mode: str
+    columns: list[str]
+    source_row_offset: int
+
+
 def detect_delimited_text_format(path: str | Path) -> DelimitedTextFormat:
     """Detect common spreadsheet-export CSV conventions without losing rows."""
     source = Path(path)
@@ -97,22 +105,51 @@ def _looks_like_header(first_row: list[str], data_rows: list[list[str]]) -> bool
     return data_shaped_columns >= max(2, len(labels) // 3)
 
 
-def read_event_log(path: str | Path) -> pd.DataFrame:
-    """Load a CSV or the first worksheet of an XLSX event log."""
+def detect_source_structure(path: str | Path) -> SourceStructure:
+    """Detect a safe default without treating detection as user confirmation."""
+    source = Path(path)
+    if source.suffix.lower() == ".csv":
+        detected = detect_delimited_text_format(source)
+        with source.open(newline="", encoding=detected.encoding) as handle:
+            first_row = next(csv.reader(handle, delimiter=detected.delimiter), [])
+        has_header = detected.has_header
+    elif source.suffix.lower() == ".xlsx":
+        raw = pd.read_excel(source, sheet_name=0, header=None, engine="openpyxl")
+        rows = raw.head(21).fillna("").astype(str).values.tolist()
+        first_row = rows[0] if rows else []
+        has_header = _looks_like_header(first_row, rows[1:])
+    else:
+        raise ValueError(f"Unsupported event-log format: {source.suffix.lower() or 'none'}")
+    columns = [str(value).strip() for value in first_row] if has_header else [
+        f"Column {index}" for index in range(1, len(first_row) + 1)
+    ]
+    return SourceStructure(
+        header_mode="first_row_is_names" if has_header else "all_rows_are_data",
+        columns=columns,
+        source_row_offset=2 if has_header else 1,
+    )
+
+
+def read_event_log(path: str | Path, structure: SourceStructure | None = None) -> pd.DataFrame:
+    """Load a source using its one authoritative row-1 interpretation."""
     source = Path(path)
     suffix = source.suffix.lower()
+    structure = structure or detect_source_structure(source)
+    header = 0 if structure.header_mode == "first_row_is_names" else None
     if suffix == ".csv":
         detected = detect_delimited_text_format(source)
         frame = pd.read_csv(
             source,
             encoding=detected.encoding,
-            header=0 if detected.has_header else None,
+            header=header,
             on_bad_lines="error",
             sep=detected.delimiter,
         )
-        if not detected.has_header:
-            frame.columns = [f"Column {index}" for index in range(1, len(frame.columns) + 1)]
-        return frame
-    if suffix == ".xlsx":
-        return pd.read_excel(source, sheet_name=0, engine="openpyxl")
-    raise ValueError(f"Unsupported event-log format: {suffix or 'none'}")
+    elif suffix == ".xlsx":
+        frame = pd.read_excel(source, sheet_name=0, header=header, engine="openpyxl")
+    else:
+        raise ValueError(f"Unsupported event-log format: {suffix or 'none'}")
+    if len(structure.columns) != len(frame.columns):
+        raise ValueError("Confirmed column labels do not match the uploaded source.")
+    frame.columns = structure.columns
+    return frame

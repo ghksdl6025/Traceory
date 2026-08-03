@@ -38,6 +38,7 @@ class AnalysisCache:
             "version": CACHE_VERSION,
             "operation": operation,
             "mapping": log.column_mapping.model_dump(mode="json") if log.column_mapping else None,
+            "structure_fingerprint": getattr(log, "structure_fingerprint", None),
             "process_context": log.process_context.model_dump(mode="json") if log.process_context else None,
             "parameters": parameters,
         }

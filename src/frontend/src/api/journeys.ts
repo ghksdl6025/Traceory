@@ -60,9 +60,39 @@ export function markJourneyInvestigationReviewed(
   });
 }
 
-export function buildJourney(journeyId: string): Promise<JourneyRecord> {
+export function buildJourney(
+  journeyId: string,
+  candidate?: { sourceLogIds: string[]; suggestionIds: string[]; steps: JourneyStep[] },
+): Promise<JourneyRecord> {
   return apiFetch<JourneyRecord>(`/api/journeys/${journeyId}/build`, {
     method: "POST",
+    ...(candidate && {
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        source_log_ids: candidate.sourceLogIds,
+        suggestion_ids: candidate.suggestionIds,
+        steps: candidate.steps,
+      }),
+    }),
+  });
+}
+
+export function setJourneySourcePurpose(
+  journeyId: string,
+  logId: string,
+  purpose: "process_steps" | "descriptive_attributes" | "excluded",
+): Promise<JourneyRecord> {
+  return apiFetch<JourneyRecord>(`/api/journeys/${journeyId}/sources/${logId}/purpose`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ purpose }),
+  });
+}
+
+export function validateJourneyAttributeMapping(
+  journeyId: string,
+  request: { source_log_id: string; source_identifier_column: string; attribute_columns: string[]; output_labels?: Record<string, string>; source_log_ids: string[]; relationship_suggestion_ids: string[] },
+): Promise<JourneyRecord> {
+  return apiFetch<JourneyRecord>(`/api/journeys/${journeyId}/attribute-mapping`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(request),
   });
 }
 

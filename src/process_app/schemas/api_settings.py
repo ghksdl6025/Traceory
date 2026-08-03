@@ -33,6 +33,7 @@ class StorageCleanupResponse(BaseModel):
 class UpdateCheckResponse(BaseModel):
     current_version: str
     latest_version: str
+    is_preview: bool
     update_available: bool
     release_name: str
     release_notes: str

@@ -27,6 +27,17 @@ export function getLog(logId: string): Promise<LogUploadResponse> {
   return apiFetch<LogUploadResponse>(`/api/logs/${logId}`);
 }
 
+export function confirmLogStructure(
+  logId: string,
+  request: { header_mode: "first_row_is_names" | "all_rows_are_data"; columns: string[] },
+): Promise<LogUploadResponse> {
+  return apiFetch<LogUploadResponse>(`/api/logs/${logId}/structure`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(request),
+  });
+}
+
 export function listLogs(limit = 20): Promise<LogUploadResponse[]> {
   return apiFetch<LogUploadResponse[]>(`/api/logs?limit=${limit}`);
 }

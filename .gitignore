@@ -7,6 +7,7 @@ __pycache__/
 !.env.example
 !src/frontend/.env.example
 .pytest_cache/
+.pytest-*/
 logs/
 data/uploads/
 data/runs/

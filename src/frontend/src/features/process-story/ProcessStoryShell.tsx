@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { getProcessStory } from "../../api/journeys";
+import { buildJourney, getProcessStory } from "../../api/journeys";
 import { getLog } from "../../api/logs";
 import { tr } from "../../locale";
 import type { LogUploadResponse } from "../../types/api";
@@ -12,6 +12,21 @@ type StoryLocation = {
   screen: StoryScreen;
   journeyId: string | null;
 };
+
+type PendingJourneyBuild = {
+  sourceLogIds: string[];
+  suggestionIds: string[];
+  steps: import("../../types/api").JourneyStep[];
+};
+
+function pendingBuild(journeyId: string): PendingJourneyBuild | null {
+  try {
+    const value = sessionStorage.getItem(`traceory:pending-build:${journeyId}`);
+    return value ? JSON.parse(value) : null;
+  } catch {
+    return null;
+  }
+}
 
 function readStoryLocation(): StoryLocation {
   const params = new URLSearchParams(window.location.search);
@@ -35,6 +50,7 @@ export function ProcessStoryShell() {
   const [story, setStory] = useState<ProcessStoryViewModel | null>(null);
   const [storyState, setStoryState] = useState<"idle" | "loading" | "loaded" | "failed">("idle");
   const [storyError, setStoryError] = useState("");
+  const [building, setBuilding] = useState(false);
   const [sourceLogs, setSourceLogs] = useState<LogUploadResponse[]>([]);
   const [sourceState, setSourceState] = useState<"idle" | "loading" | "loaded" | "failed">("idle");
   const [retryVersion, setRetryVersion] = useState(0);
@@ -57,6 +73,25 @@ export function ProcessStoryShell() {
     let current = true;
     setStoryState("loading");
     setStoryError("");
+    const build = pendingBuild(journeyId);
+    if (build) {
+      setBuilding(true);
+      buildJourney(journeyId, build)
+        .then(() => {
+          if (!current) return;
+          sessionStorage.removeItem(`traceory:pending-build:${journeyId}`);
+          setRetryVersion((version) => version + 1);
+        })
+        .catch((error: unknown) => {
+          if (!current) return;
+          setStory(null);
+          setStoryError(error instanceof Error ? error.message : "The process story could not be built.");
+          setStoryState("failed");
+          setBuilding(false);
+        });
+      return () => { current = false; };
+    }
+    setBuilding(false);
     getProcessStory(journeyId)
       .then((response) => {
         if (!current) return;
@@ -135,6 +170,7 @@ export function ProcessStoryShell() {
       {screen === "process" && (
         <ProcessStoryView
           errorMessage={storyError}
+          loadingMessage={building ? "Connecting the confirmed files and preparing the process story." : undefined}
           onRetry={() => setRetryVersion((version) => version + 1)}
           state={
             !journeyId

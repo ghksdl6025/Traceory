@@ -1,6 +1,7 @@
 from datetime import UTC, datetime
 import hashlib
 from itertools import combinations
+from numbers import Real
 from pathlib import Path
 import re
 from uuid import uuid4
@@ -11,6 +12,9 @@ from pi_schemas.data_relationship import RelationshipHypothesis
 from process_app.config import settings
 from process_app.schemas.api_journeys import (
     JourneyCreateRequest,
+    JourneyBuildRequest,
+    JourneyAttributeMapping,
+    JourneyAttributeMappingRequest,
     JourneyFileSummary,
     ProcessCandidate,
     ProcessDataGap,
@@ -34,7 +38,6 @@ from process_app.schemas.api_log_profile import LogValidationIssue
 from process_app.schemas.api_logs import LogProcessContext
 from process_app.services.log_service import LogService
 from process_app.storage.file_store import JsonFileStore
-from tools.event_log_io import read_event_log
 from tools.business_file_tools import validate_business_relationship
 
 
@@ -259,10 +262,22 @@ class JourneyService:
         logs = [self.logs.get_log(log_id) for log_id in journey.log_ids]
         if any(log is None for log in logs):
             raise LookupError("A file used by this journey is no longer available.")
-        sources = [
-            (log, read_event_log(Path(log.stored_path)))
+        active_logs = [
+            log
             for log in logs
-            if log is not None
+            if log is not None and journey.source_purposes.get(log.log_id) != "excluded"
+        ]
+        source_fingerprints = {
+            log.log_id: _source_fingerprint(log)
+            for log in active_logs
+        }
+        if journey.relationship_suggestion_source_fingerprints == source_fingerprints:
+            cached = journey.relationship_suggestion_cache
+            if cached:
+                return RelationshipSuggestionsResponse.model_validate(cached)
+        sources = [
+            (log, self.logs.read_frame(log))
+            for log in active_logs
         ]
         candidates = [
             suggestion
@@ -296,7 +311,7 @@ class JourneyService:
             reverse=True,
         )
         warnings = [] if suggestions else ["No reliable shared identifier was found."]
-        if not suggestions and any(log.header_detected is False for log, _ in sources):
+        if not suggestions and any(_has_unconfirmed_columns(log) for log, _ in sources):
             warnings.append(
                 "Unnamed columns cannot be connected safely. Add clear column "
                 "labels to identify the shared business ID."
@@ -306,23 +321,34 @@ class JourneyService:
                 f"{len(unsafe_suggestions)} possible connection(s) were not offered "
                 "because identifiers repeat in both files and could duplicate cases."
             )
-        recommended_ids = _recommended_relationships(journey.log_ids, suggestions)
+        active_log_ids = [log.log_id for log in active_logs]
+        recommended_ids = _recommended_relationships(active_log_ids, suggestions)
         recommended = [
             item for item in suggestions if item.suggestion_id in recommended_ids
         ]
-        return RelationshipSuggestionsResponse(
+        response = RelationshipSuggestionsResponse(
             journey_id=journey_id,
             files=[_file_summary(log, frame) for log, frame in sources],
             suggestions=suggestions,
             unsafe_suggestions=unsafe_suggestions,
             recommended_suggestion_ids=recommended_ids,
-            recommended_anchor_log_id=_recommended_anchor_log_id(
-                journey,
-                sources,
-                recommended,
+            recommended_anchor_log_id=(
+                _recommended_anchor_log_id(journey, sources, recommended)
+                if sources and recommended
+                else None
             ),
             warnings=warnings,
         )
+        self.store.set(
+            journey_id,
+            journey.model_copy(
+                update={
+                    "relationship_suggestion_cache": response.model_dump(mode="json"),
+                    "relationship_suggestion_source_fingerprints": source_fingerprints,
+                }
+            ).model_dump(mode="json"),
+        )
+        return response
 
     def validate_relationship_hypotheses(
         self,
@@ -407,8 +433,16 @@ class JourneyService:
             raise ValueError("A connection cannot be both used and rejected.")
         if any(item not in available for item in selected_ids + rejected_ids):
             raise ValueError("Relationship suggestion is no longer available.")
-        selected = [available[item] for item in selected_ids]
+        sources = self._source_files(journey)
+        source_by_id = {log.log_id: (log, frame) for log, frame in sources}
+        selected = [
+            _revalidate_relationship(available[item], source_by_id)
+            for item in selected_ids
+        ]
         rejected = [available[item] for item in rejected_ids]
+        if any(item is None for item in selected):
+            raise ValueError("Relationship suggestion is no longer available.")
+        selected = [item for item in selected if item is not None]
         if not selected:
             raise ValueError("Relationship suggestion is no longer available.")
         selected_pairs = [
@@ -418,7 +452,6 @@ class JourneyService:
             raise ValueError("Choose only one connection between the same two files.")
         if not _all_files_connected(journey.log_ids, selected):
             raise ValueError("Connect every file to the first file before continuing.")
-        sources = self._source_files(journey)
         anchor_log_id = anchor_log_id or _recommended_anchor_log_id(
             journey,
             sources,
@@ -448,11 +481,25 @@ class JourneyService:
             raise LookupError("Journey was not found.")
         relationship_response = self.suggest_relationships(journey_id)
         sources = self._source_files(journey)
+        active_sources = [item for item in sources if journey.source_purposes.get(item[0].log_id) != "excluded"]
+        active_ids = [log.log_id for log, _ in active_sources]
+        active_journey = journey.model_copy(update={"log_ids": active_ids})
         candidates = _process_candidates(
-            journey,
-            sources,
-            relationship_response.suggestions,
+            active_journey,
+            active_sources,
+            [item for item in relationship_response.suggestions if item.left_log_id in active_ids and item.right_log_id in active_ids],
         )
+        if not candidates:
+            return ProcessDraftResponse(
+                journey_id=journey_id,
+                title="No files selected",
+                summary="Choose at least two files to find a supported process.",
+                warnings=["Every uploaded file is currently excluded."],
+                candidates=[],
+                selected_candidate_id=None,
+                files=[_file_summary(log, frame) for log, frame in sources],
+                source_purposes=journey.source_purposes,
+            )
         selected = candidates[0]
         if selected.status != "ready":
             return ProcessDraftResponse(
@@ -465,6 +512,8 @@ class JourneyService:
                 advanced_relationships=relationship_response.suggestions,
                 candidates=candidates,
                 selected_candidate_id=selected.candidate_id,
+                files=[_file_summary(log, frame) for log, frame in sources],
+                source_purposes=journey.source_purposes,
             )
 
         excluded_count = len(journey.log_ids) - len(selected.source_log_ids)
@@ -482,6 +531,8 @@ class JourneyService:
             advanced_relationships=relationship_response.suggestions,
             candidates=candidates,
             selected_candidate_id=selected.candidate_id,
+            files=[_file_summary(log, frame) for log, frame in sources],
+            source_purposes=journey.source_purposes,
         )
 
     def knowledge_graph(self, journey_id: str) -> KnowledgeGraphResponse:
@@ -597,7 +648,14 @@ class JourneyService:
         journey, relationships, sources = self._mapped_sources(journey_id)
         if journey.status not in {"steps_confirmed", "built"} or not journey.confirmed_steps:
             raise ValueError("Confirm journey steps before building the process view.")
-        if journey.generated_log_id and self.logs.get_log(journey.generated_log_id):
+        source_fingerprints = {
+            log.log_id: _source_fingerprint(log) for log, _ in sources
+        }
+        if (
+            journey.generated_log_id
+            and self.logs.get_log(journey.generated_log_id)
+            and journey.built_source_fingerprints == source_fingerprints
+        ):
             return journey
 
         anchor_log_id = journey.anchor_log_id or journey.log_ids[0]
@@ -623,7 +681,7 @@ class JourneyService:
                 display = values.str.replace(r"\.0$", "", regex=True)
                 activities.loc[present] = base + " " + display.loc[present] + separator + lifecycle
             source_rows = [
-                int(index) + 2 if isinstance(index, int) else str(index)
+                int(index) + log.source_row_offset if isinstance(index, int) else str(index)
                 for index in selected.index
             ]
             event_frames.append(
@@ -650,6 +708,7 @@ class JourneyService:
             ["case_id", "timestamp", "_step_order", "_source_order"],
             kind="stable",
         ).drop(columns=["_step_order", "_source_order"])
+        attribute_provenance = self._enrich_attributes(journey, event_frame, sources)
         finding = _first_finding(event_frame)
         generated = self.logs.save_generated_event_log(
             source_log_id=anchor_log_id,
@@ -667,28 +726,234 @@ class JourneyService:
         self.logs.save_process_context(
             generated.log_id,
             LogProcessContext(
-                summary=(
-                    f"Journey built from {len(sources)} connected files using "
-                    f"{len(relationships)} confirmed relationships and user-confirmed steps."
+                summary=_generated_process_summary(
+                    event_frame,
+                    sources,
+                    relationships,
+                    journey.confirmed_steps,
+                    journey.attribute_mappings,
                 ),
+                language="English",
                 suggested_kpis=[],
             ),
         )
+        if attribute_provenance:
+            generated_payload = self.logs.store.get(generated.log_id) or {}
+            generated_payload["attribute_provenance"] = attribute_provenance
+            self.logs.store.set(generated.log_id, generated_payload)
         updated = journey.model_copy(
             update={
                 "status": "built",
                 "generated_log_id": generated.log_id,
                 "first_finding": finding,
+                "built_source_fingerprints": source_fingerprints,
             }
         )
         return self._save_update(journey, updated)
+
+    def set_source_purpose(self, journey_id: str, log_id: str, purpose: str) -> JourneyRecord:
+        journey = self.get(journey_id)
+        if journey is None:
+            raise LookupError("Journey was not found.")
+        if log_id not in journey.log_ids:
+            raise ValueError("Choose a file that belongs to this journey.")
+        purposes = dict(journey.source_purposes)
+        purposes[log_id] = purpose
+        mappings = (
+            journey.attribute_mappings
+            if purpose == "descriptive_attributes"
+            else [item for item in journey.attribute_mappings if item.source_log_id != log_id]
+        )
+        return self._save_update(
+            journey,
+            journey.model_copy(
+                update={
+                    "source_purposes": purposes,
+                    "attribute_mappings": mappings,
+                    "status": "review_relationships",
+                    "confirmed_relationship": None,
+                    "confirmed_relationships": [],
+                    "confirmed_steps": [],
+                    "example_journey": [],
+                    "generated_log_id": None,
+                    "first_finding": None,
+                    "built_source_fingerprints": {},
+                }
+            ),
+        )
+
+    def validate_attribute_mapping(self, journey_id: str, request: JourneyAttributeMappingRequest) -> JourneyRecord:
+        journey = self.get(journey_id)
+        if journey is None:
+            raise LookupError("Journey was not found.")
+        stored_journey = journey
+        if journey.confirmed_relationships or journey.confirmed_relationship:
+            journey, _, sources = self._mapped_sources(journey_id)
+            anchor_log_id = journey.anchor_log_id
+        else:
+            source_log_ids = list(dict.fromkeys(request.source_log_ids))
+            if len(source_log_ids) < 2 or not set(source_log_ids) <= set(journey.log_ids):
+                raise ValueError("Choose a valid process candidate before adding attributes.")
+            available = {item.suggestion_id: item for item in self.suggest_relationships(journey_id).suggestions}
+            if not request.relationship_suggestion_ids or any(item not in available for item in request.relationship_suggestion_ids):
+                raise ValueError("The selected process connection is no longer available.")
+            candidate_journey = journey.model_copy(update={"log_ids": source_log_ids})
+            raw_sources = self._source_files(candidate_journey)
+            by_id = {log.log_id: (log, frame) for log, frame in raw_sources}
+            relationships = [_revalidate_relationship(available[item], by_id) for item in request.relationship_suggestion_ids]
+            if any(item is None for item in relationships):
+                raise ValueError("The selected process connection is no longer available.")
+            relationships = [item for item in relationships if item is not None]
+            if not _all_files_connected(source_log_ids, relationships):
+                raise ValueError("Connect every file in the selected process before adding attributes.")
+            anchor = _recommended_anchor_log_id(candidate_journey, raw_sources, relationships)
+            anchor_log_id = anchor
+            sources = _propagate_case_ids(anchor, raw_sources, relationships)
+        source_by_id = {log.log_id: (log, frame) for log, frame in sources}
+        selected = source_by_id.get(request.source_log_id)
+        if selected is None:
+            raise ValueError("Choose an uploaded descriptive file from this journey.")
+        log, lookup = selected
+        if stored_journey.source_purposes.get(log.log_id) == "excluded":
+            raise ValueError("An excluded file cannot add descriptive attributes.")
+        if (
+            len(set(request.attribute_columns)) != len(request.attribute_columns)
+            or request.source_identifier_column in request.attribute_columns
+            or request.source_identifier_column not in lookup.columns
+            or any(column not in lookup.columns for column in request.attribute_columns)
+        ):
+            raise ValueError("Choose confirmed identifier and attribute columns.")
+        labels = {column: request.output_labels.get(column, column).strip() for column in request.attribute_columns}
+        protected = {"case_id", "activity", "timestamp", "source_file", "source_log_id", "source_row_number", "source_column"}
+        existing_labels = {
+            label.casefold()
+            for item in stored_journey.attribute_mappings
+            if item.source_log_id != log.log_id
+            for label in item.output_labels.values()
+        }
+        label_keys = [value.casefold() for value in labels.values()]
+        if (
+            any(not value for value in labels.values())
+            or len(set(label_keys)) != len(labels)
+            or any(value in protected or value in existing_labels for value in label_keys)
+        ):
+            raise ValueError("Attribute output names must be unique and cannot overwrite process fields.")
+        work = lookup.copy()
+        work["__lookup_id__"] = work[request.source_identifier_column].map(_normalize)
+        work = work[work["__lookup_id__"].ne("")]
+        conflicts = work.groupby("__lookup_id__")[request.attribute_columns].nunique(dropna=False).gt(1).any(axis=1)
+        if conflicts.any():
+            raise ValueError("This file has conflicting values for one identifier; clean it or use it as process history.")
+        work = work.drop_duplicates(subset=["__lookup_id__", *request.attribute_columns], keep="first")
+        anchor_frame = next(frame for source, frame in sources if source.log_id == anchor_log_id)
+        cases = {key for value in anchor_frame["__case_id__"] if (key := _normalize(value))}
+        lookup_ids = set(work["__lookup_id__"])
+        mapping = JourneyAttributeMapping(
+            source_log_id=log.log_id,
+            source_structure_fingerprint=_source_fingerprint(log),
+            source_identifier_column=request.source_identifier_column,
+            attribute_columns=request.attribute_columns, output_labels=labels,
+            cardinality="many_process_to_one_attribute", matched_count=len(cases & lookup_ids),
+            unmatched_count=len(cases - lookup_ids), coverage=round(len(cases & lookup_ids) / max(len(cases), 1), 4),
+            source_rows={str(row["__lookup_id__"]): int(index) + log.source_row_offset for index, row in work.iterrows()},
+        )
+        mappings = [item for item in stored_journey.attribute_mappings if item.source_log_id != log.log_id] + [mapping]
+        return self._save_update(
+            stored_journey,
+            stored_journey.model_copy(
+                update={
+                    "anchor_log_id": anchor_log_id,
+                    "attribute_mappings": mappings,
+                    "generated_log_id": None,
+                    "first_finding": None,
+                    "built_source_fingerprints": {},
+                }
+            ),
+        )
+
+    def _enrich_attributes(self, journey: JourneyRecord, events: pd.DataFrame, sources) -> list[dict]:
+        by_id = {log.log_id: (log, frame) for log, frame in sources}
+        provenance = []
+        for mapping in journey.attribute_mappings:
+            selected = by_id.get(mapping.source_log_id)
+            if selected is None:
+                raise ValueError("An attribute source is no longer available.")
+            log, lookup = selected
+            if (
+                mapping.source_structure_fingerprint != _source_fingerprint(log)
+                or mapping.source_identifier_column not in lookup.columns
+                or any(column not in lookup.columns for column in mapping.attribute_columns)
+            ):
+                raise ValueError("An attribute source structure changed; confirm it again.")
+            work = lookup.copy()
+            work["__lookup_id__"] = work[mapping.source_identifier_column].map(_normalize)
+            work = work[work["__lookup_id__"].ne("")]
+            if work.groupby("__lookup_id__")[mapping.attribute_columns].nunique(dropna=False).gt(1).any(axis=1).any():
+                raise ValueError("An attribute source now has conflicting values; it was not applied.")
+            indexed = work.drop_duplicates(subset=["__lookup_id__", *mapping.attribute_columns], keep="first").set_index("__lookup_id__")
+            for column in mapping.attribute_columns:
+                label = mapping.output_labels[column]
+                if label in events.columns:
+                    raise ValueError("An attribute output name conflicts with the generated process fields.")
+                events[label] = events["case_id"].map(_normalize).map(indexed[column])
+            provenance.append({"source_log_id": log.log_id, "source_filename": log.original_filename, **mapping.model_dump(mode="json")})
+        return provenance
+
+    def build_selected_event_log(
+        self,
+        journey_id: str,
+        request: JourneyBuildRequest,
+    ) -> JourneyRecord:
+        journey = self.get(journey_id)
+        if journey is None:
+            raise LookupError("Journey was not found.")
+        source_log_ids = list(dict.fromkeys(request.source_log_ids))
+        if len(source_log_ids) < 2 or not set(source_log_ids) <= set(journey.log_ids):
+            raise ValueError("Choose a valid process candidate before building.")
+        available = {
+            item.suggestion_id: item
+            for item in self.suggest_relationships(journey_id).suggestions
+        }
+        if not request.suggestion_ids or any(item not in available for item in request.suggestion_ids):
+            raise ValueError("Relationship suggestion is no longer available.")
+        selected_journey = journey.model_copy(update={"log_ids": source_log_ids})
+        sources = self._source_files(selected_journey)
+        source_by_id = {log.log_id: (log, frame) for log, frame in sources}
+        relationships = [
+            _revalidate_relationship(available[item], source_by_id)
+            for item in dict.fromkeys(request.suggestion_ids)
+        ]
+        if any(item is None for item in relationships):
+            raise ValueError("Relationship suggestion is no longer available.")
+        relationships = [item for item in relationships if item is not None]
+        if not _all_files_connected(source_log_ids, relationships):
+            raise ValueError("Connect every file in the selected process before building.")
+        steps = [step for step in request.steps if step.included]
+        if len(steps) < 2 or any(
+            step.source_log_id not in source_by_id
+            or step.timestamp_column not in source_by_id[step.source_log_id][1].columns
+            for step in steps
+        ):
+            raise ValueError("Confirm at least two valid process steps before building.")
+        anchor_log_id = _recommended_anchor_log_id(selected_journey, sources, relationships)
+        prepared = selected_journey.model_copy(update={
+            "status": "steps_confirmed",
+            "anchor_log_id": anchor_log_id,
+            "confirmed_relationship": relationships[0],
+            "confirmed_relationships": relationships,
+            "confirmed_steps": request.steps,
+            "generated_log_id": None,
+            "first_finding": None,
+        })
+        self.store.set(journey_id, prepared.model_dump(mode="json"))
+        return self.build_event_log(journey_id)
 
     def _source_files(self, journey: JourneyRecord):
         logs = [self.logs.get_log(log_id) for log_id in journey.log_ids]
         if any(log is None for log in logs):
             raise LookupError("A file used by this journey is no longer available.")
         return [
-            (log, read_event_log(Path(log.stored_path)))
+            (log, self.logs.read_frame(log))
             for log in logs
             if log is not None
         ]
@@ -716,7 +981,7 @@ class JourneyService:
         if any(log is None for log in logs):
             raise LookupError("A file used by this journey is no longer available.")
         sources = [
-            (log, read_event_log(Path(log.stored_path)))
+            (log, self.logs.read_frame(log))
             for log in logs
             if log is not None
         ]
@@ -751,15 +1016,15 @@ def _preview_steps(
         )
 
     events: list[JourneyStepEvent] = []
-    source_by_id = {log.log_id: frame for log, frame in sources}
+    source_by_id = {log.log_id: (log, frame) for log, frame in sources}
     for step in steps:
         if not step.included or step.source_log_id not in source_by_id:
             continue
-        frame = source_by_id[step.source_log_id]
+        log, frame = source_by_id[step.source_log_id]
         if step.timestamp_column not in frame.columns:
             continue
         matching = frame[frame["__case_id__"].map(lambda value: str(value) == case_id)]
-        for row_number, (_, row) in enumerate(matching.iterrows(), 1):
+        for row_index, row in matching.iterrows():
             timestamp = pd.to_datetime(row[step.timestamp_column], errors="coerce")
             if pd.isna(timestamp):
                 continue
@@ -769,7 +1034,7 @@ def _preview_steps(
                     activity_name=_row_activity_name(step, row),
                     timestamp=timestamp.isoformat(),
                     source_filename=step.source_filename,
-                    source_row_number=row_number,
+                    source_row_number=int(row_index) + log.source_row_offset,
                 )
             )
     order = {step.step_id: index for index, step in enumerate(steps)}
@@ -967,12 +1232,17 @@ def _process_candidates(
             if connected
             else mapped_sources
         )
+        event_sources = [
+            item
+            for item in event_sources
+            if journey.source_purposes.get(item[0].log_id) != "descriptive_attributes"
+        ]
         stages = _suggest_steps(event_sources)
         preview = _preview_steps(journey.journey_id, stages, mapped_sources)
         filenames = [log.original_filename for log, _ in component_sources]
         gaps: list[ProcessDataGap] = []
         if not connected:
-            unnamed = any(log.header_detected is False for log, _ in component_sources)
+            unnamed = any(_has_unconfirmed_columns(log) for log, _ in component_sources)
             gaps.append(
                 ProcessDataGap(
                     code="missing_identifier",
@@ -1164,6 +1434,103 @@ def _find_relationship(
     )
 
 
+def _revalidate_relationship(
+    suggestion: RelationshipSuggestion,
+    source_by_id: dict,
+) -> RelationshipSuggestion | None:
+    left_source = source_by_id.get(suggestion.left_log_id)
+    right_source = source_by_id.get(suggestion.right_log_id)
+    if left_source is None or right_source is None:
+        return None
+    left_log, left = left_source
+    right_log, right = right_source
+    if suggestion.left_column not in left.columns or suggestion.right_column not in right.columns:
+        return None
+    left_values = _value_index(left[suggestion.left_column])
+    right_values = _value_index(right[suggestion.right_column])
+    shared = set(left_values) & set(right_values)
+    left_rate = len(shared) / max(len(left_values), 1)
+    right_rate = len(shared) / max(len(right_values), 1)
+    cardinality = _cardinality(left_values, right_values, shared)
+    if len(shared) < 2 or max(left_rate, right_rate) < 0.2 or cardinality == "many_to_many":
+        return None
+    return RelationshipSuggestion(
+        suggestion_id=suggestion.suggestion_id,
+        left_log_id=left_log.log_id,
+        right_log_id=right_log.log_id,
+        left_filename=left_log.original_filename,
+        right_filename=right_log.original_filename,
+        left_column=suggestion.left_column,
+        right_column=suggestion.right_column,
+        left_row_count=len(left),
+        right_row_count=len(right),
+        matched_distinct_count=len(shared),
+        left_match_rate=round(left_rate, 4),
+        right_match_rate=round(right_rate, 4),
+        unmatched_left_distinct_count=len(left_values) - len(shared),
+        unmatched_right_distinct_count=len(right_values) - len(shared),
+        duplicate_left_rows=sum(max(0, len(rows) - 1) for rows in left_values.values()),
+        duplicate_right_rows=sum(max(0, len(rows) - 1) for rows in right_values.values()),
+        cardinality=cardinality,
+        sample_matches=[left_values[key][0] for key in sorted(shared)[:5]],
+        unmatched_left_examples=[left_values[key][0] for key in sorted(set(left_values) - shared)[:5]],
+        unmatched_right_examples=[right_values[key][0] for key in sorted(set(right_values) - shared)[:5]],
+        rationale=[
+            f"{len(shared)} distinct values appear in both columns.",
+            f"{left_rate:.1%} of {left_log.original_filename} identifiers have a match.",
+            _cardinality_explanation(cardinality),
+        ],
+    )
+
+
+def _generated_process_summary(
+    events: pd.DataFrame,
+    sources,
+    relationships: list[RelationshipSuggestion],
+    steps: list[JourneyStep],
+    attribute_mappings: list[JourneyAttributeMapping] | None = None,
+) -> str:
+    item_count = events["case_id"].nunique()
+    step_count = sum(step.included for step in steps)
+    summary = (
+        f"{item_count:,} items moved through {step_count} confirmed steps across "
+        f"{len(sources)} files"
+    )
+    timestamps = pd.to_datetime(events["timestamp"], errors="coerce").dropna()
+    if not timestamps.empty:
+        start, end = timestamps.min(), timestamps.max()
+        summary += f" between {_plain_date(start)} and {_plain_date(end)}"
+    summary += "."
+    if not relationships:
+        return summary
+    summary += f" {len(relationships)} confirmed connection(s) were used."
+    limitation = min(
+        relationships,
+        key=lambda item: min(item.left_match_rate, item.right_match_rate),
+    )
+    coverage = min(limitation.left_match_rate, limitation.right_match_rate)
+    unmatched = (
+        limitation.unmatched_left_distinct_count
+        + limitation.unmatched_right_distinct_count
+    )
+    if coverage < 1 or unmatched:
+        summary += (
+            f" The lowest match coverage was {coverage:.0%}, leaving "
+            f"{unmatched:,} source identifiers unmatched."
+        )
+    for mapping in attribute_mappings or []:
+        labels = ", ".join(mapping.output_labels.values())
+        summary += (
+            f" {labels} {'were' if len(mapping.output_labels) > 1 else 'was'} available for "
+            f"{mapping.coverage:.0%} of items; {mapping.unmatched_count:,} had no matching reference record."
+        )
+    return summary
+
+
+def _plain_date(value: pd.Timestamp) -> str:
+    return f"{value.day} {value.strftime('%B %Y')}"
+
+
 def _file_summary(log, frame: pd.DataFrame) -> JourneyFileSummary:
     stem = Path(log.original_filename).stem
     words = [
@@ -1186,6 +1553,8 @@ def _recommended_relationships(
     log_ids: list[str],
     suggestions: list[RelationshipSuggestion],
 ) -> list[str]:
+    if not log_ids:
+        return []
     best_by_pair: dict[frozenset[str], RelationshipSuggestion] = {}
     for suggestion in suggestions:
         pair = frozenset((suggestion.left_log_id, suggestion.right_log_id))
@@ -1468,7 +1837,17 @@ def _normalized_values(series: pd.Series) -> dict[str, list[str]]:
 def _normalize(value) -> str:
     if pd.isna(value):
         return ""
+    if isinstance(value, Real) and not isinstance(value, bool) and float(value).is_integer():
+        return str(int(value))
     return str(value).strip().casefold()
+
+
+def _source_fingerprint(log) -> str:
+    return log.structure_fingerprint or log.content_hash or log.log_id
+
+
+def _has_unconfirmed_columns(log) -> bool:
+    return log.header_detected is False and log.confirmed_header_mode is None
 
 
 def _timestamp_columns(frame: pd.DataFrame) -> list[str]:

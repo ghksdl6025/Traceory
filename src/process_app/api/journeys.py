@@ -4,6 +4,9 @@ from process_app.api.errors import error_detail
 from process_app.schemas.api_process_story import ProcessStory
 from process_app.schemas.api_journeys import (
     JourneyCreateRequest,
+    JourneyBuildRequest,
+    JourneyAttributeMappingRequest,
+    JourneySourcePurposeRequest,
     JourneyRecipe,
     JourneyRecipeCompatibility,
     JourneyRecord,
@@ -191,13 +194,38 @@ def mark_investigation_reviewed(journey_id: str) -> JourneyRecord:
 
 
 @router.post("/{journey_id}/build", response_model=JourneyRecord)
-def build_journey_event_log(journey_id: str) -> JourneyRecord:
+def build_journey_event_log(
+    journey_id: str,
+    request: JourneyBuildRequest | None = None,
+) -> JourneyRecord:
     try:
+        if request and request.source_log_ids:
+            return JourneyService().build_selected_event_log(journey_id, request)
         return JourneyService().build_event_log(journey_id)
     except LookupError as error:
         raise HTTPException(404, error_detail("journey_not_found", str(error))) from error
     except ValueError as error:
         raise HTTPException(400, error_detail("journey_not_ready", str(error))) from error
+
+
+@router.post("/{journey_id}/sources/{log_id}/purpose", response_model=JourneyRecord)
+def set_source_purpose(journey_id: str, log_id: str, request: JourneySourcePurposeRequest) -> JourneyRecord:
+    try:
+        return JourneyService().set_source_purpose(journey_id, log_id, request.purpose)
+    except LookupError as error:
+        raise HTTPException(404, error_detail("journey_not_found", str(error))) from error
+    except ValueError as error:
+        raise HTTPException(400, error_detail("invalid_source_purpose", str(error))) from error
+
+
+@router.post("/{journey_id}/attribute-mapping", response_model=JourneyRecord)
+def validate_attribute_mapping(journey_id: str, request: JourneyAttributeMappingRequest) -> JourneyRecord:
+    try:
+        return JourneyService().validate_attribute_mapping(journey_id, request)
+    except LookupError as error:
+        raise HTTPException(404, error_detail("journey_not_found", str(error))) from error
+    except ValueError as error:
+        raise HTTPException(400, error_detail("invalid_attribute_mapping", str(error))) from error
 
 
 @router.get("/{journey_id}/process-story", response_model=ProcessStory)

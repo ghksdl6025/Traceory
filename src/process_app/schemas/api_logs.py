@@ -36,6 +36,11 @@ class LogProcessContext(BaseModel):
     suggested_case_filters: list[SuggestedCaseFilter] = Field(default_factory=list)
 
 
+class LogStructureConfirmation(BaseModel):
+    header_mode: Literal["first_row_is_names", "all_rows_are_data"]
+    columns: list[str] = Field(min_length=1)
+
+
 class LogUploadResponse(BaseModel):
     log_id: str
     original_filename: str
@@ -46,6 +51,10 @@ class LogUploadResponse(BaseModel):
     csv_delimiter: str | None = None
     text_encoding: str | None = None
     header_detected: bool | None = None
+    confirmed_header_mode: Literal["first_row_is_names", "all_rows_are_data"] | None = None
+    source_row_offset: int = 2
+    structure_fingerprint: str | None = None
+    structure_confirmed_at: str | None = None
     columns: list[str] = Field(default_factory=list)
     row_count: int | None = None
     detected_case_column: str | None = None
@@ -60,3 +69,4 @@ class LogUploadResponse(BaseModel):
     transformation_type: Literal["milestone_to_event_log", "journey_event_log"] | None = None
     milestone_mapping: MilestonePreviewRequest | None = None
     transformation_warnings: list[LogValidationIssue] = Field(default_factory=list)
+    attribute_provenance: list[dict] = Field(default_factory=list)

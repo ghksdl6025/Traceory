@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type DragEvent } from "react";
-import { getMilestonePreview } from "../api/logs";
+import { confirmLogStructure, getMilestonePreview } from "../api/logs";
 import { tr } from "../locale";
 import type {
   LogColumnMapping,
@@ -25,7 +25,6 @@ import {
   readUiError,
   roleForUploadColumn,
   SourceProfileSummary,
-  Table,
 } from "./WorkbenchUi";
 
 export function ImportScreen() {
@@ -56,6 +55,14 @@ export function ImportScreen() {
     </section>
   );
 }
+
+function humanizeDataType(dataType: string): string {
+  if (dataType === "datetime") return tr("Date and time", "Datum und Uhrzeit");
+  if (dataType === "number") return tr("Number", "Zahl");
+  if (dataType === "boolean") return tr("Yes / no", "Ja / Nein");
+  if (dataType === "empty") return tr("Empty", "Leer");
+  return tr("Text", "Text");
+}
 function SingleLogImportScreen() {
   const {
     activeLog,
@@ -69,6 +76,7 @@ function SingleLogImportScreen() {
     mappingError,
     confirmColumnMapping,
     confirmMilestoneConversion,
+    openUploadedLog,
     profile,
   } = useWorkbench();
   const [file, setFile] = useState<File | null>(null);
@@ -80,6 +88,10 @@ function SingleLogImportScreen() {
   const [milestoneColumns, setMilestoneColumns] = useState<string[]>([]);
   const [milestoneActivityNames, setMilestoneActivityNames] = useState<Record<string, string>>({});
   const [activeImportStep, setActiveImportStep] = useState(1);
+  const [headerMode, setHeaderMode] = useState<"first_row_is_names" | "all_rows_are_data">("all_rows_are_data");
+  const [columnLabels, setColumnLabels] = useState<string[]>([]);
+  const [structureError, setStructureError] = useState("");
+  const [savingStructure, setSavingStructure] = useState(false);
   const stepTrackRef = useRef<HTMLDivElement | null>(null);
   const mappingRef = useRef<HTMLElement | null>(null);
   const uploading = uploadStatus === "loading";
@@ -105,7 +117,25 @@ function SingleLogImportScreen() {
       timestamp_column: activeLog.column_mapping?.timestamp_column ?? activeLog.detected_timestamp_column ?? null,
       resource_column: activeLog.column_mapping?.resource_column ?? activeLog.detected_resource_column ?? null,
     });
+    setHeaderMode(activeLog.header_detected ? "first_row_is_names" : "all_rows_are_data");
+    setColumnLabels(activeLog.columns);
   }, [activeLog]);
+
+  async function saveStructure() {
+    if (!activeLog) return;
+    setSavingStructure(true);
+    setStructureError("");
+    try {
+      await openUploadedLog((await confirmLogStructure(activeLog.log_id, {
+        header_mode: headerMode,
+        columns: columnLabels,
+      })).log_id);
+    } catch (error) {
+      setStructureError(readUiError(error));
+    } finally {
+      setSavingStructure(false);
+    }
+  }
 
   useEffect(() => {
     if (!isMilestoneTable || !profile) return;
@@ -264,6 +294,24 @@ function SingleLogImportScreen() {
                 <SourceProfileSummary profile={profile.source_profile} />
               </>
             )}
+            {activeLog && !activeLog.confirmed_header_mode && !activeLog.header_detected && (
+              <section className="panel mapping-panel">
+                <h3>{tr("Traceory found no trustworthy column names", "Traceory hat keine verlässlichen Spaltennamen gefunden")}</h3>
+                <p className="muted">{tr("Choose whether row 1 is names or data. Your original file stays unchanged.", "Wählen Sie, ob Zeile 1 Namen oder Daten enthält. Die Originaldatei bleibt unverändert.")}</p>
+                <label><input checked={headerMode === "first_row_is_names"} name="header-mode" onChange={() => setHeaderMode("first_row_is_names")} type="radio" /> {tr("First row contains names", "Erste Zeile enthält Namen")}</label>
+                <label><input checked={headerMode === "all_rows_are_data"} name="header-mode" onChange={() => setHeaderMode("all_rows_are_data")} type="radio" /> {tr("Every row is data", "Jede Zeile enthält Daten")}</label>
+                {headerMode === "all_rows_are_data" && columnLabels.map((label, index) => (
+                  <label className="mapping-field" key={index}>
+                    <span>{tr(`Column ${index + 1} name`, `Name für Spalte ${index + 1}`)}</span>
+                    <input onChange={(event) => setColumnLabels((items) => items.map((item, itemIndex) => itemIndex === index ? event.target.value : item))} value={label} />
+                  </label>
+                ))}
+                {structureError && <ErrorMessage message={structureError} />}
+                <button disabled={savingStructure || columnLabels.some((label) => !label.trim())} onClick={() => void saveStructure()} type="button">
+                  {savingStructure ? tr("Saving and checking...", "Wird gespeichert und geprüft...") : tr("Confirm structure", "Struktur bestätigen")}
+                </button>
+              </section>
+            )}
           </section>
           {previewStatus === "loading" && <section className="panel">{tr("Loading preview...", "Vorschau wird geladen...")}</section>}
           {previewError && <ErrorMessage message={previewError} />}
@@ -372,29 +420,54 @@ function SingleLogImportScreen() {
                 </>
               ) : (
                 <>
-                  <section className="panel mapping-panel" ref={mappingRef}>
-                    <div>
-                      <p className="eyebrow">{tr("Step 3", "Schritt 3")}</p>
-                      <h3>{tr("Confirm event-log columns", "Event-Log-Spalten bestätigen")}</h3>
-                      <p className="muted">
-                        {tr("Before the app builds a process map, confirm which columns mean case, activity, and time.", "Bestätigen Sie vor der Erstellung der Prozesskarte die Spalten für Fall, Aktivität und Zeit.")}
-                      </p>
-                    </div>
-                    <div className="mapping-grid">
-                      <MappingSelect columns={previewColumns} label={tr("Case ID", "Fall-ID")} required value={mapping.case_id_column} onChange={(value) => setMappingColumn("case_id_column", value)} />
-                      <MappingSelect columns={previewColumns} label={tr("Activity", "Aktivität")} required value={mapping.activity_column} onChange={(value) => setMappingColumn("activity_column", value)} />
-                      <MappingSelect columns={previewColumns} label={tr("Timestamp", "Zeitstempel")} required value={mapping.timestamp_column} onChange={(value) => setMappingColumn("timestamp_column", value)} />
-                      <MappingSelect columns={previewColumns} label={tr("Resource", "Ressource")} value={mapping.resource_column} onChange={(value) => setMappingColumn("resource_column", value)} />
-                    </div>
-                    <button disabled={!canConfirmMapping || savingMapping} onClick={() => void confirmColumnMapping(mapping)} type="button">
+                  <section className="mapping-review" ref={mappingRef}>
+                    <section className="panel mapping-panel">
+                      <div>
+                        <p className="eyebrow">{tr("Step 3", "Schritt 3")}</p>
+                        <h3>{tr("Confirm event-log columns", "Event-Log-Spalten bestätigen")}</h3>
+                        <p className="muted">
+                          {tr("Choose the columns that identify each case, its activity, and when it happened.", "Wählen Sie die Spalten für Fall, Aktivität und Zeitpunkt aus.")}
+                        </p>
+                      </div>
+                      <div className="mapping-grid">
+                        <MappingSelect columns={previewColumns} label={tr("Case ID", "Fall-ID")} required value={mapping.case_id_column} onChange={(value) => setMappingColumn("case_id_column", value)} />
+                        <MappingSelect columns={previewColumns} label={tr("Activity", "Aktivität")} required value={mapping.activity_column} onChange={(value) => setMappingColumn("activity_column", value)} />
+                        <MappingSelect columns={previewColumns} label={tr("Timestamp", "Zeitstempel")} required value={mapping.timestamp_column} onChange={(value) => setMappingColumn("timestamp_column", value)} />
+                        <MappingSelect columns={previewColumns} label={tr("Resource", "Ressource")} value={mapping.resource_column} onChange={(value) => setMappingColumn("resource_column", value)} />
+                      </div>
+                    </section>
+                    <section className="panel column-evidence-panel">
+                      <div className="column-evidence-heading">
+                        <div>
+                          <h3>{tr("Check the detected columns", "Erkannte Spalten prüfen")}</h3>
+                          <p className="muted">{tr("Review the suggested use and sample values before continuing.", "Prüfen Sie Vorschlag und Beispielwerte, bevor Sie fortfahren.")}</p>
+                        </div>
+                        <span>{activeLog.columns.length} {tr("columns", "Spalten")}</span>
+                      </div>
+                      <div className="column-evidence-grid">
+                        {activeLog.columns.map((column) => {
+                          const field = profile?.source_profile.fields.find((item) => item.name === column);
+                          const selected = Object.values(mapping).includes(column);
+                          return (
+                            <article className={`column-evidence-card${selected ? " selected" : ""}`} key={column}>
+                              <div className="column-evidence-card-heading">
+                                <strong>{column}</strong>
+                                <span className="role-pill">{roleForUploadColumn(column, activeLog, mapping)}</span>
+                              </div>
+                              <span className="column-data-type">{field ? humanizeDataType(field.data_type) : tr("Not profiled", "Nicht profiliert")}</span>
+                              <div className="column-examples">
+                                <small>{tr("Example values", "Beispielwerte")}</small>
+                                <span>{field?.examples.length ? field.examples.slice(0, 2).join(" · ") : tr("No example available", "Kein Beispiel verfügbar")}</span>
+                              </div>
+                            </article>
+                          );
+                        })}
+                      </div>
+                    </section>
+                    <button className="mapping-submit" disabled={!canConfirmMapping || savingMapping} onClick={() => void confirmColumnMapping(mapping)} type="button">
                       {savingMapping ? tr("Opening map...", "Karte wird geöffnet...") : tr("Confirm mapping and build workbench", "Zuordnung bestätigen und Arbeitsbereich erstellen")}
                     </button>
                   </section>
-                  <Table
-                    title={tr("Detected columns", "Erkannte Spalten")}
-                    columns={[tr("Column", "Spalte"), tr("Detected role", "Erkannte Rolle")]}
-                    rows={activeLog.columns.map((column) => [column, roleForUploadColumn(column, activeLog, mapping)])}
-                  />
                   {profile && (
                     <section className="panel">
                       <h3>{tr("Validation", "Validierung")}</h3>

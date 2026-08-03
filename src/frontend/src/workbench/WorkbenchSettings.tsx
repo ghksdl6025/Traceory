@@ -52,7 +52,10 @@ export function UpdateDialog({
         <div className="update-heading">
           <img src="/traceory-icon.png" alt="" />
           <div>
-            <p className="eyebrow">{tr("Update available", "Update verfügbar")}</p>
+            <p className="eyebrow">
+              {tr("Update available", "Update verfügbar")}
+              {info.is_preview && <span className="pill warning update-preview">{tr("Preview", "Vorschau")}</span>}
+            </p>
             <h2 id="update-title">Traceory v{info.latest_version}</h2>
           </div>
         </div>
@@ -188,6 +191,7 @@ export function SettingsScreen({
             value={updateInfo ? `v${updateInfo.latest_version}` : tr("Not checked", "Nicht geprüft")}
           />
         </div>
+        {updateInfo?.is_preview && <span className="pill warning update-preview">{tr("Preview", "Vorschau")}</span>}
         <div className="button-row">
           <button className="ghost" onClick={() => void checkUpdates()} type="button">{tr("Check for updates", "Nach Updates suchen")}</button>
           {updateInfo?.update_available && (

@@ -10,6 +10,12 @@
   Turn scattered CSV and Excel records into one clear workflow.
 </p>
 
+## 0.6.5
+
+- Faster Process Atlas exploration with reused relationship evidence and one-pass Journey builds.
+- Process Story opens first; advanced map, cases, and variants remain on demand.
+- Generated Journey logs include a deterministic process summary without requiring AI.
+
 <p align="center">
   <img alt="Windows" src="https://img.shields.io/badge/Windows-x64-2f80ed?style=flat-square">
   <img alt="Release" src="https://img.shields.io/badge/release-v0.6.4_preview-39b98a?style=flat-square">

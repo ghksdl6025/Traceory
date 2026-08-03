@@ -23,9 +23,11 @@ import {
   markJourneyInvestigationReviewed,
   previewJourneySteps,
   saveJourneyRecipe,
+  setJourneySourcePurpose,
+  validateJourneyAttributeMapping,
   undoJourney,
 } from "../api/journeys";
-import { uploadLog } from "../api/logs";
+import { confirmLogStructure, uploadLog } from "../api/logs";
 import { tr } from "../locale";
 import type {
   JourneyRecipeCompatibility,
@@ -34,6 +36,7 @@ import type {
   JourneyStepPreviewResponse,
   ProcessAssistanceResponse,
   ProcessDraftResponse,
+  LogUploadResponse,
   RelationshipSuggestionsResponse,
 } from "../types/api";
 import { JourneyKnowledgeGraph } from "./JourneyKnowledgeGraph";
@@ -48,8 +51,10 @@ import {
 } from "./WorkbenchUi";
 
 export function ProcessFirstJourneyBuilder() {
-  const { openUploadedLog } = useWorkbench();
   const [files, setFiles] = useState<File[]>([]);
+  const [uploadedLogs, setUploadedLogs] = useState<LogUploadResponse[]>([]);
+  const [structureLabels, setStructureLabels] = useState<string[]>([]);
+  const [structureHeaderMode, setStructureHeaderMode] = useState<"first_row_is_names" | "all_rows_are_data">("all_rows_are_data");
   const [draft, setDraft] = useState<ProcessDraftResponse | null>(null);
   const [assistance, setAssistance] = useState<ProcessAssistanceResponse | null>(null);
   const [desiredProcess, setDesiredProcess] = useState("");
@@ -58,6 +63,7 @@ export function ProcessFirstJourneyBuilder() {
   const [status, setStatus] = useState<"idle" | "loading" | "ready" | "building">("idle");
   const [error, setError] = useState("");
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const [attributeSelections, setAttributeSelections] = useState<Record<string, { identifier: string; columns: string[] }>>({});
   const activeCandidate = draft?.candidates.find(
     (candidate) => candidate.candidate_id === selectedCandidateId,
   ) ?? draft?.candidates[0] ?? null;
@@ -71,18 +77,19 @@ export function ProcessFirstJourneyBuilder() {
   function selectFiles(selected: FileList | null) {
     setFiles(Array.from(selected ?? []).slice(0, 10));
     setDraft(null);
+    setUploadedLogs([]);
+    setStructureLabels([]);
+    setStructureHeaderMode("all_rows_are_data");
     setAssistance(null);
     setDesiredProcess("");
     setSelectedCandidateId(null);
     setError("");
   }
 
-  async function findProcess() {
-    if (files.length < 2) return;
+  async function startJourney(uploaded: LogUploadResponse[]) {
     setStatus("loading");
     setError("");
     try {
-      const uploaded = await Promise.all(files.map(uploadLog));
       const journey = await createJourney(uploaded.map((log) => log.log_id));
       const found = await getProcessDraft(journey.journey_id);
       setDraft(found);
@@ -101,6 +108,53 @@ export function ProcessFirstJourneyBuilder() {
     } catch (nextError) {
       setError(readUiError(nextError));
       setStatus("idle");
+    }
+  }
+
+  async function findProcess() {
+    if (files.length < 2) return;
+    setStatus("loading");
+    setError("");
+    try {
+      const uploaded = await Promise.all(files.map(uploadLog));
+      const pending = uploaded.find((log) => !log.confirmed_header_mode && !log.header_detected);
+      if (pending) {
+        setUploadedLogs(uploaded);
+        setStructureLabels(pending.columns);
+        setStatus("ready");
+        return;
+      }
+      await startJourney(uploaded);
+    } catch (nextError) {
+      setError(readUiError(nextError));
+      setStatus("idle");
+    }
+  }
+
+  const pendingStructure = uploadedLogs.find((log) => !log.confirmed_header_mode && !log.header_detected) ?? null;
+
+  async function confirmJourneyStructure() {
+    if (!pendingStructure) return;
+    setStatus("loading");
+    setError("");
+    try {
+      const confirmed = await confirmLogStructure(pendingStructure.log_id, {
+        header_mode: structureHeaderMode,
+        columns: structureLabels,
+      });
+      const updated = uploadedLogs.map((log) => log.log_id === confirmed.log_id ? confirmed : log);
+      const next = updated.find((log) => !log.confirmed_header_mode && !log.header_detected);
+      setUploadedLogs(updated);
+      if (next) {
+        setStructureLabels(next.columns);
+        setStructureHeaderMode("all_rows_are_data");
+        setStatus("ready");
+      } else {
+        await startJourney(updated);
+      }
+    } catch (nextError) {
+      setError(readUiError(nextError));
+      setStatus("ready");
     }
   }
 
@@ -130,21 +184,52 @@ export function ProcessFirstJourneyBuilder() {
     setStatus("building");
     setError("");
     try {
-      const allLogIds = new Set(draft.candidates.flatMap((candidate) => candidate.source_log_ids));
-      const targetJourneyId = activeCandidate.source_log_ids.length === allLogIds.size
-        ? draft.journey_id
-        : (await createJourney(activeCandidate.source_log_ids)).journey_id;
-      await confirmJourneyRelationship(
-        targetJourneyId,
-        activeCandidate.relationships.map((item) => item.suggestion_id),
-      );
-      await confirmJourneySteps(targetJourneyId, activeCandidate.stages);
-      const built = await buildJourney(targetJourneyId);
-      if (!built.generated_log_id) throw new Error("Traceory could not build the process view.");
-      await openUploadedLog(built.generated_log_id);
+      sessionStorage.setItem(`traceory:pending-build:${draft.journey_id}`, JSON.stringify({
+        sourceLogIds: activeCandidate.source_log_ids,
+        suggestionIds: activeCandidate.relationships.map((item) => item.suggestion_id),
+        steps: activeCandidate.stages,
+      }));
+      const params = new URLSearchParams({
+        experience: "story",
+        journey: draft.journey_id,
+        story_screen: "process",
+      });
+      window.location.assign(`${window.location.pathname}?${params.toString()}`);
     } catch (nextError) {
       setError(readUiError(nextError));
       setStatus("ready");
+    }
+  }
+
+  async function chooseSourcePurpose(logId: string, purpose: "process_steps" | "descriptive_attributes" | "excluded") {
+    if (!draft || !activeCandidate) return;
+    setError("");
+    try {
+      await setJourneySourcePurpose(draft.journey_id, logId, purpose);
+      const refreshed = await getProcessDraft(draft.journey_id);
+      setDraft(refreshed);
+      setSelectedCandidateId(refreshed.selected_candidate_id);
+    } catch (nextError) {
+      setError(readUiError(nextError));
+    }
+  }
+
+  async function saveAttributes(logId: string) {
+    if (!draft || !activeCandidate) return;
+    const selection = attributeSelections[logId];
+    if (!selection?.identifier || !selection.columns.length) return;
+    setError("");
+    try {
+      await validateJourneyAttributeMapping(draft.journey_id, {
+        source_log_id: logId,
+        source_identifier_column: selection.identifier,
+        attribute_columns: selection.columns,
+        source_log_ids: activeCandidate.source_log_ids,
+        relationship_suggestion_ids: activeCandidate.relationships.map((item) => item.suggestion_id),
+      });
+      setDraft(await getProcessDraft(draft.journey_id));
+    } catch (nextError) {
+      setError(readUiError(nextError));
     }
   }
 
@@ -158,6 +243,7 @@ export function ProcessFirstJourneyBuilder() {
         )}</p>
       </div>
       {!draft ? (
+        <>
         <section className="panel upload-panel">
           <p className="eyebrow">{tr("Step 1", "Schritt 1")}</p>
           <h3>{tr("Add business files", "Geschäftsdateien hinzufügen")}</h3>
@@ -183,6 +269,26 @@ export function ProcessFirstJourneyBuilder() {
             {status === "loading" ? tr("Finding your process...", "Prozess wird gesucht...") : tr("Find my process", "Meinen Prozess finden")}
           </button>
         </section>
+        {pendingStructure && (
+          <section className="panel mapping-panel">
+            <p className="eyebrow">{tr("Confirm this file", "Diese Datei bestätigen")}</p>
+            <h3>{tr(`${pendingStructure.original_filename} has no trustworthy column names`, `${pendingStructure.original_filename} hat keine verlässlichen Spaltennamen`)}</h3>
+            <p className="muted">{tr("Confirm whether the first row contains names before Traceory looks for a process.", "Bestätigen Sie, ob die erste Zeile Namen enthält, bevor Traceory nach einem Prozess sucht.")}</p>
+            <label><input checked={structureHeaderMode === "first_row_is_names"} name="journey-header-mode" onChange={() => setStructureHeaderMode("first_row_is_names")} type="radio" /> {tr("First row contains names", "Erste Zeile enthält Namen")}</label>
+            <label><input checked={structureHeaderMode === "all_rows_are_data"} name="journey-header-mode" onChange={() => setStructureHeaderMode("all_rows_are_data")} type="radio" /> {tr("Every row is data", "Jede Zeile enthält Daten")}</label>
+            {structureHeaderMode === "all_rows_are_data" && structureLabels.map((label, index) => (
+              <label className="mapping-field" key={index}>
+                <span>{tr(`Column ${index + 1} name`, `Name für Spalte ${index + 1}`)}</span>
+                <input onChange={(event) => setStructureLabels((items) => items.map((item, itemIndex) => itemIndex === index ? event.target.value : item))} value={label} />
+              </label>
+            ))}
+            <button disabled={status === "loading" || (structureHeaderMode === "all_rows_are_data" && structureLabels.some((label) => !label.trim()))} onClick={() => void confirmJourneyStructure()} type="button">
+              {status === "loading" ? tr("Saving and checking...", "Wird gespeichert und geprüft...") : tr("Confirm structure", "Struktur bestätigen")}
+            </button>
+          </section>
+        )}
+        {error && <ErrorMessage message={error} />}
+        </>
       ) : (
         <section className="process-atlas-shell">
           <header className="process-atlas-heading">
@@ -361,8 +467,48 @@ export function ProcessFirstJourneyBuilder() {
               <section>
                 <h3>{tr("Supporting files", "Unterstützende Dateien")}</h3>
                 <ul className="process-atlas-files">
-                  {activeCandidate?.source_filenames.map((filename) => (
-                    <li key={filename}><FileText aria-hidden="true" size={17} /><span>{filename}</span></li>
+                  {draft.files?.map((file) => (
+                    <li key={file.log_id}>
+                      <FileText aria-hidden="true" size={17} /><span>{file.filename}</span>
+                      <select
+                        aria-label={`Use ${file.filename} as`}
+                        onChange={(event) => void chooseSourcePurpose(file.log_id, event.target.value as "process_steps" | "descriptive_attributes" | "excluded")}
+                        value={draft.source_purposes?.[file.log_id] ?? "process_steps"}
+                      >
+                        <option value="process_steps">{tr("Process steps", "Prozessschritte")}</option>
+                        <option value="descriptive_attributes">{tr("Descriptive information", "Beschreibende Informationen")}</option>
+                        <option value="excluded">{tr("Do not use", "Nicht verwenden")}</option>
+                      </select>
+                      {draft.source_purposes?.[file.log_id] === "descriptive_attributes" && (
+                        <div className="mapping-field">
+                          <label>
+                            <span>{tr("Shared identifier", "Gemeinsame Kennung")}</span>
+                            <select
+                              onChange={(event) => setAttributeSelections((current) => ({ ...current, [file.log_id]: { identifier: event.target.value, columns: current[file.log_id]?.columns ?? [] } }))}
+                              value={attributeSelections[file.log_id]?.identifier ?? ""}
+                            >
+                              <option value="">{tr("Choose column", "Spalte auswählen")}</option>
+                              {file.columns.map((column) => <option key={column} value={column}>{column}</option>)}
+                            </select>
+                          </label>
+                          {file.columns.filter((column) => column !== attributeSelections[file.log_id]?.identifier).map((column) => (
+                            <label key={column}>
+                              <input
+                                checked={attributeSelections[file.log_id]?.columns.includes(column) ?? false}
+                                onChange={(event) => setAttributeSelections((current) => {
+                                  const previous = current[file.log_id] ?? { identifier: "", columns: [] };
+                                  return { ...current, [file.log_id]: { ...previous, columns: event.target.checked ? [...previous.columns, column] : previous.columns.filter((item) => item !== column) } };
+                                })}
+                                type="checkbox"
+                              /> {column}
+                            </label>
+                          ))}
+                          <button disabled={!attributeSelections[file.log_id]?.identifier || !attributeSelections[file.log_id]?.columns.length} onClick={() => void saveAttributes(file.log_id)} type="button">
+                            {tr("Check and add attributes", "Attribute prüfen und hinzufügen")}
+                          </button>
+                        </div>
+                      )}
+                    </li>
                   ))}
                 </ul>
               </section>

@@ -7,6 +7,7 @@ const view = source("features/process-story/ProcessStoryView.tsx");
 const shell = source("features/process-story/ProcessStoryShell.tsx");
 const app = source("App.tsx");
 const workbench = source("workbench/WorkbenchApp.tsx");
+const journeyBuilder = source("workbench/JourneyBuilder.tsx");
 const styles = source("styles.css");
 
 assert(view.indexOf("const visibleEvidence = useMemo") < view.indexOf('if (state === "loading")'));
@@ -43,6 +44,9 @@ assert(shell.includes('window.addEventListener("popstate", syncLocation)'));
 assert(shell.includes("setLocation(readStoryLocation())"));
 assert(shell.includes("getLog"));
 assert(shell.includes("story.scope.sourceLogIds.map(getLog)"));
+assert(shell.includes("pendingBuild(journeyId)"));
+assert(shell.includes("buildJourney(journeyId, build)"));
+assert(shell.includes("Connecting the confirmed files and preparing the process story."));
 assert(shell.includes("Continue process story"));
 assert(shell.includes("Journey mapping confirmed"));
 assert(shell.includes("experience=workbench&log_id="));
@@ -53,6 +57,9 @@ assert(workbench.includes('label={tr("System", "System")}'));
 assert(workbench.includes('label="AI"'));
 assert(shell.includes("screen: screen === \"home\" || screen === \"files\" ? screen : journeyId ? \"process\" : \"home\""));
 assert(app.includes("<WorkbenchApp />"));
+assert(journeyBuilder.includes("traceory:pending-build:"));
+assert(journeyBuilder.includes("window.location.assign"));
+assert(!journeyBuilder.slice(0, journeyBuilder.indexOf("function JourneyBuilderStart")).includes("openUploadedLog"));
 assert(/@media \(max-width: 1024px\)[\s\S]*?\.process-story-path\s*\{[\s\S]*?flex-direction: column;/.test(styles));
 
 console.log("Process Story regression guards passed.");

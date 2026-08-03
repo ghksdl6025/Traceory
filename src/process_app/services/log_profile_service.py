@@ -34,7 +34,6 @@ from process_app.schemas.api_cases import (
 from process_app.schemas.api_logs import SuggestedCaseFilter, SuggestedKpiDefinition
 from process_app.services.analysis_cache import AnalysisCache
 from process_app.services.log_service import LogService
-from tools.event_log_io import read_event_log
 
 
 CASE_CANDIDATES = ["case_id", "case:concept:name", "Case ID", "case", "id"]
@@ -53,7 +52,7 @@ class LogProfileService:
         if log is None:
             return None
         limit = max(1, min(limit, 100))
-        df = _read_event_log(Path(log.stored_path))
+        df = self.log_service.read_frame(log)
         return LogPreviewResponse(
             log_id=log_id,
             columns=list(df.columns),
@@ -71,7 +70,7 @@ class LogProfileService:
         if cached is not None:
             return cached
 
-        df = _read_event_log(Path(log.stored_path))
+        df = self.log_service.read_frame(log)
         mapping = log.column_mapping or _detect_mapping(list(df.columns))
         issues = _validate(df, mapping)
         diagnosis = _diagnose_input(df, mapping, issues)
@@ -108,7 +107,7 @@ class LogProfileService:
         log = self.log_service.get_log(log_id)
         if log is None:
             return None
-        df = _read_event_log(Path(log.stored_path))
+        df = self.log_service.read_frame(log)
         mapping = log.column_mapping or _detect_mapping(list(df.columns))
         diagnosis = _diagnose_input(df, mapping, _validate(df, mapping))
         case_column = request.case_id_column or diagnosis.candidate_case_id_column
@@ -156,7 +155,7 @@ class LogProfileService:
                         case_id=str(case_value),
                         activity=activity_names[column],
                         timestamp=timestamp.isoformat(),
-                        source_row_number=int(row_index) + 2,
+                        source_row_number=int(row_index) + log.source_row_offset,
                         source_column=column,
                         attributes=attributes,
                     )
@@ -233,7 +232,7 @@ class LogProfileService:
         cached = self.cache.get(log, "cases", cache_parameters, CaseListResponse)
         if cached is not None:
             return cached
-        df = _read_event_log(Path(log.stored_path))
+        df = self.log_service.read_frame(log)
         mapping = log.column_mapping or _detect_mapping(list(df.columns))
         work = _case_work(df, mapping)
         summaries = _case_summaries(work, mapping)
@@ -259,7 +258,7 @@ class LogProfileService:
         log = self.log_service.get_log(log_id)
         if log is None:
             return None
-        df = _read_event_log(Path(log.stored_path))
+        df = self.log_service.read_frame(log)
         mapping = log.column_mapping or _detect_mapping(list(df.columns))
         work = _case_work(df, mapping)
         case_df = work[work[mapping.case_id_column].astype(str) == case_id]
@@ -287,10 +286,10 @@ class LogProfileService:
         log = self.log_service.get_log(log_id)
         if log is None:
             return None
-        if source_row_number < 2:
-            raise ValueError("Source row numbers start at 2 because row 1 is the header.")
-        frame = _read_event_log(Path(log.stored_path))
-        row_index = source_row_number - 2
+        if source_row_number < log.source_row_offset:
+            raise ValueError(f"Source row numbers start at {log.source_row_offset} for this file.")
+        frame = self.log_service.read_frame(log)
+        row_index = source_row_number - log.source_row_offset
         if row_index >= len(frame):
             return None
         row = frame.iloc[row_index]
@@ -323,7 +322,7 @@ class LogProfileService:
         cached = self.cache.get(log, "variants", cache_parameters, VariantListResponse)
         if cached is not None:
             return cached
-        df = _read_event_log(Path(log.stored_path))
+        df = self.log_service.read_frame(log)
         mapping = log.column_mapping or _detect_mapping(list(df.columns))
         work = _case_work(df, mapping)
         if filter_context:
@@ -350,7 +349,7 @@ class LogProfileService:
         log = self.log_service.get_log(log_id)
         if log is None:
             return None
-        df = _read_event_log(Path(log.stored_path))
+        df = self.log_service.read_frame(log)
         mapping = log.column_mapping or _detect_mapping(list(df.columns))
         work = _case_work(df, mapping)
         suggested_filters = log.process_context.suggested_case_filters if log.process_context else []
@@ -366,7 +365,7 @@ class LogProfileService:
         log = self.log_service.get_log(log_id)
         if log is None:
             return None
-        df = _read_event_log(Path(log.stored_path))
+        df = self.log_service.read_frame(log)
         mapping = log.column_mapping or _detect_mapping(list(df.columns))
         work = _case_work(df, mapping)
         summaries = _case_summaries(work, mapping)
@@ -442,7 +441,7 @@ class LogProfileService:
         log = self.log_service.get_log(log_id)
         if log is None:
             return None
-        df = _read_event_log(Path(log.stored_path))
+        df = self.log_service.read_frame(log)
         mapping = log.column_mapping or _detect_mapping(list(df.columns))
         summaries = _case_summaries(_case_work(df, mapping), mapping)
         left_cases = [case for case in summaries if case.variant == left_variant]
@@ -471,19 +470,6 @@ class LogProfileService:
             right_only_transitions=sorted(right_transitions - left_transitions),
             average_duration_difference_seconds=duration_difference,
         )
-
-
-def _read_event_log(path: Path) -> pd.DataFrame:
-    try:
-        return read_event_log(path)
-    except UnicodeDecodeError as exc:
-        raise ValueError("Could not decode event log as UTF-8.") from exc
-    except pd.errors.EmptyDataError as exc:
-        raise ValueError("Event-log file is empty or has no columns.") from exc
-    except pd.errors.ParserError as exc:
-        raise ValueError(f"Malformed event log: {exc}") from exc
-    except Exception as exc:
-        raise ValueError(f"Could not parse event log: {exc}") from exc
 
 
 def _detect_mapping(columns: list[str]) -> LogColumnMapping:

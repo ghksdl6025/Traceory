@@ -14,7 +14,7 @@ from process_app.config import settings
 from process_app.version import __version__
 
 
-RELEASE_API_URL = "https://api.github.com/repos/ghksdl6025/Traceory/releases/latest"
+RELEASES_API_URL = "https://api.github.com/repos/ghksdl6025/Traceory/releases"
 INSTALLER_PREFIX = "Traceory-Setup-"
 _lock = threading.Lock()
 # ponytail: one desktop user and one update at a time; use per-user jobs if this becomes a hosted service.
@@ -23,7 +23,7 @@ _download: dict[str, Any] = {"status": "idle", "progress": 0}
 
 class UpdateService:
     def check(self) -> dict[str, Any]:
-        release = _read_json(RELEASE_API_URL)
+        release = max(_read_json(RELEASES_API_URL), key=lambda item: _version_tuple(str(item.get("tag_name", "")).lstrip("v")))
         tag = str(release.get("tag_name", "")).lstrip("v")
         assets = {asset["name"]: asset for asset in release.get("assets", [])}
         installer_name = f"{INSTALLER_PREFIX}{tag}.exe"
@@ -31,6 +31,7 @@ class UpdateService:
         return {
             "current_version": __version__,
             "latest_version": tag,
+            "is_preview": bool(release.get("prerelease")),
             "update_available": _version_tuple(tag) > _version_tuple(__version__),
             "release_name": release.get("name") or f"Traceory v{tag}",
             "release_notes": release.get("body") or "",
@@ -106,7 +107,7 @@ def _request(url: str) -> urllib.request.Request:
     )
 
 
-def _read_json(url: str) -> dict[str, Any]:
+def _read_json(url: str) -> list[dict[str, Any]]:
     with urllib.request.urlopen(_request(url), timeout=15) as response:
         return json.load(response)
 

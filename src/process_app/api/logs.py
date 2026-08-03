@@ -17,7 +17,7 @@ from process_app.schemas.api_log_profile import (
     MilestonePreviewResponse,
     SourceRowResponse,
 )
-from process_app.schemas.api_logs import LogProcessContext, LogUploadResponse
+from process_app.schemas.api_logs import LogProcessContext, LogStructureConfirmation, LogUploadResponse
 from process_app.schemas.api_process_map import ProcessMapResponse
 from process_app.services.log_profile_service import LogProfileService
 from process_app.services.log_service import LogService, LogUploadError
@@ -76,6 +76,17 @@ def get_log(log_id: str) -> LogUploadResponse:
     log = LogService().get_log(log_id)
     if log is None:
         raise HTTPException(status_code=404, detail=error_detail("log_not_found", "Log not found"))
+    return log
+
+
+@router.post("/{log_id}/structure", response_model=LogUploadResponse)
+def confirm_log_structure(log_id: str, request: LogStructureConfirmation) -> LogUploadResponse:
+    try:
+        log = LogService().confirm_structure(log_id, request.header_mode, request.columns)
+    except LogUploadError as exc:
+        raise HTTPException(400, error_detail(exc.error_code, exc.message)) from exc
+    if log is None:
+        raise HTTPException(404, error_detail("log_not_found", "Log not found"))
     return log
 
 

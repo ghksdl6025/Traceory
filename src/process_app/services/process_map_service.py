@@ -1,4 +1,3 @@
-from pathlib import Path
 from typing import Literal
 
 import pandas as pd
@@ -14,7 +13,6 @@ from process_app.schemas.api_process_map import (
 from process_app.services.log_profile_service import (
     _detect_mapping,
     _apply_case_filter_context,
-    _read_event_log,
 )
 from process_app.services.analysis_cache import AnalysisCache
 from process_app.services.log_service import LogService
@@ -48,7 +46,7 @@ class ProcessMapService:
         cached = self.cache.get(log, "process_map", cache_parameters, ProcessMapResponse)
         if cached is not None:
             return cached
-        df = _read_event_log(Path(log.stored_path))
+        df = self.log_service.read_frame(log)
         mapping = log.column_mapping or _detect_mapping(list(df.columns))
         warnings = _mapping_warnings(df, mapping)
         if df.empty:

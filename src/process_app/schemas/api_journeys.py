@@ -136,6 +136,11 @@ class JourneyRecord(BaseModel):
     recipe_version: int = 1
     applied_recipe_id: str | None = None
     undo_available: bool = False
+    relationship_suggestion_cache: dict = Field(default_factory=dict)
+    relationship_suggestion_source_fingerprints: dict[str, str] = Field(default_factory=dict)
+    source_purposes: dict[str, Literal["process_steps", "descriptive_attributes", "excluded"]] = Field(default_factory=dict)
+    attribute_mappings: list["JourneyAttributeMapping"] = Field(default_factory=list)
+    built_source_fingerprints: dict[str, str] = Field(default_factory=dict)
 
 
 class RelationshipSuggestionsResponse(BaseModel):
@@ -178,6 +183,8 @@ class ProcessDraftResponse(BaseModel):
     advanced_relationships: list[RelationshipSuggestion] = Field(default_factory=list)
     candidates: list[ProcessCandidate] = Field(default_factory=list)
     selected_candidate_id: str | None = None
+    files: list[JourneyFileSummary] = Field(default_factory=list)
+    source_purposes: dict[str, Literal["process_steps", "descriptive_attributes", "excluded"]] = Field(default_factory=dict)
 
 
 class ProcessAssistanceRequest(BaseModel):
@@ -238,3 +245,35 @@ class RelationshipConfirmRequest(BaseModel):
     suggestion_ids: list[str] = Field(default_factory=list)
     rejected_suggestion_ids: list[str] = Field(default_factory=list)
     anchor_log_id: str | None = None
+
+
+class JourneyBuildRequest(BaseModel):
+    source_log_ids: list[str] = Field(default_factory=list)
+    suggestion_ids: list[str] = Field(default_factory=list)
+    steps: list[JourneyStep] = Field(default_factory=list)
+
+
+class JourneySourcePurposeRequest(BaseModel):
+    purpose: Literal["process_steps", "descriptive_attributes", "excluded"]
+
+
+class JourneyAttributeMappingRequest(BaseModel):
+    source_log_id: str
+    source_identifier_column: str
+    attribute_columns: list[str] = Field(min_length=1)
+    output_labels: dict[str, str] = Field(default_factory=dict)
+    source_log_ids: list[str] = Field(default_factory=list)
+    relationship_suggestion_ids: list[str] = Field(default_factory=list)
+
+
+class JourneyAttributeMapping(BaseModel):
+    source_log_id: str
+    source_structure_fingerprint: str = ""
+    source_identifier_column: str
+    attribute_columns: list[str]
+    output_labels: dict[str, str]
+    cardinality: Literal["one_to_one", "many_process_to_one_attribute"]
+    matched_count: int
+    unmatched_count: int
+    coverage: float
+    source_rows: dict[str, int] = Field(default_factory=dict)

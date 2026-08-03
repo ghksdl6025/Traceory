@@ -196,7 +196,7 @@ export function WorkbenchApp() {
           </div>
         </header>
 
-        <main className="workbench-content">
+        <main className={`workbench-content${screen === "import" ? " import-content" : ""}`}>
           {screen === "import" && <ImportScreen />}
           {screen === "logs" && <LogsScreen />}
           {screen === "map" && <MapScreen />}

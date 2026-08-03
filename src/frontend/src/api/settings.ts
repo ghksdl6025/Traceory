@@ -18,6 +18,7 @@ export type StorageAreaStatus = {
 export type UpdateInfo = {
   current_version: string;
   latest_version: string;
+  is_preview: boolean;
   update_available: boolean;
   release_name: string;
   release_notes: string;

@@ -15,6 +15,7 @@ type ProcessStoryViewProps = {
   state?: ProcessStoryDisplayState;
   errorMessage?: string;
   onRetry?: () => void;
+  loadingMessage?: string;
 };
 
 function stagePositionLabel(stage: ProcessStoryViewModel["stages"][number], index: number, total: number): string {
@@ -85,7 +86,7 @@ function phaseStatus(phase: AskPhase, events: RunEvent[], lifecycleStatus?: stri
   return "waiting";
 }
 
-export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry }: ProcessStoryViewProps) {
+export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry, loadingMessage }: ProcessStoryViewProps) {
   const [selectedStageId, setSelectedStageId] = useState<string | null>(null);
   const [selectedFindingId, setSelectedFindingId] = useState<string | null>(null);
   const [selectedCaseId, setSelectedCaseId] = useState<string | null>(null);
@@ -226,6 +227,7 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
       <section className="process-story" aria-busy="true" aria-label="Building your process story">
         <p className="eyebrow">{tr("Current process", "Aktueller Prozess")}</p>
         <div className="process-story-skeleton title" />
+        {loadingMessage && <p className="process-story-loading-copy">{loadingMessage}</p>}
         <p className="process-story-loading-copy">{tr("Finding the work sequence and checking timing.", "Arbeitsablauf und Zeitangaben werden geprüft.")}</p>
         <div className="process-story-path process-story-skeletons" aria-hidden="true">
           {[1, 2, 3, 4].map((item) => <span className="process-story-skeleton stage" key={item} />)}

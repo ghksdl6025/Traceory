@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 from fastapi import UploadFile
+import pandas as pd
 
 from process_app.config import settings
 from process_app.schemas.api_log_profile import (
@@ -17,7 +18,7 @@ from process_app.schemas.api_log_profile import (
 from process_app.schemas.api_logs import LogProcessContext, LogUploadResponse
 from process_app.storage.file_store import JsonFileStore
 from process_app.storage.paths import ensure_app_dirs
-from tools.event_log_io import detect_delimited_text_format, read_event_log
+from tools.event_log_io import SourceStructure, detect_delimited_text_format, detect_source_structure, read_event_log
 
 
 class LogUploadError(ValueError):
@@ -106,12 +107,81 @@ class LogService:
         if same_content:
             payload["column_mapping"] = same_content.get("column_mapping")
             payload["process_context"] = same_content.get("process_context", payload["process_context"])
+            for key in (
+                "confirmed_header_mode", "header_detected", "columns", "row_count",
+                "source_row_offset", "structure_fingerprint", "structure_confirmed_at",
+                "detected_case_column", "detected_activity_column",
+                "detected_timestamp_column", "detected_resource_column",
+            ):
+                if key in same_content:
+                    payload[key] = same_content[key]
         self.store.set(log_id, payload)
         return LogUploadResponse(**payload)
 
     def get_log(self, log_id: str) -> LogUploadResponse | None:
         payload = self._all_with_identity().get(log_id)
         return LogUploadResponse(**payload) if payload else None
+
+    def read_frame(self, log: LogUploadResponse):
+        structure = SourceStructure(
+            header_mode=log.confirmed_header_mode or (
+                "first_row_is_names" if log.header_detected else "all_rows_are_data"
+            ),
+            columns=log.columns,
+            source_row_offset=log.source_row_offset,
+        )
+        return read_event_log(Path(log.stored_path), structure)
+
+    def confirm_structure(self, log_id: str, header_mode: str, columns: list[str]) -> LogUploadResponse | None:
+        payload = self.store.get(log_id)
+        if payload is None:
+            return None
+        path = Path(payload["stored_path"])
+        detected = detect_source_structure(path)
+        expected_count = len(detected.columns)
+        if header_mode == "first_row_is_names":
+            raw = read_event_log(
+                path,
+                SourceStructure("all_rows_are_data", detected.columns, 1),
+            )
+            if raw.empty:
+                raise LogUploadError("invalid_column_labels", "The uploaded file has no header row to confirm.")
+            labels = ["" if pd.isna(value) else str(value).strip() for value in raw.iloc[0]]
+        else:
+            labels = [label.strip() for label in columns]
+        protected = {
+            "case_id", "activity", "timestamp", "source_file", "source_log_id",
+            "source_row_number", "source_column", "relationship_status",
+            "transformation_type",
+        }
+        if len(labels) != expected_count or any(not label for label in labels):
+            raise LogUploadError("invalid_column_labels", "Provide one non-empty name for every visible column.")
+        if len({label.casefold() for label in labels}) != len(labels):
+            raise LogUploadError("invalid_column_labels", "Column names must be unique.")
+        if any(label.casefold() in protected for label in labels):
+            raise LogUploadError("invalid_column_labels", "Choose names that do not overwrite Traceory's protected fields.")
+        offset = 2 if header_mode == "first_row_is_names" else 1
+        structure = SourceStructure(header_mode, labels, offset)
+        frame = read_event_log(path, structure)
+        fingerprint = hashlib.sha256(
+            f"{payload.get('content_hash', '')}:{header_mode}:{'|'.join(labels)}".encode()
+        ).hexdigest()
+        updated = dict(payload)
+        updated.update(_metadata_for_columns(
+            detected_format=payload.get("detected_format", path.suffix.lstrip(".")),
+            columns=labels,
+            row_count=len(frame),
+        ))
+        updated.update({
+            "confirmed_header_mode": header_mode,
+            "header_detected": header_mode == "first_row_is_names",
+            "source_row_offset": offset,
+            "structure_fingerprint": fingerprint,
+            "structure_confirmed_at": datetime.now(UTC).isoformat(),
+            "column_mapping": None,
+        })
+        self.store.set(log_id, updated)
+        return LogUploadResponse(**updated)
 
     def save_generated_event_log(
         self,
@@ -217,26 +287,24 @@ def _detect_metadata(path: Path) -> dict:
 
     if detected_format == "xlsx":
         try:
-            frame = read_event_log(path)
+            structure = detect_source_structure(path)
+            frame = read_event_log(path, structure)
         except Exception:
             return {"detected_format": "xlsx", "columns": [], "row_count": None}
         return _metadata_for_columns(
             detected_format="xlsx",
             columns=[str(column) for column in frame.columns],
             row_count=len(frame),
-        )
+        ) | {"header_detected": structure.header_mode == "first_row_is_names", "source_row_offset": structure.source_row_offset}
 
     try:
         text_format = detect_delimited_text_format(path)
+        structure = detect_source_structure(path)
         with path.open(newline="", encoding=text_format.encoding) as handle:
             reader = csv.reader(handle, delimiter=text_format.delimiter)
             first_row = next(reader, [])
-            columns = (
-                first_row
-                if text_format.has_header
-                else [f"Column {index}" for index in range(1, len(first_row) + 1)]
-            )
-            row_count = sum(1 for _ in reader) + (0 if text_format.has_header else bool(first_row))
+            columns = structure.columns
+            row_count = sum(1 for _ in reader) + (0 if structure.header_mode == "first_row_is_names" else bool(first_row))
     except (UnicodeDecodeError, csv.Error):
         return {"detected_format": "csv", "columns": [], "row_count": None}
 
@@ -248,7 +316,8 @@ def _detect_metadata(path: Path) -> dict:
     metadata.update(
         csv_delimiter=text_format.delimiter,
         text_encoding=text_format.encoding,
-        header_detected=text_format.has_header,
+        header_detected=structure.header_mode == "first_row_is_names",
+        source_row_offset=structure.source_row_offset,
     )
     return metadata
 

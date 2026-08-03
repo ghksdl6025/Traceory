@@ -22,7 +22,6 @@ from process_app.schemas.api_process_story import (
 from process_app.services.analysis_cache import AnalysisCache
 from process_app.services.journey_service import JourneyService
 from process_app.services.log_service import LogService
-from tools.event_log_io import read_event_log
 from tools.event_log_tools import detect_rework_loops_core
 from tools.process_mining_core import discover_dfg, ordered_events, variant_counts
 
@@ -102,7 +101,7 @@ class ProcessStoryService:
             return cached
 
         try:
-            frame = read_event_log(Path(log.stored_path))
+            frame = self.logs.read_frame(log)
             story = _compose_story(journey, frame, provenance)
         except (OSError, ValueError, KeyError) as error:
             raise ProcessStoryError(
