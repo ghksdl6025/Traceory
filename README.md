@@ -10,7 +10,11 @@
   Turn scattered CSV and Excel records into one clear workflow.
 </p>
 
-## 0.6.5
+## 0.6.5 Preview
+
+> **Public preview:** Traceory is ready for real-world feedback, but it is not
+> yet a supported production service. Please report confusing workflows,
+> incorrect results, and installation problems through GitHub Issues.
 
 - Faster Process Atlas exploration with reused relationship evidence and one-pass Journey builds.
 - Process Story opens first; advanced map, cases, and variants remain on demand.
@@ -18,16 +22,18 @@
 
 <p align="center">
   <img alt="Windows" src="https://img.shields.io/badge/Windows-x64-2f80ed?style=flat-square">
-  <img alt="Release" src="https://img.shields.io/badge/release-v0.6.4_preview-39b98a?style=flat-square">
+  <img alt="Release" src="https://img.shields.io/badge/release-v0.6.5_preview-39b98a?style=flat-square">
   <img alt="License" src="https://img.shields.io/badge/license-MIT-f28b66?style=flat-square">
 </p>
 
 <p align="center">
   <strong>
-    <a href="https://github.com/ghksdl6025/Traceory/releases/download/v0.6.4/Traceory-Setup-0.6.4.exe">
+    <a href="https://github.com/ghksdl6025/Traceory/releases/download/v0.6.5/Traceory-Setup-0.6.5.exe">
       🪟 Download for Windows
     </a>
   </strong>
+  &nbsp; | &nbsp;
+  <a href="https://github.com/ghksdl6025/Traceory/releases/download/v0.6.5/Traceory-Setup-0.6.5.exe.sha256">SHA-256</a>
   &nbsp; | &nbsp;
   <a href="https://github.com/ghksdl6025/Traceory/releases">All releases</a>
 </p>
@@ -94,7 +100,8 @@ Your event logs, settings, and generated files stay on your computer. Traceory
 does not ship with an API key and does not perform real ERP, email, database,
 or RPA actions.
 
-The preview is currently available for Windows x64. An unsigned preview may
+The preview is collecting feedback and is currently available for Windows x64.
+An unsigned preview may
 show a Windows SmartScreen warning. Release downloads include a matching
 SHA-256 checksum.
 

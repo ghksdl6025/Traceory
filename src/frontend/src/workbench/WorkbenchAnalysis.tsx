@@ -7,12 +7,15 @@ import { useEffect, useMemo, useState } from "react";
 import { adaptProcessMap } from "../adapters/processMapAdapter";
 import { adaptProfile, formatSeconds } from "../adapters/profileAdapter";
 import { getCaseFilterOptions } from "../api/cases";
+import { getSourceRow } from "../api/logs";
 import { localeTag, tr } from "../locale";
 import type {
   CaseFilterContext,
   CaseFilterMetadataResponse,
+  SourceRowResponse,
 } from "../types/api";
 import { useWorkbench } from "./WorkbenchProvider";
+import type { StoryDestinationContext } from "./workbenchTypes";
 
 import {
   CaseFilterGroups,
@@ -34,7 +37,7 @@ import {
   VariantTable,
 } from "./WorkbenchUi";
 
-export function MapScreen() {
+export function MapScreen({ storyContext }: { storyContext?: StoryDestinationContext }) {
   const {
     setScreen,
     activeLog,
@@ -56,10 +59,12 @@ export function MapScreen() {
   const [processContextDraft, setProcessContextDraft] = useState("");
   const [editingProcessContext, setEditingProcessContext] = useState(false);
   const uiProfile = adaptProfile(profile, activeLog);
+  const focusedStageLabels = storyContext?.findingId ? storyContext.stageLabels ?? [] : [];
   const uiMap = useMemo(
-    () => adaptProcessMap(processMap, processMapMetric, topVariantPaths, variants),
-    [processMap, processMapMetric, topVariantPaths, variants],
+    () => adaptProcessMap(processMap, processMapMetric, topVariantPaths, variants, focusedStageLabels),
+    [processMap, processMapMetric, topVariantPaths, variants, focusedStageLabels.join("|")],
   );
+  const focusedMapNodes = uiMap.nodes.filter((node) => node.data.isHighlighted).map((node) => ({ id: node.id }));
   const maxVariantPaths = Math.max(1, Math.min(50, variants?.variants.length ?? processMap?.edges.length ?? 1));
   const loadingProfile = profileStatus === "loading";
   const loadingMap = processMapStatus === "loading" || Boolean(activeLog && !processMap && !processMapError);
@@ -69,10 +74,15 @@ export function MapScreen() {
     setProcessContextDraft(activeLog?.process_context?.summary ?? "");
   }, [activeLog?.log_id, activeLog?.process_context?.summary]);
 
+  useEffect(() => {
+    if (!storyContext?.findingType) return;
+    setProcessMapMetric(storyContext.findingType === "long_wait" ? "performance" : "frequency");
+  }, [storyContext?.findingId, storyContext?.findingType]);
+
   return (
     <div className="map-layout">
       <section className="center-panel">
-        <PageIntro title={tr("Overview", "Übersicht")} description={tr("Understand the process flow, context, and core performance evidence.", "Verstehen Sie Prozessablauf, Kontext und zentrale Leistungskennzahlen.")} />
+        <PageIntro title={tr("Advanced process analysis", "Erweiterte Prozessanalyse")} description={tr("Explore the full process map and detailed performance evidence.", "Untersuchen Sie die vollständige Prozesskarte und detaillierte Leistungsnachweise.")} />
         <OverviewTabs active="map" onChange={setScreen} />
         {activeLog && (
           <section className="process-context-card">
@@ -143,6 +153,40 @@ export function MapScreen() {
             {processContextError && <span className="error-text">{processContextError}</span>}
           </section>
         )}
+        {storyContext?.analysis && (
+          <section className="panel finding-analysis" aria-labelledby="finding-analysis-title">
+            <div>
+              <p className="eyebrow">{tr("SELECTED SIGNAL", "AUSGEWÄHLTER HINWEIS")}</p>
+              <h3 id="finding-analysis-title">{tr("Evidence behind this wait", "Belege für diese Wartezeit")}</h3>
+            </div>
+            <div className="finding-analysis-metrics">
+              <div><span>{tr("Median", "Median")}</span><strong>{formatSeconds(storyContext.analysis.typicalMedianWaitingSeconds)}</strong></div>
+              <div><span>p90</span><strong>{formatSeconds(storyContext.analysis.p90WaitingSeconds)}</strong></div>
+              <div><span>{tr("Review threshold", "Prüfschwelle")}</span><strong>{formatSeconds(storyContext.analysis.reviewThresholdSeconds)}</strong></div>
+              <div><span>{tr("Comparable / excluded", "Vergleichbar / ausgeschlossen")}</span><strong>{storyContext.analysis.sampleCount.toLocaleString()} / {storyContext.analysis.excludedCount.toLocaleString()}</strong></div>
+            </div>
+            <div className="finding-analysis-grid">
+              <div>
+                <h4>{tr("Waiting-time trend", "Trend der Wartezeit")}</h4>
+                {storyContext.analysis.trend.length ? (
+                  <>
+                    <small className="muted">{tr(`Latest ${Math.min(12, storyContext.analysis.trend.length)} of ${storyContext.analysis.trend.length} periods`, `Letzte ${Math.min(12, storyContext.analysis.trend.length)} von ${storyContext.analysis.trend.length} Zeiträumen`)}</small>
+                    <table>
+                      <thead><tr><th>{tr("Period", "Zeitraum")}</th><th>{tr("Median", "Median")}</th><th>{tr("Flagged", "Markiert")}</th><th>n</th></tr></thead>
+                      <tbody>{storyContext.analysis.trend.slice(-12).map((point) => <tr key={point.period}><td>{point.period}</td><td>{formatSeconds(point.median_waiting_seconds)}</td><td>{point.flagged_count.toLocaleString()}</td><td>{point.sample_count.toLocaleString()}</td></tr>)}</tbody>
+                    </table>
+                  </>
+                ) : <p className="muted">{tr("No dated trend is available.", "Kein datierter Trend verfügbar.")}</p>}
+              </div>
+              <div>
+                <h4>{tr("Most common routes", "Häufigste Routen")}</h4>
+                <p><b>{tr("Typical", "Typisch")}:</b> {storyContext.analysis.typicalTopRoute.join(" → ") || "—"}</p>
+                <p><b>{tr("Flagged", "Markiert")}:</b> {storyContext.analysis.flaggedTopRoute.join(" → ") || "—"}</p>
+                {storyContext.analysis.segmentUnavailableReason && <p className="muted"><b>{tr("Segment comparison unavailable", "Segmentvergleich nicht verfügbar")}:</b> {storyContext.analysis.segmentUnavailableReason}</p>}
+              </div>
+            </div>
+          </section>
+        )}
         <div className="page-toolbar" aria-label={tr("Process map controls", "Steuerung der Prozesskarte")}>
           <div className="segmented">
             <MetricToggle metric="frequency" active={processMapMetric} onSelect={setProcessMapMetric} />
@@ -168,9 +212,9 @@ export function MapScreen() {
             <ReactFlow
               edges={uiMap.flowEdges}
               defaultViewport={{ x: 80, y: 40, zoom: 0.95 }}
-              key={`${processMap?.selected_filter_key ?? "all"}-${processMapMetric}-${Math.min(topVariantPaths, maxVariantPaths)}-${uiMap.nodes.length}-${uiMap.flowEdges.length}`}
+              key={`${processMap?.selected_filter_key ?? "all"}-${processMapMetric}-${storyContext?.findingId ?? "all"}-${Math.min(topVariantPaths, maxVariantPaths)}-${uiMap.nodes.length}-${uiMap.flowEdges.length}`}
               fitView
-              fitViewOptions={{ maxZoom: 1.3, minZoom: 0.04, padding: 0.03 }}
+              fitViewOptions={{ maxZoom: 1.3, minZoom: 0.04, nodes: focusedMapNodes.length > 1 ? focusedMapNodes : undefined, padding: storyContext?.findingId ? 0.16 : 0.03 }}
               minZoom={0.04}
               nodes={uiMap.nodes}
               nodesConnectable={false}
@@ -219,7 +263,7 @@ export function StatisticsScreen() {
   return (
     <div className="screen-grid">
       <div>
-        <PageIntro title={tr("Overview", "Übersicht")} description={tr("Review the core process measures and most common execution paths.", "Prüfen Sie zentrale Prozesskennzahlen und die häufigsten Ablaufpfade.")} />
+        <PageIntro title={tr("Advanced process analysis", "Erweiterte Prozessanalyse")} description={tr("Review detailed process measures and execution paths.", "Prüfen Sie detaillierte Prozesskennzahlen und Ablaufpfade.")} />
         <OverviewTabs active="statistics" onChange={setScreen} />
       </div>
       <section className="panel kpi-grid">
@@ -271,7 +315,13 @@ export function StatisticsScreen() {
   );
 }
 
-export function CasesScreen() {
+function eventElapsedLabel(previousTimestamp: string | null, timestamp: string | null): string | null {
+  if (!previousTimestamp || !timestamp) return null;
+  const elapsedSeconds = (new Date(timestamp).getTime() - new Date(previousTimestamp).getTime()) / 1000;
+  return Number.isFinite(elapsedSeconds) && elapsedSeconds >= 0 ? formatSeconds(elapsedSeconds) : null;
+}
+
+export function CasesScreen({ storyContext }: { storyContext?: StoryDestinationContext }) {
   const {
     cases,
     casesStatus,
@@ -287,7 +337,16 @@ export function CasesScreen() {
     processMapError,
     setProcessMapMetric,
     retryProcessMap,
+    selectedCase,
+    selectedCaseStatus,
+    selectedCaseError,
+    selectCase,
   } = useWorkbench();
+  const [cohortSearch, setCohortSearch] = useState("");
+  const [sourceRow, setSourceRow] = useState<SourceRowResponse | null>(null);
+  const [sourceError, setSourceError] = useState("");
+  const [selectedEventIndex, setSelectedEventIndex] = useState(0);
+  const [autoSelectedContextKey, setAutoSelectedContextKey] = useState<string | null>(null);
   const selectedFilter = cases?.available_filters.find((filter) => filter.key === selectedCaseFilterKey);
   const maxPaths = Math.max(1, Math.min(200, processMap?.edges.length ?? 1));
   const [visiblePaths, setVisiblePaths] = useState(maxPaths);
@@ -300,6 +359,169 @@ export function CasesScreen() {
   useEffect(() => {
     setVisiblePaths(maxPaths);
   }, [maxPaths, selectedCaseFilterKey]);
+
+  const cohortIds = useMemo(() => {
+    const query = cohortSearch.trim().toLocaleLowerCase();
+    return (storyContext?.affectedCaseIds ?? []).filter((caseId) => !query || caseId.toLocaleLowerCase().includes(query));
+  }, [cohortSearch, storyContext?.affectedCaseIds]);
+  useEffect(() => {
+    if (!storyContext?.findingId || !storyContext.affectedCaseIds?.length) return;
+    const contextKey = `${storyContext.findingId}:${storyContext.caseId ?? ""}`;
+    if (autoSelectedContextKey === contextKey) return;
+    const initialCaseId = storyContext.caseId && storyContext.affectedCaseIds.includes(storyContext.caseId)
+      ? storyContext.caseId
+      : storyContext.affectedCaseIds[0];
+    setAutoSelectedContextKey(contextKey);
+    void selectCase(initialCaseId);
+  }, [autoSelectedContextKey, storyContext?.findingId, storyContext?.caseId, storyContext?.affectedCaseIds]);
+
+  useEffect(() => {
+    setSelectedEventIndex(Math.max(0, (selectedCase?.events.length ?? 1) - 1));
+    setSourceRow(null);
+  }, [selectedCase?.case_id]);
+
+  const selectedEvidence = storyContext?.evidenceRefs?.filter((reference) => reference.case_id === selectedCase?.case_id) ?? [];
+  const selectedEvent = selectedCase?.events[selectedEventIndex];
+  const mappedEventColumns = new Set([
+    cases?.mapping.case_id_column,
+    cases?.mapping.activity_column,
+    cases?.mapping.timestamp_column,
+    "source_row_number",
+  ].filter((column): column is string => Boolean(column)));
+  const selectedEventAttributes = Object.entries(selectedEvent?.attributes ?? {})
+    .filter(([column]) => !column.startsWith("_") && !mappedEventColumns.has(column));
+  const cohortExportHref = storyContext?.findingId && storyContext.affectedCaseIds
+    ? `data:application/json;charset=utf-8,${encodeURIComponent(JSON.stringify({
+      finding_id: storyContext.findingId,
+      finding_algorithm_version: storyContext.algorithmVersion,
+      scope: storyContext.scope,
+      affected_case_ids: storyContext.affectedCaseIds,
+    }, null, 2))}`
+    : "";
+
+  async function selectSource(reference: NonNullable<StoryDestinationContext["evidenceRefs"]>[number]) {
+    if (!reference.source_log_id || !reference.source_row_number) return;
+    setSourceRow(null);
+    setSourceError("");
+    try {
+      setSourceRow(await getSourceRow(reference.source_log_id, reference.source_row_number));
+    } catch (error) {
+      setSourceError(error instanceof Error ? error.message : tr("The source row could not be loaded.", "Die Quellzeile konnte nicht geladen werden."));
+    }
+  }
+
+  if (storyContext?.findingId && storyContext.affectedCaseIds) {
+    return (
+      <div className="finding-cohort-layout">
+        <section className="panel finding-cohort-list">
+          <PageIntro title={tr("Affected items", "Betroffene Vorgänge")} description={storyContext.findingTitle ?? ""} />
+          <div className="page-toolbar">
+            <label>{tr("Search affected items", "Betroffene Vorgänge suchen")}<input onChange={(event) => setCohortSearch(event.target.value)} placeholder={tr("Search by item ID", "Nach Vorgangs-ID suchen")} type="search" value={cohortSearch} /></label>
+            <a className="button-link ghost" download={`${storyContext.findingId}-affected-items.json`} href={cohortExportHref}>{tr("Export affected items", "Betroffene Vorgänge exportieren")}</a>
+          </div>
+          <p><strong>{cohortIds.length.toLocaleString(localeTag())}</strong> {tr(`of ${storyContext.affectedCaseIds.length.toLocaleString(localeTag())} affected items`, `von ${storyContext.affectedCaseIds.length.toLocaleString(localeTag())} betroffenen Vorgängen`)}</p>
+          <div className="finding-cohort-items" aria-label={tr("Affected items", "Betroffene Vorgänge")}>
+            {cohortIds.map((caseId, index) => (
+              <button aria-pressed={selectedCase?.case_id === caseId} className="process-story-list-item" data-tour={index === 0 ? "affected-case" : undefined} key={caseId} onClick={() => { setSourceRow(null); setSourceError(""); void selectCase(caseId); }} type="button">
+                <strong>{caseId}</strong>
+                <span>{tr("View timeline and source records", "Zeitverlauf und Quelldatensätze anzeigen")}</span>
+              </button>
+            ))}
+          </div>
+        </section>
+        <section className="panel finding-cohort-detail" aria-live="polite">
+          {!selectedCase && selectedCaseStatus !== "loading" && <p className="empty-state">{tr("Select an affected item to inspect its timeline and source records.", "Wählen Sie einen betroffenen Vorgang aus, um Zeitverlauf und Quelldatensätze zu prüfen.")}</p>}
+          {selectedCaseStatus === "loading" && <p>{tr("Loading item timeline…", "Vorgangsverlauf wird geladen…")}</p>}
+          {selectedCaseError && <ErrorMessage message={selectedCaseError} />}
+          {selectedCase && (
+            <>
+              <header className="finding-case-hero" data-tour="case-detail">
+                <div>
+                  <span className="eyebrow">{tr("Affected item", "Betroffener Vorgang")}</span>
+                  <h2>{selectedCase.case_id}</h2>
+                  <p>{tr("Included in", "Enthalten in")}: <strong>{storyContext.findingTitle}</strong></p>
+                </div>
+                <div className="finding-case-metrics">
+                  <span><strong>{selectedCase.event_count.toLocaleString(localeTag())}</strong>{tr(" events", " Ereignisse")}</span>
+                  <span><strong>{formatSeconds(selectedCase.duration_seconds)}</strong>{tr(" total duration", " Gesamtdauer")}</span>
+                </div>
+              </header>
+
+              <section className="finding-case-section" aria-labelledby="finding-case-timeline-title">
+                <div className="finding-case-section-title">
+                  <h3 id="finding-case-timeline-title">{tr("Item timeline", "Vorgangsverlauf")}</h3>
+                  <span>{tr("Select an event for its attributes", "Ereignis für Attribute auswählen")}</span>
+                </div>
+                <div className="finding-event-timeline" role="list">
+                  {selectedCase.events.map((event, index) => {
+                    const elapsed = eventElapsedLabel(selectedCase.events[index - 1]?.timestamp ?? null, event.timestamp);
+                    return (
+                      <button
+                        aria-pressed={selectedEventIndex === index}
+                        className="finding-event"
+                        key={`${event.activity}-${event.timestamp ?? ""}-${index}`}
+                        onClick={() => { setSelectedEventIndex(index); setSourceRow(null); }}
+                        role="listitem"
+                        type="button"
+                      >
+                        <span className="finding-event-index">{index + 1}</span>
+                        <span className="finding-event-copy">
+                          <strong>{event.activity}</strong>
+                          <small>{event.timestamp ? formatShortDateTime(event.timestamp) : tr("Time unavailable", "Zeit nicht verfügbar")}</small>
+                        </span>
+                        {elapsed && <span className="finding-event-elapsed">+{elapsed}</span>}
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+
+              {selectedEvent && (
+                <section className="finding-event-detail" aria-live="polite">
+                  <div className="finding-case-section-title">
+                    <h3>{tr("Selected event", "Ausgewähltes Ereignis")}</h3>
+                    <span>{selectedEventIndex + 1} / {selectedCase.events.length}</span>
+                  </div>
+                  <div className="finding-event-heading">
+                    <strong>{selectedEvent.activity}</strong>
+                    <span>{selectedEvent.timestamp ? formatShortDateTime(selectedEvent.timestamp) : tr("Time unavailable", "Zeit nicht verfügbar")}</span>
+                  </div>
+                  <h4>{tr("Event attributes", "Ereignisattribute")}</h4>
+                  {selectedEventAttributes.length ? (
+                    <dl className="finding-event-attributes">
+                      {selectedEventAttributes.map(([column, value]) => <div key={column}><dt>{column}</dt><dd>{String(value ?? "")}</dd></div>)}
+                    </dl>
+                  ) : <p className="muted">{tr("No additional attributes were recorded for this event.", "Für dieses Ereignis wurden keine zusätzlichen Attribute aufgezeichnet.")}</p>}
+                </section>
+              )}
+
+              <section className="finding-case-section">
+              <div className="finding-case-section-title">
+                <h3>{tr("Finding evidence", "Nachweis zum Hinweis")}</h3>
+                <span>{tr("Open the original spreadsheet row", "Originale Tabellenzeile öffnen")}</span>
+              </div>
+              {selectedEvidence.length ? selectedEvidence.map((reference) => (
+                <button className="process-story-list-item" disabled={!reference.source_log_id || !reference.source_row_number} key={`${reference.source_log_id}:${reference.source_row_number}`} onClick={() => void selectSource(reference)} type="button">
+                  <strong>{reference.label}</strong>
+                  <span>{reference.source_filename}, {tr("row", "Zeile")} {reference.source_row_number}</span>
+                </button>
+              )) : <p className="muted">{tr("No source-row reference is included for this item; its event timeline remains available above.", "Für diesen Vorgang ist kein Quellzeilenverweis enthalten; der Ereignisverlauf bleibt oben verfügbar.")}</p>}
+              {sourceError && <ErrorMessage message={sourceError} />}
+              {sourceRow && (
+                <details className="finding-source-row" open>
+                  <summary>{tr("Original row values", "Werte der Originalzeile")}</summary>
+                  <dl className="process-story-source-values">
+                    {Object.entries(sourceRow.values).map(([column, value]) => <div key={column}><dt>{column}</dt><dd>{String(value ?? "")}</dd></div>)}
+                  </dl>
+                </details>
+              )}
+              </section>
+            </>
+          )}
+        </section>
+      </div>
+    );
+  }
 
   return (
     <div className="cases-layout">

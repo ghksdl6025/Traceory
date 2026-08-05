@@ -130,7 +130,9 @@ export const processStoryFixture = {
       finding_id: "wait-1",
       finding_type: "long_wait",
       title: "Warehouse handling takes longer than usual",
+      title_de: "Die Lagerbearbeitung dauert länger als üblich",
       observed_fact: "22 orders waited at least 26 hours before shipment, compared with a typical wait of 7.2 hours.",
+      observed_fact_de: "22 Bestellungen warteten vor dem Versand mindestens 26 Stunden; üblich sind 7,2 Stunden.",
       interpretation: null,
       severity: "important",
       rank_score: 0.8,
@@ -159,6 +161,17 @@ export const processStoryFixture = {
     },
   ],
   priority_finding_id: "wait-1",
+  priority: {
+    source: "deterministic_fallback",
+    status: "unavailable",
+    finding_id: "wait-1",
+    reason: null,
+    alternative_finding_ids: [],
+    cited_evidence_refs: [],
+    candidate_set_fingerprint: "candidate-hash",
+    ai_model: null,
+    ai_prompt_version: null,
+  },
   suggested_questions: [],
   limitations: [
     {

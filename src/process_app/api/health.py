@@ -12,6 +12,7 @@ def health() -> dict[str, str | bool]:
     return {
         "status": "ok",
         "service": "process-intelligence-api",
-        "ai_configured": app_settings.openai_api_key_configured,
+        "ai_configured": app_settings.ai_enabled,
+        "ai_provider": app_settings.ai_provider,
         "ai_model": app_settings.openai_model,
     }

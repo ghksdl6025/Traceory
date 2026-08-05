@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
+import { ChevronDown, CircleHelp, Clock3, Globe2, Plus, Settings as SettingsIcon } from "lucide-react";
 import { getHealth, type HealthResponse } from "../api/health";
+import { getLogProcessStory, getProcessStory } from "../api/journeys";
 import {
   checkForUpdate,
   getUpdateProgress,
@@ -9,22 +11,25 @@ import {
   type UpdateProgress,
 } from "../api/settings";
 import { getAppLocale, setAppLocale, tr, type AppLocale } from "../locale";
+import { adaptProcessStory } from "../features/process-story/adapter";
 import { OnboardingGuide } from "./OnboardingGuide";
 import { AgentScreen, ArtifactsScreen } from "./WorkbenchAgent";
 import { CasesScreen, MapScreen, StatisticsScreen } from "./WorkbenchAnalysis";
 import { ImportScreen, LogsScreen } from "./WorkbenchImport";
 import { SettingsScreen, UpdateDialog } from "./WorkbenchSettings";
-import { StatusPill, readUiError } from "./WorkbenchUi";
+import { MoreNavigation, StatusPill, readUiError } from "./WorkbenchUi";
 import { useWorkbench } from "./WorkbenchProvider";
-import { type ScreenId } from "./workbenchTypes";
+import { type ScreenId, type StoryDestinationContext } from "./workbenchTypes";
+import { GuidedTour, startInteractiveWalkthrough, type GuidedTourStep } from "./GuidedTour";
 
-const primaryScreens: ScreenId[] = ["import", "map", "agent", "cases"];
+const legacyPrimaryScreens: ScreenId[] = ["map", "agent", "cases"];
+const LEGACY_NAVIGATION_KEY = "traceory:legacy-primary-navigation";
 
 function screenName(screen: ScreenId): string {
   const labels: Partial<Record<ScreenId, [string, string]>> = {
     import: ["Import", "Import"],
-    map: ["Overview", "Übersicht"],
-    statistics: ["Overview", "Übersicht"],
+    map: ["Advanced", "Erweitert"],
+    statistics: ["Advanced", "Erweitert"],
     agent: ["Agent", "Agent"],
     cases: ["Cases", "Fälle"],
     logs: ["History", "Verlauf"],
@@ -37,6 +42,48 @@ function screenName(screen: ScreenId): string {
 
 const ONBOARDING_STORAGE_KEY = "agentic-process-analyst:onboarding-complete";
 
+const storySelectionKeys = ["stage", "finding", "case", "source", "context_finding", "from_story", "priority_source"];
+
+function clearStoryContextHref(): string {
+  const url = new URL(window.location.href);
+  storySelectionKeys.forEach((key) => url.searchParams.delete(key));
+  url.hash = "";
+  return `${url.pathname}?${url.searchParams.toString()}`;
+}
+
+function workbenchTour(screen: ScreenId): GuidedTourStep[] {
+  const content: Record<ScreenId, [string, string]> = {
+    import: [tr("Put in your work file", "Arbeitsdatei hinzufügen"), tr("Add a file, choose three columns, and Traceory draws the process.", "Datei hinzufügen, drei Spalten wählen und Traceory zeichnet den Prozess.")],
+    logs: [tr("Open old work", "Frühere Arbeit öffnen"), tr("Pick an old analysis and continue where you stopped.", "Frühere Analyse auswählen und dort weitermachen, wo Sie aufgehört haben.")],
+    map: [tr("Look closer", "Genauer ansehen"), tr("Change the map, then click the part you want to inspect.", "Karte anpassen und den Teil anklicken, den Sie prüfen möchten.")],
+    statistics: [tr("Compare the numbers", "Zahlen vergleichen"), tr("Choose a measure and look for the biggest difference.", "Kennzahl wählen und nach dem größten Unterschied suchen.")],
+    cases: [tr("Follow one item", "Einem Vorgang folgen"), tr("Pick an item, watch its steps, and open the original row.", "Vorgang wählen, Schritte ansehen und die Originalzeile öffnen.")],
+    agent: [tr("Ask a simple question", "Einfache Frage stellen"), tr("Traceory checks the evidence first, then gives an answer.", "Traceory prüft zuerst die Nachweise und gibt dann eine Antwort.")],
+    artifacts: [tr("Take the result with you", "Ergebnis mitnehmen"), tr("Choose a result and save a copy to your computer.", "Ergebnis auswählen und eine Kopie auf dem Computer speichern.")],
+    settings: [tr("Choose and save", "Auswählen und speichern"), tr("Pick what you want, press Save, and you are ready.", "Auswählen, Speichern drücken und fertig.")],
+  };
+  const [title, body] = content[screen];
+  const pageStep = { title, body };
+  if (screen === "import") return [pageStep];
+  return [
+    pageStep,
+    {
+      title: tr("The top buttons are always here", "Die oberen Schaltflächen bleiben hier"),
+      body: tr("Check the lights, start something new, or press ? for help.", "Lichter prüfen, etwas Neues starten oder ? für Hilfe drücken.")
+    },
+  ];
+}
+
+function storyContextBackHref(logId: string, journeyId: string | null, params: URLSearchParams): string {
+  const target = new URLSearchParams({ experience: "story", story_screen: "process" });
+  target.set(journeyId ? "journey" : "log_id", journeyId ?? logId);
+  for (const key of ["stage", "finding", "case", "source", "context_finding"]) {
+    const value = params.get(key);
+    if (value) target.set(key, value);
+  }
+  return `/?${target.toString()}`;
+}
+
 export function WorkbenchApp() {
   const { screen, setScreen, imported, phase, activeLog, activeRun } = useWorkbench();
   const [locale, setLocale] = useState<AppLocale>(getAppLocale);
@@ -46,9 +93,25 @@ export function WorkbenchApp() {
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [updateProgress, setUpdateProgress] = useState<UpdateProgress | null>(null);
   const [showUpdate, setShowUpdate] = useState(false);
+  const [tourReplay, setTourReplay] = useState(0);
   const [showOnboarding, setShowOnboarding] = useState(
     () => window.localStorage.getItem(ONBOARDING_STORAGE_KEY) !== "true",
   );
+  const journeyId = new URLSearchParams(window.location.search).get("journey");
+  const [storyContext, setStoryContext] = useState<StoryDestinationContext | null>(null);
+  const [legacyNavigation, setLegacyNavigation] = useState(
+    () => window.localStorage.getItem(LEGACY_NAVIGATION_KEY) === "true",
+  );
+  const storyHref = (storyScreen: "home" | "process" | "files") => activeLog
+    ? `/?experience=story&${journeyId ? `journey=${encodeURIComponent(journeyId)}` : `log_id=${encodeURIComponent(activeLog.log_id)}`}&story_screen=${storyScreen}`
+    : null;
+  const processHref = activeLog
+    ? storyContext && storyContext.status !== "invalid"
+      ? storyContext.backHref
+      : storyHref("process")
+    : null;
+  const headerStatusTone = healthError ? "danger" : !health || (health.ai_provider !== "none" && !health.ai_configured) ? "warning" : "success";
+  const headerStatusLabel = healthError ? tr("Needs attention", "Prüfung nötig") : !health ? tr("Checking", "Wird geprüft") : health.ai_provider !== "none" && !health.ai_configured ? tr("Limited", "Eingeschränkt") : tr("Ready", "Bereit");
 
   function finishOnboarding() {
     window.localStorage.setItem(ONBOARDING_STORAGE_KEY, "true");
@@ -58,6 +121,11 @@ export function WorkbenchApp() {
   function changeLocale(nextLocale: AppLocale) {
     setAppLocale(nextLocale);
     setLocale(nextLocale);
+  }
+
+  function changeLegacyNavigation(enabled: boolean) {
+    window.localStorage.setItem(LEGACY_NAVIGATION_KEY, String(enabled));
+    setLegacyNavigation(enabled);
   }
 
   function refreshHealth() {
@@ -88,6 +156,76 @@ export function WorkbenchApp() {
       })
       .catch(() => undefined);
   }, []);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (!activeLog || params.get("from_story") !== "1") {
+      setStoryContext(null);
+      return;
+    }
+
+    let current = true;
+    const backHref = storyContextBackHref(activeLog.log_id, journeyId, params);
+    const clearHref = clearStoryContextHref();
+    setStoryContext({ status: "loading", backHref, clearHref });
+    const wantsAiPriority = params.get("priority_source") === "ai";
+    const request = journeyId
+      ? getProcessStory(journeyId, wantsAiPriority)
+      : getLogProcessStory(activeLog.log_id, wantsAiPriority);
+    request.then((response) => {
+      if (!current) return;
+      const story = adaptProcessStory(response);
+      const findingId = params.get("context_finding") ?? params.get("finding");
+      const finding = findingId ? story.findings.find((item) => item.findingId === findingId) : undefined;
+      const caseId = params.get("case");
+      const stageId = params.get("stage");
+      const stage = stageId ? story.stages.find((item) => item.stageId === stageId) : undefined;
+      const sourceKey = params.get("source");
+      const source = sourceKey && finding
+        ? finding.evidenceRefs.find((item) => `${item.source_log_id ?? ""}:${item.source_row_number ?? ""}` === sourceKey)
+        : undefined;
+      const invalid = Boolean(
+        (!findingId && !stageId)
+        || (findingId && !finding)
+        || (caseId && (!finding || !finding.affectedCaseIds.includes(caseId)))
+        || (sourceKey && (!finding || !source))
+        || (stageId && (!stage || (finding && !finding.stageIds.includes(stageId))))
+        || (params.has("finding") && params.has("context_finding") && params.get("finding") !== params.get("context_finding")),
+      );
+      setStoryContext(invalid ? { status: "invalid", backHref, clearHref } : {
+        status: "valid",
+        backHref,
+        clearHref,
+        findingId: finding?.findingId,
+        findingType: finding?.findingType,
+        findingTitle: finding ? tr(finding.title, finding.titleDe ?? finding.title) : undefined,
+        affectedCount: finding?.affectedCaseCount,
+        populationCount: finding ? story.scope.caseCount : undefined,
+        affectedCaseIds: finding?.affectedCaseIds,
+        stageLabels: finding?.stageIds.map((id) => story.stages.find((item) => item.stageId === id)?.label).filter((label): label is string => Boolean(label)),
+        stageLabel: stage?.label,
+        caseId: caseId ?? source?.case_id ?? undefined,
+        sourceLabel: source?.label,
+        prioritySource: finding?.findingId === story.priorityFindingId ? story.priority.source : undefined,
+        algorithmVersion: response.provenance.finding_algorithm_version,
+        metricDefinition: finding?.findingType === "long_wait"
+          ? tr("Waiting time between the two selected steps", "Wartezeit zwischen den beiden ausgewählten Schritten")
+          : finding?.findingType === "rework"
+            ? tr("Work items that repeat or return to the selected step", "Vorgänge, die den ausgewählten Schritt wiederholen oder zu ihm zurückkehren")
+            : undefined,
+        thresholdSource: finding?.comparison
+          ? tr(`${finding.comparison.reviewThresholdSeconds.toLocaleString()}-second statistical review threshold`, `${finding.comparison.reviewThresholdSeconds.toLocaleString()} Sekunden statistische Prüfschwelle`)
+          : tr("No separate threshold", "Keine separate Schwelle"),
+        exclusions: finding?.limitations,
+        analysis: finding?.comparison ?? undefined,
+        scope: { startAt: story.scope.startAt, endAt: story.scope.endAt },
+        evidenceRefs: finding?.evidenceRefs,
+      });
+    }).catch(() => {
+      if (current) setStoryContext({ status: "invalid", backHref, clearHref });
+    });
+    return () => { current = false; };
+  }, [activeLog?.log_id, journeyId]);
 
   useEffect(() => {
     const url = new URL(window.location.href);
@@ -144,17 +282,43 @@ export function WorkbenchApp() {
     <div className="workbench-shell">
       <aside className="nav-rail">
         <img className="brand-mark" src="/traceory-icon.png" alt="Traceory" title="Traceory" />
-        {primaryScreens.map((id) => (
-          <button
-            className={screen === id || (id === "map" && screen === "statistics") ? "nav-item active" : "nav-item"}
-            disabled={!imported && id !== "import"}
-            key={id}
-            onClick={() => setScreen(id)}
-            type="button"
-          >
-            {screenName(id)}
-          </button>
-        ))}
+        {legacyNavigation ? (
+          <>
+            <button className={screen === "import" ? "nav-item active" : "nav-item"} onClick={() => setScreen("import")} type="button">{screenName("import")}</button>
+            {processHref ? <a className="nav-item button-link" href={processHref}>{tr("Overview", "Übersicht")}</a> : <button className="nav-item" disabled type="button">{tr("Overview", "Übersicht")}</button>}
+            {legacyPrimaryScreens.map((id) => (
+              <button
+                className={screen === id || (id === "map" && screen === "statistics") ? "nav-item active" : "nav-item"}
+                disabled={!imported}
+                key={id}
+                onClick={() => setScreen(id)}
+                type="button"
+              >
+                {screenName(id)}
+              </button>
+            ))}
+          </>
+        ) : (
+          <>
+            {storyHref("home") ? <a className="nav-item button-link" href={storyHref("home")!}>{tr("Home", "Start")}</a> : <button className={screen === "import" ? "nav-item active" : "nav-item"} onClick={() => setScreen("import")} type="button">{tr("Home", "Start")}</button>}
+            {processHref ? <a className="nav-item button-link" href={processHref}>{tr("Process", "Prozess")}</a> : <button className="nav-item" disabled type="button">{tr("Process", "Prozess")}</button>}
+          </>
+        )}
+        <MoreNavigation
+          active={!legacyNavigation && ["map", "statistics", "cases", "artifacts", "settings"].includes(screen)}
+          legacy={legacyNavigation}
+          onLegacyChange={changeLegacyNavigation}
+        >
+          {!legacyNavigation && (
+            <>
+              {storyHref("files") && <a href={storyHref("files")!}>{tr("Files and data trust", "Dateien und Datenstatus")}</a>}
+              <button disabled={!imported} onClick={() => setScreen("map")} type="button">{tr("Advanced analysis", "Erweiterte Analyse")}</button>
+              <button disabled={!imported} onClick={() => setScreen("cases")} type="button">{tr("Find an item", "Vorgang suchen")}</button>
+              <button disabled={!imported} onClick={() => setScreen("artifacts")} type="button">{tr("Export", "Export")}</button>
+              <button onClick={() => setScreen("settings")} type="button">{tr("Settings", "Einstellungen")}</button>
+            </>
+          )}
+        </MoreNavigation>
       </aside>
 
       <div className="workbench-main">
@@ -162,19 +326,11 @@ export function WorkbenchApp() {
           <div>
             <p className="eyebrow">{screenLabel}</p>
             <h1>Traceory</h1>
-            <p>{activeLog?.original_filename ?? tr("Upload a CSV or XLSX event log to begin", "Laden Sie zum Start ein CSV- oder XLSX-Event-Log hoch")}</p>
+            <p className="header-file-row">
+              <span>{activeLog?.original_filename ?? tr("Upload a CSV or XLSX event log to begin", "Laden Sie zum Start ein CSV- oder XLSX-Event-Log hoch")}</span>
+            </p>
           </div>
           <div className="status-row">
-            <StatusPill
-              label={tr("System", "System")}
-              status={healthError ? tr("Unavailable", "Nicht verfügbar") : health ? tr("Operational", "Betriebsbereit") : tr("Checking", "Wird geprüft")}
-              tone={healthError ? "danger" : health ? "success" : "warning"}
-            />
-            <StatusPill
-              label="AI"
-              status={healthError ? tr("Unavailable", "Nicht verfügbar") : health?.ai_configured ? tr("Operational", "Betriebsbereit") : tr("Limited", "Eingeschränkt verfügbar")}
-              tone={healthError ? "danger" : health?.ai_configured ? "success" : "warning"}
-            />
             {(phase === "queued" || phase === "running") && (
               <StatusPill label={tr("Analyzing", "Analyse läuft")} status={tr("In progress", "In Bearbeitung")} tone="info" />
             )}
@@ -184,24 +340,69 @@ export function WorkbenchApp() {
               </button>
             )}
             {activeRun?.approval_id && <span className="pill warning">{tr("Approval needed", "Freigabe erforderlich")}</span>}
-            <label className="language-select">
+            {activeLog && screen !== "import" && (
+              <a className="button-link header-new-action" href="/?experience=workbench&screen=import" title={tr("Import a new log", "Neues Log importieren")}><Plus aria-hidden="true" size={17} /><span>{tr("New analysis", "Neue Analyse")}</span></a>
+            )}
+            <button className="ghost header-utility-action" onClick={() => setScreen("logs")} type="button"><Clock3 aria-hidden="true" size={17} /><span className="header-action-label">{tr("History", "Verlauf")}</span></button>
+            <span aria-hidden="true" className="header-actions-divider" />
+            <details className={`header-status-menu ${headerStatusTone}`}>
+              <summary aria-label={tr(`Status: ${headerStatusLabel}`, `Status: ${headerStatusLabel}`)}><i /><span>{headerStatusLabel}</span><ChevronDown aria-hidden="true" size={15} /></summary>
+              <div>
+                <StatusPill label={tr("System", "System")} status={healthError ? tr("Unavailable", "Nicht verfügbar") : health ? tr("Operational", "Betriebsbereit") : tr("Checking", "Wird geprüft")} tone={healthError ? "danger" : health ? "success" : "warning"} />
+                <StatusPill label="AI" status={healthError ? tr("Unavailable", "Nicht verfügbar") : !health ? tr("Checking", "Wird geprüft") : health.ai_provider === "none" ? tr("Off", "Aus") : health.ai_configured ? tr("Operational", "Betriebsbereit") : tr("Limited", "Eingeschränkt verfügbar")} tone={healthError ? "danger" : !health ? "warning" : health.ai_provider === "none" ? "neutral" : health.ai_configured ? "success" : "warning"} />
+              </div>
+            </details>
+            <label className="language-select header-language-select">
               <span className="sr-only">{tr("Language", "Sprache")}</span>
+              <Globe2 aria-hidden="true" size={17} />
               <select aria-label={tr("Language", "Sprache")} onChange={(event) => changeLocale(event.target.value as AppLocale)} value={locale}>
                 <option value="en">EN</option>
                 <option value="de">DE</option>
               </select>
             </label>
-            <button className="ghost icon-button" onClick={() => setScreen("logs")} type="button">{tr("History", "Verlauf")}</button>
-            <button className="ghost icon-button" onClick={() => setScreen("settings")} type="button" aria-label={tr("Settings", "Einstellungen")}>{tr("Settings", "Einstellungen")}</button>
+            <button aria-label={tr("Guide to this page", "Anleitung zu dieser Seite")} className="ghost icon-button header-guide-action" onClick={() => setTourReplay((value) => value + 1)} title={tr("Guide to this page", "Anleitung zu dieser Seite")} type="button"><CircleHelp aria-hidden="true" size={18} /></button>
+            <button className="ghost header-utility-action" onClick={() => setScreen("settings")} type="button" aria-label={tr("Settings", "Einstellungen")}><SettingsIcon aria-hidden="true" size={17} /><span className="header-action-label">{tr("Settings", "Einstellungen")}</span></button>
           </div>
         </header>
 
-        <main className={`workbench-content${screen === "import" ? " import-content" : ""}`}>
+        <main className={`workbench-content${screen === "import" ? " import-content" : ""}${screen === "cases" && storyContext?.status === "valid" && storyContext.findingId ? " cohort-content" : ""}`}>
+          {storyContext && (
+            <section className={`story-context-bar ${storyContext.status}`} aria-live="polite">
+              <a href={storyContext.backHref}>{tr("← Back to Process", "← Zurück zum Prozess")}</a>
+              {storyContext.status === "loading" ? (
+                <span>{tr("Restoring the selected Story context…", "Ausgewählten Story-Kontext wiederherstellen…")}</span>
+              ) : storyContext.status === "invalid" ? (
+                <strong>{tr("This Story context is no longer available.", "Dieser Story-Kontext ist nicht mehr verfügbar.")}</strong>
+              ) : (
+                <div>
+                  {storyContext.findingId && <span className="story-context-mode">{screen === "cases" ? tr("Filter active", "Filter aktiv") : screen === "map" ? tr("Highlighted finding", "Hervorgehobener Hinweis") : tr("Story context", "Story-Kontext")}</span>}
+                  <strong>{storyContext.findingTitle ?? storyContext.stageLabel}</strong>
+                  {storyContext.affectedCount != null && <span>{storyContext.affectedCount.toLocaleString()} {tr("affected items", "betroffene Vorgänge")}</span>}
+                  {storyContext.caseId && <span>{tr("Item", "Vorgang")}: {storyContext.caseId}</span>}
+                  {storyContext.sourceLabel && <span>{tr("Source", "Quelle")}: {storyContext.sourceLabel}</span>}
+                  {storyContext.prioritySource && <span>{storyContext.prioritySource === "ai" ? tr("AI prioritized", "Von KI priorisiert") : tr("Deterministic fallback", "Deterministische Auswahl")}</span>}
+                  {storyContext.findingId && (
+                    <details className="story-context-details">
+                      <summary>{tr("Question and population", "Fragestellung und Grundgesamtheit")}</summary>
+                      <span><b>{tr("Question", "Fragestellung")}:</b> {storyContext.findingTitle}</span>
+                      <span><b>{tr("Metric", "Kennzahl")}:</b> {storyContext.metricDefinition}</span>
+                      <span><b>{tr("Population", "Grundgesamtheit")}:</b> {storyContext.affectedCount?.toLocaleString()} / {storyContext.populationCount?.toLocaleString()} {tr("work items", "Vorgänge")}</span>
+                      <span><b>{tr("View mode", "Ansichtsmodus")}:</b> {screen === "cases" ? tr("Exact affected cohort filter", "Exakter Filter der betroffenen Gruppe") : tr("Highlight only — population is not filtered", "Nur Hervorhebung — Grundgesamtheit ist nicht gefiltert")}</span>
+                      <span><b>{tr("Threshold source", "Schwellenquelle")}:</b> {storyContext.thresholdSource}</span>
+                      <span><b>{tr("Algorithm", "Algorithmus")}:</b> {storyContext.algorithmVersion}</span>
+                      {storyContext.exclusions?.map((limitation) => <span key={limitation}><b>{tr("Limitation", "Einschränkung")}:</b> {limitation}</span>)}
+                    </details>
+                  )}
+                </div>
+              )}
+              <a href={storyContext.clearHref}>{tr("Clear context", "Kontext entfernen")}</a>
+            </section>
+          )}
           {screen === "import" && <ImportScreen />}
           {screen === "logs" && <LogsScreen />}
-          {screen === "map" && <MapScreen />}
+          {screen === "map" && <MapScreen storyContext={storyContext?.status === "valid" ? storyContext : undefined} />}
           {screen === "statistics" && <StatisticsScreen />}
-          {screen === "cases" && <CasesScreen />}
+          {screen === "cases" && <CasesScreen storyContext={storyContext?.status === "valid" ? storyContext : undefined} />}
           {screen === "agent" && <AgentScreen />}
           {screen === "artifacts" && <ArtifactsScreen />}
           {screen === "settings" && (
@@ -217,15 +418,18 @@ export function WorkbenchApp() {
       </div>
       {showOnboarding && (
         <OnboardingGuide
-          aiConfigured={health?.ai_configured}
-          model={health?.ai_model}
           onFinish={finishOnboarding}
-          onOpenSettings={() => {
-            finishOnboarding();
-            setScreen("settings");
-          }}
+          onSaved={refreshHealth}
         />
       )}
+      <GuidedTour
+        autoOpen
+        enabled={!showOnboarding && !showUpdate}
+        onTry={screen === "import" ? () => startInteractiveWalkthrough(0) : undefined}
+        replayToken={tourReplay}
+        steps={workbenchTour(screen)}
+        tourId={`workbench:${screen}`}
+      />
       {showUpdate && updateInfo && (
         <UpdateDialog
           info={updateInfo}

@@ -2,6 +2,7 @@
 
 import csv
 import codecs
+import gzip
 from dataclasses import dataclass
 from datetime import datetime
 from io import StringIO
@@ -13,7 +14,7 @@ from uuid import UUID
 import pandas as pd
 
 
-SUPPORTED_EVENT_LOG_EXTENSIONS = {".csv", ".xlsx"}
+SUPPORTED_EVENT_LOG_EXTENSIONS = {".csv", ".csv.gz", ".xlsx"}
 
 
 @dataclass(frozen=True)
@@ -35,7 +36,8 @@ def detect_delimited_text_format(path: str | Path) -> DelimitedTextFormat:
     """Detect common spreadsheet-export CSV conventions without losing rows."""
     source = Path(path)
     encoding = _detect_encoding(source)
-    sample = source.read_bytes()[:65536]
+    with _open_binary(source) as handle:
+        sample = handle.read(65536)
     text = sample.decode(encoding)
 
     sniffer = csv.Sniffer()
@@ -61,7 +63,7 @@ def detect_delimited_text_format(path: str | Path) -> DelimitedTextFormat:
 def _detect_encoding(path: Path) -> str:
     decoder = codecs.getincrementaldecoder("utf-8-sig")()
     try:
-        with path.open("rb") as handle:
+        with _open_binary(path) as handle:
             while chunk := handle.read(1024 * 1024):
                 if b"\x00" in chunk:
                     raise UnicodeDecodeError("utf-8", chunk, 0, 1, "NUL byte in text file")
@@ -108,9 +110,9 @@ def _looks_like_header(first_row: list[str], data_rows: list[list[str]]) -> bool
 def detect_source_structure(path: str | Path) -> SourceStructure:
     """Detect a safe default without treating detection as user confirmation."""
     source = Path(path)
-    if source.suffix.lower() == ".csv":
+    if _is_csv(source):
         detected = detect_delimited_text_format(source)
-        with source.open(newline="", encoding=detected.encoding) as handle:
+        with _open_text(source, detected.encoding) as handle:
             first_row = next(csv.reader(handle, delimiter=detected.delimiter), [])
         has_header = detected.has_header
     elif source.suffix.lower() == ".xlsx":
@@ -133,7 +135,7 @@ def detect_source_structure(path: str | Path) -> SourceStructure:
 def read_event_log(path: str | Path, structure: SourceStructure | None = None) -> pd.DataFrame:
     """Load a source using its one authoritative row-1 interpretation."""
     source = Path(path)
-    suffix = source.suffix.lower()
+    suffix = ".csv" if _is_csv(source) else source.suffix.lower()
     structure = structure or detect_source_structure(source)
     header = 0 if structure.header_mode == "first_row_is_names" else None
     if suffix == ".csv":
@@ -153,3 +155,15 @@ def read_event_log(path: str | Path, structure: SourceStructure | None = None) -
         raise ValueError("Confirmed column labels do not match the uploaded source.")
     frame.columns = structure.columns
     return frame
+
+
+def _is_csv(path: Path) -> bool:
+    return path.name.lower().endswith((".csv", ".csv.gz"))
+
+
+def _open_binary(path: Path):
+    return gzip.open(path, "rb") if path.name.lower().endswith(".gz") else path.open("rb")
+
+
+def _open_text(path: Path, encoding: str):
+    return gzip.open(path, "rt", newline="", encoding=encoding) if path.name.lower().endswith(".gz") else path.open("r", newline="", encoding=encoding)

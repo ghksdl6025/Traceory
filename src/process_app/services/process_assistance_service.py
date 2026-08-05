@@ -47,7 +47,8 @@ class ProcessAssistanceService:
         if journey is None:
             raise LookupError("Journey was not found.")
         draft = self.journeys.process_draft(journey_id)
-        model = self.settings.get_openai_model()
+        provider = self.settings.get_ai_provider() if hasattr(self.settings, "get_ai_provider") else "openai"
+        model = self.settings.get_ai_model() if hasattr(self.settings, "get_ai_model") else self.settings.get_openai_model()
         cache_path = self._cache_path(journey_id, journey.log_ids, request, model)
         if cache_path.exists():
             try:
@@ -58,20 +59,18 @@ class ProcessAssistanceService:
                 cache_path.unlink(missing_ok=True)
 
         api_key = self.settings.get_openai_api_key()
-        if not api_key:
+        if provider == "none" or (provider == "openai" and not api_key):
             return _deterministic_response(journey_id, draft.candidates, request)
 
         try:
             if self.client is not None:
-                response = self.client.responses.create(
-                    model=model,
-                    input=_build_prompt(draft.candidates, request),
-                )
+                prompt = _build_prompt(draft.candidates, request)
+                output_text = getattr(self.client.responses.create(model=model, input=prompt), "output_text", "")
                 result = _validated_ai_response(
                     journey_id,
                     draft.candidates,
                     request,
-                    getattr(response, "output_text", ""),
+                    output_text,
                 )
             else:
                 output = Runner.run_sync(

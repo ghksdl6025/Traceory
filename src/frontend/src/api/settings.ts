@@ -2,6 +2,9 @@ import { apiFetch } from "./client";
 
 export type AppSettings = {
   app_version: string;
+  ai_provider: "none" | "openai";
+  ai_setup_complete: boolean;
+  ai_enabled: boolean;
   openai_api_key_configured: boolean;
   openai_model: string;
   openai_model_choices: string[];
@@ -39,6 +42,8 @@ export function getAppSettings(): Promise<AppSettings> {
 }
 
 export function updateAppSettings(payload: {
+  ai_provider?: "none" | "openai";
+  ai_setup_complete?: boolean;
   openai_api_key?: string;
   openai_model?: string;
   clear_openai_api_key?: boolean;

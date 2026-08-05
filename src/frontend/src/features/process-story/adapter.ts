@@ -48,7 +48,9 @@ export type ProcessStoryViewModel = {
     findingId: string;
     findingType: ProcessStory["findings"][number]["finding_type"];
     title: string;
+    titleDe: string | null;
     observedFact: string;
+    observedFactDe: string | null;
     interpretation: string | null;
     severity: ProcessStory["findings"][number]["severity"];
     rankScore: number;
@@ -58,8 +60,28 @@ export type ProcessStoryViewModel = {
     stageIds: string[];
     evidenceRefs: ProcessStory["findings"][number]["evidence_refs"];
     limitations: string[];
+    comparison: {
+      typicalCaseCount: number;
+      typicalMedianWaitingSeconds: number | null;
+      flaggedCaseCount: number;
+      flaggedMedianWaitingSeconds: number | null;
+      reviewThresholdSeconds: number;
+      sampleCount: number;
+      p90WaitingSeconds: number | null;
+      excludedCount: number;
+      trend: Array<{ period: string; sample_count: number; median_waiting_seconds: number; flagged_count: number }>;
+      typicalTopRoute: string[];
+      flaggedTopRoute: string[];
+      segmentUnavailableReason: string | null;
+    } | null;
   }>;
   priorityFindingId: string | null;
+  priority: {
+    source: ProcessStory["priority"]["source"];
+    status: ProcessStory["priority"]["status"];
+    reason: string | null;
+    alternativeFindingIds: string[];
+  };
   suggestedQuestions: Array<{
     questionId: string;
     label: string;
@@ -68,6 +90,7 @@ export type ProcessStoryViewModel = {
     stageId: string | null;
   }>;
   limitations: ProcessStory["limitations"];
+  findingAlgorithmVersion: string;
   generatedAt: string;
 };
 
@@ -120,7 +143,9 @@ export function adaptProcessStory(story: ProcessStory): ProcessStoryViewModel {
       findingId: finding.finding_id,
       findingType: finding.finding_type,
       title: finding.title,
+      titleDe: finding.title_de,
       observedFact: finding.observed_fact,
+      observedFactDe: finding.observed_fact_de,
       interpretation: finding.interpretation,
       severity: finding.severity,
       rankScore: finding.rank_score,
@@ -130,8 +155,28 @@ export function adaptProcessStory(story: ProcessStory): ProcessStoryViewModel {
       stageIds: finding.stage_ids,
       evidenceRefs: finding.evidence_refs,
       limitations: finding.limitations,
+      comparison: finding.comparison ? {
+        typicalCaseCount: finding.comparison.typical_case_count,
+        typicalMedianWaitingSeconds: finding.comparison.typical_median_waiting_seconds,
+        flaggedCaseCount: finding.comparison.flagged_case_count,
+        flaggedMedianWaitingSeconds: finding.comparison.flagged_median_waiting_seconds,
+        reviewThresholdSeconds: finding.comparison.review_threshold_seconds,
+        sampleCount: finding.comparison.sample_count ?? 0,
+        p90WaitingSeconds: finding.comparison.p90_waiting_seconds ?? null,
+        excludedCount: finding.comparison.excluded_count ?? 0,
+        trend: finding.comparison.trend ?? [],
+        typicalTopRoute: finding.comparison.typical_top_route ?? [],
+        flaggedTopRoute: finding.comparison.flagged_top_route ?? [],
+        segmentUnavailableReason: finding.comparison.segment_unavailable_reason ?? trSegmentUnavailable(),
+      } : null,
     })),
     priorityFindingId: story.priority_finding_id,
+    priority: {
+      source: story.priority.source,
+      status: story.priority.status,
+      reason: story.priority.reason,
+      alternativeFindingIds: story.priority.alternative_finding_ids,
+    },
     suggestedQuestions: story.suggested_questions.map((question) => ({
       questionId: question.question_id,
       label: question.label,
@@ -140,6 +185,11 @@ export function adaptProcessStory(story: ProcessStory): ProcessStoryViewModel {
       stageId: question.stage_id,
     })),
     limitations: story.limitations,
+    findingAlgorithmVersion: story.provenance.finding_algorithm_version,
     generatedAt: story.generated_at,
   };
+}
+
+function trSegmentUnavailable(): string {
+  return "Restart analysis to load segment availability for this saved result.";
 }

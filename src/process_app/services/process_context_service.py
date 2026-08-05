@@ -1,5 +1,4 @@
 from collections import Counter
-import csv
 import json
 from typing import Any
 
@@ -41,9 +40,10 @@ class ProcessContextService:
         if not force and _can_reuse_context(log, language):
             return log
 
+        provider = self.settings_service.get_ai_provider() if hasattr(self.settings_service, "get_ai_provider") else "openai"
         api_key = self.settings_service.get_openai_api_key()
-        if not api_key:
-            raise ProcessContextInferenceError("OpenAI API key is not configured.")
+        if provider == "none" or (provider == "openai" and not api_key):
+            raise ProcessContextInferenceError("AI is not configured.")
 
         prompt = _build_prompt(
             filename=log.original_filename,
@@ -51,12 +51,21 @@ class ProcessContextService:
             activities=_top_activities(log),
             language=language,
         )
-        client = self.client or OpenAI(api_key=api_key)
-        response = client.responses.create(
-            model=self.settings_service.get_openai_model(),
-            input=prompt,
-        )
-        payload = _load_json(getattr(response, "output_text", ""))
+        if self.client is not None:
+            output_text = getattr(
+                self.client.responses.create(model=self.settings_service.get_openai_model(), input=prompt),
+                "output_text",
+                "",
+            )
+        elif hasattr(self.settings_service, "generate_text"):
+            output_text = self.settings_service.generate_text(prompt)
+        else:
+            output_text = getattr(
+                OpenAI(api_key=api_key).responses.create(model=self.settings_service.get_openai_model(), input=prompt),
+                "output_text",
+                "",
+            )
+        payload = _load_json(output_text)
         context = LogProcessContext(
             summary=str(payload.get("summary") or "").strip(),
             language=language,
@@ -78,7 +87,7 @@ class ProcessContextService:
             ][:6],
         )
         if not context.summary:
-            raise ProcessContextInferenceError("OpenAI returned an empty process context.")
+            raise ProcessContextInferenceError("AI returned an empty process context.")
         return self.log_service.save_process_context(log_id, context)
 
 
@@ -91,13 +100,9 @@ def _top_activities(log: LogUploadResponse) -> list[str]:
     if not activity_column:
         return []
 
-    counts: Counter[str] = Counter()
-    with open(log.stored_path, newline="", encoding="utf-8-sig") as handle:
-        reader = csv.DictReader(handle)
-        for row in reader:
-            value = row.get(activity_column)
-            if value:
-                counts[value] += 1
+    counts: Counter[str] = Counter(
+        str(value) for value in LogService().read_frame(log)[activity_column].dropna()
+    )
     return [f"{label} ({count})" for label, count in counts.most_common(30)]
 
 

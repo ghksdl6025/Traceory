@@ -36,7 +36,13 @@ class AppSettings(BaseModel):
     cors_allow_origins: list[str] = Field(
         default_factory=lambda: _csv_env(
             "PROCESS_APP_CORS_ALLOW_ORIGINS",
-            ["http://localhost:5173", "http://localhost:3000"],
+            [
+                "http://localhost:5173",
+                "http://127.0.0.1:5173",
+                "http://localhost:5175",
+                "http://127.0.0.1:5175",
+                "http://localhost:3000",
+            ],
         )
     )
     openai_api_key: str | None = os.getenv("OPENAI_API_KEY")

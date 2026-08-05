@@ -12,7 +12,7 @@ import {
   ArrowUp,
   LoaderCircle,
 } from "lucide-react";
-import { useEffect, useState, type FocusEvent, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FocusEvent, type MouseEvent, type ReactNode } from "react";
 import { type WorkbenchFlowNode, type WorkbenchMapEdgeData } from "../adapters/processMapAdapter";
 import { formatSeconds } from "../adapters/profileAdapter";
 import { compareVariants } from "../api/variants";
@@ -31,7 +31,7 @@ import type {
 import { useWorkbench } from "./WorkbenchProvider";
 import { type ScreenId } from "./workbenchTypes";
 
-export function StatusPill({ label, status, tone }: { label: string; status: string; tone: "success" | "warning" | "danger" | "info" }) {
+export function StatusPill({ label, status, tone }: { label: string; status: string; tone: "success" | "warning" | "danger" | "info" | "neutral" }) {
   return <span aria-label={`${label}: ${status}`} className={`status-pill ${tone}`} role="status" title={`${label}: ${status}`}>{label}<i /></span>;
 }
 
@@ -62,6 +62,47 @@ export function OverviewTabs({ active, onChange }: { active: "map" | "statistics
       <button className={active === "map" ? "active" : ""} onClick={() => onChange("map")} type="button">{tr("Process", "Prozess")}</button>
       <button className={active === "statistics" ? "active" : ""} onClick={() => onChange("statistics")} type="button">{tr("Measures", "Kennzahlen")}</button>
     </nav>
+  );
+}
+
+export function MoreNavigation({
+  active,
+  children,
+  legacy,
+  onLegacyChange,
+}: {
+  active: boolean;
+  children: ReactNode;
+  legacy: boolean;
+  onLegacyChange: (enabled: boolean) => void;
+}) {
+  const detailsRef = useRef<HTMLDetailsElement | null>(null);
+  useEffect(() => {
+    const closeOutside = (event: PointerEvent) => {
+      if (!detailsRef.current?.contains(event.target as Node)) detailsRef.current?.removeAttribute("open");
+    };
+    document.addEventListener("pointerdown", closeOutside);
+    return () => document.removeEventListener("pointerdown", closeOutside);
+  }, []);
+  return (
+    <details
+      className="nav-more"
+      onKeyDown={(event) => {
+        if (event.key !== "Escape") return;
+        event.stopPropagation();
+        detailsRef.current?.removeAttribute("open");
+        detailsRef.current?.querySelector("summary")?.focus();
+      }}
+      ref={detailsRef}
+    >
+      <summary className={active ? "nav-item active" : "nav-item"}>{tr("More", "Mehr")}</summary>
+      <div className="nav-more-menu" onClick={() => detailsRef.current?.removeAttribute("open")}>
+        {children}
+        <button className="nav-more-rollback" onClick={() => onLegacyChange(!legacy)} type="button">
+          {legacy ? tr("Use focused navigation", "Fokussierte Navigation verwenden") : tr("Restore classic navigation", "Klassische Navigation wiederherstellen")}
+        </button>
+      </div>
+    </details>
   );
 }
 
@@ -243,10 +284,21 @@ export function MapLoadingOverlay({ label }: { label: string }) {
 
 export function ProcessActivityNode({ data }: NodeProps<WorkbenchFlowNode>) {
   return (
-    <div className="process-node">
+    <div
+      aria-label={data.onSelect ? tr(`Review ${data.label}`, `${data.label} prüfen`) : undefined}
+      className={`process-node${data.isHighlighted ? " is-highlighted" : ""}${data.isDimmed ? " is-dimmed" : ""}`}
+      onClick={data.onSelect}
+      onKeyDown={(event) => {
+        if (!data.onSelect || (event.key !== "Enter" && event.key !== " ")) return;
+        event.preventDefault();
+        data.onSelect();
+      }}
+      role={data.onSelect ? "button" : undefined}
+      tabIndex={data.onSelect ? 0 : undefined}
+    >
       <Handle type="target" position={Position.Top} isConnectable={false} />
       <strong>{data.label}</strong>
-      <div className="process-tooltip">
+      <div aria-hidden="true" className="process-tooltip">
         <strong>{tr("Activity Info", "Aktivitätsdetails")}</strong>
         <strong>{data.label}</strong>
         <span><b>Events</b>{data.count.toLocaleString(localeTag())}</span>
@@ -261,7 +313,7 @@ export function ProcessActivityNode({ data }: NodeProps<WorkbenchFlowNode>) {
 
 export function ProcessTerminalNode({ data }: NodeProps<WorkbenchFlowNode>) {
   return (
-    <div className={data.kind === "start" ? "terminal-node start" : "terminal-node end"}>
+    <div className={`${data.kind === "start" ? "terminal-node start" : "terminal-node end"}${data.isDimmed ? " is-dimmed" : ""}`}>
       {data.kind === "end" && <Handle type="target" position={Position.Top} isConnectable={false} />}
       <span>{data.label}</span>
       {data.kind === "start" && <Handle type="source" position={Position.Bottom} isConnectable={false} />}
@@ -283,22 +335,24 @@ export function ProcessEdge({
   data,
 }: EdgeProps) {
   const [hovered, setHovered] = useState(false);
-  const [edgePath, labelX, labelY] = getSmoothStepPath({
-    sourceX,
-    sourceY,
-    sourcePosition,
-    targetX,
-    targetY,
-    targetPosition,
-    borderRadius: 12,
-  });
   const edgeData = data as WorkbenchMapEdgeData | undefined;
+  const [edgePath, labelX, labelY] = edgeData?.routePoints?.length
+    ? routedEdgePath(sourceX, sourceY, targetX, targetY, edgeData.routePoints)
+    : getSmoothStepPath({
+      sourceX,
+      sourceY,
+      sourcePosition,
+      targetX,
+      targetY,
+      targetPosition,
+      borderRadius: 12,
+    });
   const labelText = typeof label === "string" || typeof label === "number" ? String(label) : "";
 
   return (
     <>
       <g
-        className={hovered ? "process-edge is-hovered" : "process-edge"}
+        className={`process-edge${hovered ? " is-hovered" : ""}${edgeData?.isHighlighted ? " is-highlighted" : ""}`}
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}
       >
@@ -315,14 +369,14 @@ export function ProcessEdge({
       </g>
       <EdgeLabelRenderer>
         <div
-          className={hovered ? "process-edge-label is-hovered" : "process-edge-label"}
+          className={`process-edge-label${hovered ? " is-hovered" : ""}${edgeData?.isHighlighted ? " is-highlighted" : ""}${edgeData?.isDimmed ? " is-dimmed" : ""}`}
           style={{ transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)` }}
           onMouseEnter={() => setHovered(true)}
           onMouseLeave={() => setHovered(false)}
         >
           {labelText}
           {edgeData && (
-            <div className="process-edge-tooltip">
+            <div aria-hidden="true" className="process-edge-tooltip">
               <strong>{tr("Transition", "Übergang")}</strong>
               <span><b>{tr("From", "Von")}</b>{edgeData.sourceLabel}</span>
               <span><b>{tr("To", "Nach")}</b>{edgeData.targetLabel}</span>
@@ -338,6 +392,19 @@ export function ProcessEdge({
   );
 }
 
+function routedEdgePath(
+  sourceX: number,
+  sourceY: number,
+  targetX: number,
+  targetY: number,
+  routePoints: Array<{ x: number; y: number }>,
+): [string, number, number] {
+  const points = [{ x: sourceX, y: sourceY }, ...routePoints, { x: targetX, y: targetY }]
+    .filter((point, index, all) => index === 0 || Math.hypot(point.x - all[index - 1].x, point.y - all[index - 1].y) > 1);
+  const label = points[Math.floor(points.length / 2)];
+  return [points.map((point, index) => `${index ? "L" : "M"}${point.x},${point.y}`).join(" "), label.x, label.y];
+}
+
 export const emptyMapping: LogColumnMapping = {
   case_id_column: null,
   activity_column: null,
@@ -350,12 +417,14 @@ export function MappingSelect({
   label,
   onChange,
   required = false,
+  status,
   value,
 }: {
   columns: string[];
   label: string;
   onChange: (value: string) => void;
   required?: boolean;
+  status?: string;
   value: string | null;
 }) {
   return (
@@ -367,6 +436,7 @@ export function MappingSelect({
           <option key={column} value={column}>{column}</option>
         ))}
       </select>
+      {status && <small className="mapping-status">{status}</small>}
     </label>
   );
 }

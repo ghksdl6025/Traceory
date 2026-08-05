@@ -15,6 +15,10 @@ class LogValidationIssue(BaseModel):
     code: str
     message: str
     column: str | None = None
+    observed: str = ""
+    impact: str = ""
+    recovery_action: str = ""
+    source_row_numbers: list[int] = Field(default_factory=list)
 
 
 class LogInputDiagnosis(BaseModel):

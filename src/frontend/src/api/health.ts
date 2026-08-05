@@ -4,6 +4,7 @@ export type HealthResponse = {
   status: string;
   service: string;
   ai_configured: boolean;
+  ai_provider: "none" | "openai";
   ai_model: string;
 };
 

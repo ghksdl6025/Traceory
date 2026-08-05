@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type DragEvent } from "react";
-import { confirmLogStructure, getMilestonePreview } from "../api/logs";
+import { confirmLogStructure, getMilestonePreview, saveColumnMapping, saveProcessContext } from "../api/logs";
 import { tr } from "../locale";
 import type {
   LogColumnMapping,
@@ -31,24 +31,11 @@ export function ImportScreen() {
   const [mode, setMode] = useState<"event_log" | "journey">("event_log");
   return (
     <section className="import-mode-shell">
-      <div className="import-mode-picker" role="tablist" aria-label={tr("Import mode", "Importmodus")}>
-        <button
-          aria-selected={mode === "event_log"}
-          className={mode === "event_log" ? "active" : "ghost"}
-          onClick={() => setMode("event_log")}
-          role="tab"
-          type="button"
-        >
-          {tr("Analyze an event log", "Event Log analysieren")}
-        </button>
-        <button
-          aria-selected={mode === "journey"}
-          className={mode === "journey" ? "active" : "ghost"}
-          onClick={() => setMode("journey")}
-          role="tab"
-          type="button"
-        >
-          {tr("Build from business files", "Aus Geschäftsdaten erstellen")}
+      <div className="import-mode-picker">
+        <button className="text-button" onClick={() => setMode(mode === "event_log" ? "journey" : "event_log")} type="button">
+          {mode === "event_log"
+            ? tr("Need to combine several files?", "Müssen Sie mehrere Dateien verbinden?")
+            : tr("← Back to one file", "← Zurück zu einer Datei")}
         </button>
       </div>
       {mode === "journey" ? <ProcessFirstJourneyBuilder /> : <SingleLogImportScreen />}
@@ -63,6 +50,43 @@ function humanizeDataType(dataType: string): string {
   if (dataType === "empty") return tr("Empty", "Leer");
   return tr("Text", "Text");
 }
+
+function humanizeName(value: string): string {
+  return value.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").replace(/\bid\b/gi, "").trim();
+}
+
+const SAMPLE_LOG = `case_id,activity,timestamp,resource
+1001,Receive order,2026-01-02 09:00:00,Ana
+1001,Pack order,2026-01-03 09:00:00,Ben
+1001,Ship order,2026-01-04 09:00:00,Cara
+1002,Receive order,2026-01-03 09:00:00,Ana
+1002,Pack order,2026-01-04 09:00:00,Ben
+1002,Ship order,2026-01-05 09:00:00,Cara
+1003,Receive order,2026-01-04 09:00:00,Ana
+1003,Pack order,2026-01-05 09:00:00,Ben
+1003,Ship order,2026-01-06 09:00:00,Cara
+1004,Receive order,2026-01-05 09:00:00,Ana
+1004,Pack order,2026-01-06 09:00:00,Ben
+1004,Ship order,2026-01-07 09:00:00,Cara
+1005,Receive order,2026-01-06 09:00:00,Ana
+1005,Pack order,2026-01-07 09:00:00,Ben
+1005,Ship order,2026-01-08 09:00:00,Cara
+1006,Receive order,2026-01-07 09:00:00,Ana
+1006,Pack order,2026-01-08 09:00:00,Ben
+1006,Ship order,2026-01-09 09:00:00,Cara
+1007,Receive order,2026-01-08 09:00:00,Ana
+1007,Pack order,2026-01-09 09:00:00,Ben
+1007,Ship order,2026-01-10 09:00:00,Cara
+1008,Receive order,2026-01-09 09:00:00,Ana
+1008,Pack order,2026-01-10 09:00:00,Ben
+1008,Ship order,2026-01-11 09:00:00,Cara
+1009,Receive order,2026-01-10 09:00:00,Ana
+1009,Pack order,2026-01-20 09:00:00,Ben
+1009,Ship order,2026-01-21 09:00:00,Cara
+1010,Receive order,2026-01-11 09:00:00,Ana
+1010,Pack order,2026-01-21 09:00:00,Ben
+1010,Ship order,2026-01-22 09:00:00,Cara`;
+
 function SingleLogImportScreen() {
   const {
     activeLog,
@@ -91,6 +115,9 @@ function SingleLogImportScreen() {
   const [headerMode, setHeaderMode] = useState<"first_row_is_names" | "all_rows_are_data">("all_rows_are_data");
   const [columnLabels, setColumnLabels] = useState<string[]>([]);
   const [structureError, setStructureError] = useState("");
+  const [sampleError, setSampleError] = useState("");
+  const [processName, setProcessName] = useState("");
+  const [caseLabel, setCaseLabel] = useState("");
   const [savingStructure, setSavingStructure] = useState(false);
   const stepTrackRef = useRef<HTMLDivElement | null>(null);
   const mappingRef = useRef<HTMLElement | null>(null);
@@ -117,6 +144,8 @@ function SingleLogImportScreen() {
       timestamp_column: activeLog.column_mapping?.timestamp_column ?? activeLog.detected_timestamp_column ?? null,
       resource_column: activeLog.column_mapping?.resource_column ?? activeLog.detected_resource_column ?? null,
     });
+    setProcessName(activeLog.process_context?.process_name || humanizeName(activeLog.original_filename));
+    setCaseLabel(activeLog.process_context?.case_label || humanizeName(activeLog.column_mapping?.case_id_column ?? activeLog.detected_case_column ?? "") || tr("Work item", "Arbeitsobjekt"));
     setHeaderMode(activeLog.header_detected ? "first_row_is_names" : "all_rows_are_data");
     setColumnLabels(activeLog.columns);
   }, [activeLog]);
@@ -195,6 +224,24 @@ function SingleLogImportScreen() {
     await uploadEventLog(file);
   }
 
+  async function trySampleLog() {
+    if (uploading) return;
+    setSampleError("");
+    try {
+      const log = await uploadEventLog(new File([SAMPLE_LOG], "Traceory sample orders.csv", { type: "text/csv" }));
+      if (!log) return;
+      await saveColumnMapping(log.log_id, {
+        case_id_column: "case_id",
+        activity_column: "activity",
+        timestamp_column: "timestamp",
+        resource_column: "resource",
+      });
+      window.location.assign(`/?experience=story&log_id=${encodeURIComponent(log.log_id)}&story_screen=home`);
+    } catch (error) {
+      setSampleError(readUiError(error));
+    }
+  }
+
   function acceptDroppedFile(event: DragEvent<HTMLLabelElement>) {
     event.preventDefault();
     const dropped = event.dataTransfer.files[0];
@@ -203,6 +250,27 @@ function SingleLogImportScreen() {
 
   function setMappingColumn(key: keyof LogColumnMapping, value: string) {
     setMapping((current) => ({ ...current, [key]: value || null }));
+    if (key === "case_id_column" && !activeLog?.process_context?.case_label) {
+      setCaseLabel(humanizeName(value) || tr("Work item", "Arbeitsobjekt"));
+    }
+  }
+
+  function mappingState(key: keyof LogColumnMapping): string {
+    if (!mapping[key]) return tr("Missing", "Fehlt");
+    if (activeLog?.column_mapping?.[key] === mapping[key]) return tr("Confirmed", "Bestätigt");
+    return tr("Suggested — please confirm", "Vorgeschlagen — bitte bestätigen");
+  }
+
+  async function confirmWorkDefinition() {
+    if (!activeLog || !canConfirmMapping || savingMapping) return;
+    await saveProcessContext(activeLog.log_id, {
+      summary: activeLog.process_context?.summary ?? "",
+      process_name: processName.trim(),
+      case_label: caseLabel.trim(),
+      suggested_kpis: activeLog.process_context?.suggested_kpis ?? [],
+      suggested_case_filters: activeLog.process_context?.suggested_case_filters ?? [],
+    });
+    await confirmColumnMapping(mapping);
   }
 
   function scrollImportStep(step: number) {
@@ -220,8 +288,14 @@ function SingleLogImportScreen() {
   return (
     <section className="import-screen">
       <div className="hero-copy">
-        <h2>{tr("Upload an event log", "Event Log hochladen")}</h2>
-        <p>{tr("Start with a local CSV or XLSX file. The backend profiles the log and prepares the process map, cases, and variants.", "Beginnen Sie mit einer lokalen CSV- oder XLSX-Datei. Traceory erstellt daraus Prozesskarte, Fälle und Varianten.")}</p>
+        <h2>{tr("Choose a work file", "Arbeitsdatei auswählen")}</h2>
+        <p>{tr("Traceory needs one column for each work item, one for what happened, and one for when it happened.", "Traceory benötigt je eine Spalte für das Arbeitsobjekt, den Arbeitsschritt und den Zeitpunkt.")}</p>
+        <div className="button-row">
+          <button className="sample-log-button" data-tour="sample-data" disabled={uploading} onClick={() => void trySampleLog()} type="button">
+            {uploading ? tr("Opening sample...", "Beispiel wird geöffnet...") : tr("Try with sample data", "Mit Beispieldaten ausprobieren")}
+          </button>
+        </div>
+        {sampleError && <ErrorMessage message={sampleError} />}
       </div>
 
       <div className="import-step-dots" aria-label={tr("Import steps", "Importschritte")}>
@@ -412,8 +486,8 @@ function SingleLogImportScreen() {
                         type="button"
                       >
                         {savingMapping
-                          ? tr("Building workbench...", "Arbeitsbereich wird erstellt...")
-                          : tr("Confirm and build workbench", "Bestätigen und Arbeitsbereich erstellen")}
+                          ? tr("Opening process story...", "Prozess-Story wird geöffnet...")
+                          : tr("Confirm and open process story", "Bestätigen und Prozess-Story öffnen")}
                       </button>
                     </>
                   )}
@@ -424,16 +498,35 @@ function SingleLogImportScreen() {
                     <section className="panel mapping-panel">
                       <div>
                         <p className="eyebrow">{tr("Step 3", "Schritt 3")}</p>
-                        <h3>{tr("Confirm event-log columns", "Event-Log-Spalten bestätigen")}</h3>
+                        <h3>{tr("Confirm how your work is recorded", "Aufzeichnung der Arbeit bestätigen")}</h3>
                         <p className="muted">
-                          {tr("Choose the columns that identify each case, its activity, and when it happened.", "Wählen Sie die Spalten für Fall, Aktivität und Zeitpunkt aus.")}
+                          {tr("Check Traceory's suggestions against the example values below.", "Prüfen Sie die Vorschläge von Traceory anhand der Beispielwerte unten.")}
                         </p>
                       </div>
                       <div className="mapping-grid">
-                        <MappingSelect columns={previewColumns} label={tr("Case ID", "Fall-ID")} required value={mapping.case_id_column} onChange={(value) => setMappingColumn("case_id_column", value)} />
-                        <MappingSelect columns={previewColumns} label={tr("Activity", "Aktivität")} required value={mapping.activity_column} onChange={(value) => setMappingColumn("activity_column", value)} />
-                        <MappingSelect columns={previewColumns} label={tr("Timestamp", "Zeitstempel")} required value={mapping.timestamp_column} onChange={(value) => setMappingColumn("timestamp_column", value)} />
-                        <MappingSelect columns={previewColumns} label={tr("Resource", "Ressource")} value={mapping.resource_column} onChange={(value) => setMappingColumn("resource_column", value)} />
+                        <MappingSelect columns={previewColumns} label={tr("Which item is this?", "Welches Arbeitsobjekt ist das?")} required status={mappingState("case_id_column")} value={mapping.case_id_column} onChange={(value) => setMappingColumn("case_id_column", value)} />
+                        <MappingSelect columns={previewColumns} label={tr("What happened?", "Was ist passiert?")} required status={mappingState("activity_column")} value={mapping.activity_column} onChange={(value) => setMappingColumn("activity_column", value)} />
+                        <MappingSelect columns={previewColumns} label={tr("When did it happen?", "Wann ist es passiert?")} required status={mappingState("timestamp_column")} value={mapping.timestamp_column} onChange={(value) => setMappingColumn("timestamp_column", value)} />
+                        <MappingSelect columns={previewColumns} label={tr("Who handled it? (optional)", "Wer hat es bearbeitet? (optional)")} status={mappingState("resource_column")} value={mapping.resource_column} onChange={(value) => setMappingColumn("resource_column", value)} />
+                      </div>
+                      <details>
+                        <summary>{tr("Technical column roles", "Technische Spaltenrollen")}</summary>
+                        <p className="muted">Case ID · Activity · Timestamp · Resource</p>
+                      </details>
+                      <div className="work-definition-grid">
+                        <label className="mapping-field">
+                          <span>{tr("Process name", "Prozessname")} *</span>
+                          <input onChange={(event) => setProcessName(event.target.value)} value={processName} />
+                        </label>
+                        <label className="mapping-field">
+                          <span>{tr("Name for one work item", "Name eines Arbeitsobjekts")} *</span>
+                          <input onChange={(event) => setCaseLabel(event.target.value)} value={caseLabel} />
+                        </label>
+                        <div className="analysis-period">
+                          <span>{tr("Analysis period", "Analysezeitraum")}</span>
+                          <strong>{profile?.time_range.start ? formatShortDateTime(profile.time_range.start) : "—"} – {profile?.time_range.end ? formatShortDateTime(profile.time_range.end) : "—"}</strong>
+                          <small>{tr("The full dated range in this file will be used.", "Der vollständige datierte Zeitraum dieser Datei wird verwendet.")}</small>
+                        </div>
                       </div>
                     </section>
                     <section className="panel column-evidence-panel">
@@ -464,8 +557,8 @@ function SingleLogImportScreen() {
                         })}
                       </div>
                     </section>
-                    <button className="mapping-submit" disabled={!canConfirmMapping || savingMapping} onClick={() => void confirmColumnMapping(mapping)} type="button">
-                      {savingMapping ? tr("Opening map...", "Karte wird geöffnet...") : tr("Confirm mapping and build workbench", "Zuordnung bestätigen und Arbeitsbereich erstellen")}
+                    <button className="mapping-submit" disabled={!canConfirmMapping || !processName.trim() || !caseLabel.trim() || savingMapping} onClick={() => void confirmWorkDefinition()} type="button">
+                      {savingMapping ? tr("Opening process story...", "Prozess-Story wird geöffnet...") : tr("Confirm work definition and open process story", "Arbeitsdefinition bestätigen und Prozess-Story öffnen")}
                     </button>
                   </section>
                   {profile && (
@@ -484,7 +577,7 @@ function SingleLogImportScreen() {
           ) : (
             <section className="panel">
               <p className="eyebrow">{tr("Step 3", "Schritt 3")}</p>
-              <h3>{tr("Confirm event-log columns", "Event-Log-Spalten bestätigen")}</h3>
+              <h3>{tr("Confirm how your work is recorded", "Aufzeichnung der Arbeit bestätigen")}</h3>
               <p className="muted">{tr("Upload or open a saved log first.", "Laden oder öffnen Sie zuerst ein gespeichertes Log.")}</p>
             </section>
           )}
@@ -501,10 +594,13 @@ export function LogsScreen() {
     recentLogsStatus,
     recentLogsError,
     loadRecentLogs,
-    openUploadedLog,
     deleteUploadedLog,
   } = useWorkbench();
   const groupedLogs = groupLogsByFilename(recentLogs);
+
+  function openStory(logId: string) {
+    window.location.assign(`/?experience=story&log_id=${encodeURIComponent(logId)}&story_screen=home`);
+  }
 
   async function deleteGroup(group: LogGroup) {
     if (!window.confirm(tr(`Delete ${group.logs.length} saved upload(s) for ${group.filename}?`, `${group.logs.length} gespeicherte Upload(s) für ${group.filename} löschen?`))) return;
@@ -553,14 +649,14 @@ export function LogsScreen() {
             <small>{formatShortDateTime(group.latest.created_at)}</small>
             <span className="muted">{group.latest.row_count ?? tr("Unknown", "Unbekannt")} {tr("rows", "Zeilen")} / {group.latest.columns.length} {tr("columns", "Spalten")}</span>
             <div className="button-row">
-              <button onClick={() => void openUploadedLog(group.latest.log_id)} type="button">{tr("Open latest", "Neueste öffnen")}</button>
+              <button onClick={() => openStory(group.latest.log_id)} type="button">{tr("Open latest", "Neueste öffnen")}</button>
               <button className="ghost recent-log-delete" onClick={() => void deleteGroup(group)} type="button">{tr("Delete", "Löschen")}</button>
             </div>
             {group.logs.length > 1 && (
               <details className="saved-log-versions">
                 <summary>{group.logs.length} {tr("saved versions", "gespeicherte Versionen")}</summary>
                 {group.logs.map((log) => (
-                  <button key={log.log_id} className="ghost" onClick={() => void openUploadedLog(log.log_id)} type="button">
+                  <button key={log.log_id} className="ghost" onClick={() => openStory(log.log_id)} type="button">
                     v{log.version ?? 1} · {formatShortDateTime(log.created_at)}
                   </button>
                 ))}

@@ -8,8 +8,8 @@ from tool_registry.process_analysis_registry import build_process_analysis_tool_
 
 
 MCP_SERVER_URL = os.getenv(
-    "PROCESS_MINING_MCP_URL",
-    "http://localhost:8000/mcp",
+    "PROCESS_MCP_SERVER_URL",
+    os.getenv("PROCESS_MINING_MCP_URL", "http://localhost:8000/mcp"),
 )
 
 

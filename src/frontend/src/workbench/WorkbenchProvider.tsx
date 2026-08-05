@@ -49,7 +49,7 @@ type WorkbenchContextValue = {
   activeLog: LogUploadResponse | null;
   uploadStatus: LoadStatus;
   uploadError: string;
-  uploadEventLog: (file: File) => Promise<void>;
+  uploadEventLog: (file: File) => Promise<LogUploadResponse | null>;
   recentLogs: LogUploadResponse[];
   recentLogsStatus: LoadStatus;
   recentLogsError: string;
@@ -257,12 +257,14 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
       setScreen("import");
       await Promise.all([loadPreview(log.log_id), loadProfile(log.log_id)]);
       await loadRecentLogs();
+      return log;
     } catch (error) {
       setUploadStatus("error");
       setUploadError(readError(error));
       const url = new URL(window.location.href);
       url.searchParams.delete("log_id");
       window.history.replaceState(null, "", url);
+      return null;
     }
   }
 
@@ -313,21 +315,8 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     try {
       const log = await saveColumnMapping(activeLog.log_id, mapping);
       setActiveLog(log);
-      setSelectedCaseFilterKey("all");
-      setCaseFilterContext({ preset: "all" });
-      setCasesOffset(0);
-      setSelectedCase(null);
-      setScreen("map");
-      await Promise.all([
-        loadProfile(log.log_id),
-        loadProcessMap(log.log_id, processMapMetric, { preset: "all" }),
-      ]);
       setMappingStatus("loaded");
-      void refreshProcessContext(log.log_id);
-      void Promise.all([
-        loadCases(log.log_id, 0, { preset: "all" }),
-        loadVariants(log.log_id),
-      ]);
+      window.location.assign(`/?experience=story&log_id=${encodeURIComponent(log.log_id)}&story_screen=process`);
     } catch (error) {
       setMappingStatus("error");
       setMappingError(readError(error));
@@ -342,22 +331,8 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     try {
       const log = await convertMilestones(activeLog.log_id, request);
       setActiveLog(log);
-      setSelectedCaseFilterKey("all");
-      setCaseFilterContext({ preset: "all" });
-      setCasesOffset(0);
-      setSelectedCase(null);
-      setScreen("map");
-      await Promise.all([
-        loadProfile(log.log_id),
-        loadProcessMap(log.log_id, processMapMetric, { preset: "all" }),
-      ]);
       setMappingStatus("loaded");
-      void refreshProcessContext(log.log_id);
-      void Promise.all([
-        loadCases(log.log_id, 0, { preset: "all" }),
-        loadVariants(log.log_id),
-        loadRecentLogs(),
-      ]);
+      window.location.assign(`/?experience=story&log_id=${encodeURIComponent(log.log_id)}&story_screen=process`);
     } catch (error) {
       setMappingStatus("error");
       setMappingError(readError(error));
@@ -390,6 +365,8 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     try {
       setActiveLog(await saveProcessContext(activeLog.log_id, {
         summary,
+        process_name: activeLog.process_context?.process_name,
+        case_label: activeLog.process_context?.case_label,
         suggested_kpis: activeLog.process_context?.suggested_kpis ?? [],
         suggested_case_filters: activeLog.process_context?.suggested_case_filters ?? [],
       }));

@@ -8,6 +8,11 @@ __pycache__/
 !src/frontend/.env.example
 .pytest_cache/
 .pytest-*/
+.pytest_tmp*/
+.release-*/
+.release-*.out
+.release-*.err
+.tmp_pytest*/
 logs/
 data/uploads/
 data/runs/

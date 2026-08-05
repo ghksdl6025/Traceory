@@ -29,6 +29,8 @@ class SuggestedKpiDefinition(BaseModel):
 
 class LogProcessContext(BaseModel):
     summary: str = ""
+    process_name: str = ""
+    case_label: str = ""
     language: Literal["English", "German"] | None = None
     source: Literal["ai", "user", "unknown"] = "unknown"
     suggested_kpis: list[str] = Field(default_factory=list)

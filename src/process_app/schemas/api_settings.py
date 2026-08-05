@@ -1,8 +1,13 @@
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 
 class AppSettingsResponse(BaseModel):
     app_version: str
+    ai_provider: Literal["none", "openai"]
+    ai_setup_complete: bool
+    ai_enabled: bool
     openai_api_key_configured: bool
     openai_model: str
     openai_model_choices: list[str]
@@ -10,6 +15,8 @@ class AppSettingsResponse(BaseModel):
 
 
 class AppSettingsUpdateRequest(BaseModel):
+    ai_provider: Literal["none", "openai"] | None = None
+    ai_setup_complete: bool | None = None
     openai_api_key: str | None = Field(default=None)
     openai_model: str | None = Field(default=None)
     clear_openai_api_key: bool = False

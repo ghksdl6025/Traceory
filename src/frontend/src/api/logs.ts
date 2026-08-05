@@ -50,7 +50,13 @@ export function deleteLog(logId: string): Promise<{ status: string; log_id: stri
 
 export function saveProcessContext(
   logId: string,
-  context: { summary: string; suggested_kpis: string[]; suggested_case_filters?: unknown[] },
+  context: {
+    summary: string;
+    process_name?: string;
+    case_label?: string;
+    suggested_kpis: string[];
+    suggested_case_filters?: unknown[];
+  },
 ): Promise<LogUploadResponse> {
   return apiFetch<LogUploadResponse>(`/api/logs/${logId}/process-context`, {
     method: "POST",

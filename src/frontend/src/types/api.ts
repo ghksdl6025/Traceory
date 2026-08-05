@@ -34,6 +34,8 @@ export type LogUploadResponse = {
   column_mapping?: LogColumnMapping | null;
   process_context?: {
     summary: string;
+    process_name?: string;
+    case_label?: string;
     suggested_kpis?: string[];
     suggested_kpi_definitions?: SuggestedKpiDefinition[];
     suggested_case_filters?: SuggestedCaseFilter[];
@@ -55,6 +57,10 @@ export type LogValidationIssue = {
   code: string;
   message: string;
   column?: string | null;
+  observed?: string;
+  impact?: string;
+  recovery_action?: string;
+  source_row_numbers?: number[];
 };
 
 export type LogColumnMapping = {
@@ -451,6 +457,74 @@ export interface JourneyRecord {
   recipe_version: number;
   applied_recipe_id: string | null;
   undo_available: boolean;
+  finding_reviews: Record<string, FindingReviewRecord>;
+}
+
+export interface FindingReviewTarget {
+  value: string;
+  unit: string;
+  evidence_reference?: string | null;
+}
+
+export interface FindingReviewRequest {
+  status: "new" | "reviewing" | "explained" | "improvement_candidate";
+  note: string;
+  next_check: string;
+  review_after: string;
+  expected_direction: "increase" | "decrease" | "maintain" | "unknown";
+  user_confirmed_target?: FindingReviewTarget | null;
+  priority_source_hint?: "ai" | "deterministic_fallback";
+}
+
+export interface FindingReviewRecord extends FindingReviewRequest {
+  finding_id: string;
+  finding_algorithm_version: string;
+  priority_source: "ai" | "deterministic_fallback" | "not_priority";
+  baseline: {
+    source_log_ids: string[];
+    start_at: string | null;
+    end_at: string | null;
+    case_count: number;
+    event_count: number;
+    metric_reference: string;
+    stage_ids: string[];
+    evidence_ids: string[];
+  };
+  created_at: string;
+  updated_at: string;
+}
+
+export interface FindingMeasure {
+  log_id: string;
+  start_at: string | null;
+  end_at: string | null;
+  value: number | null;
+  unit: "seconds" | "share";
+  population_count: number;
+  affected_count: number | null;
+  evidence_refs: Array<{
+    evidence_id: string;
+    source_type: string;
+    label: string;
+    source_log_id?: string | null;
+    case_id?: string | null;
+    source_filename?: string | null;
+    source_row_number?: number | null;
+  }>;
+}
+
+export interface FindingRemeasureResponse {
+  status: "comparable" | "missing" | "not_comparable";
+  finding_id: string;
+  metric_reference: string;
+  baseline: FindingMeasure;
+  followup: FindingMeasure | null;
+  absolute_change: number | null;
+  percentage_change: number | null;
+  direction: "increased" | "decreased" | "unchanged" | "unknown";
+  assessment: "improved" | "moved_away" | "maintained" | "not_assessed";
+  reason: string | null;
+  limitations: string[];
 }
 
 export interface JourneyRecipe {

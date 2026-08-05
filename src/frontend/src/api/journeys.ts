@@ -5,6 +5,8 @@ import type {
   JourneyStep,
   JourneyStepPreviewResponse,
   JourneyRecord,
+  FindingReviewRequest,
+  FindingRemeasureResponse,
   KnowledgeGraphResponse,
   JourneyRecipe,
   JourneyRecipeCompatibility,
@@ -77,6 +79,40 @@ export function buildJourney(
   });
 }
 
+export function getJourney(journeyId: string): Promise<JourneyRecord> {
+  return apiFetch<JourneyRecord>(`/api/journeys/${journeyId}`);
+}
+
+export function saveFindingReview(
+  journeyId: string,
+  findingId: string,
+  request: FindingReviewRequest,
+): Promise<JourneyRecord> {
+  return apiFetch<JourneyRecord>(`/api/journeys/${journeyId}/finding-reviews/${findingId}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(request),
+  });
+}
+
+export function clearFindingReview(journeyId: string, findingId: string): Promise<JourneyRecord> {
+  return apiFetch<JourneyRecord>(`/api/journeys/${journeyId}/finding-reviews/${findingId}`, {
+    method: "DELETE",
+  });
+}
+
+export function remeasureFinding(
+  journeyId: string,
+  findingId: string,
+  followupLogId: string,
+): Promise<FindingRemeasureResponse> {
+  return apiFetch<FindingRemeasureResponse>(`/api/journeys/${journeyId}/finding-reviews/${findingId}/remeasure`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ followup_log_id: followupLogId }),
+  });
+}
+
 export function setJourneySourcePurpose(
   journeyId: string,
   logId: string,
@@ -131,8 +167,14 @@ export function getProcessAssistance(
   );
 }
 
-export function getProcessStory(journeyId: string): Promise<ProcessStory> {
-  return apiFetch<ProcessStory>(`/api/journeys/${journeyId}/process-story`);
+export function getProcessStory(journeyId: string, aiPriority = false): Promise<ProcessStory> {
+  const query = aiPriority ? `?ai_priority=true&language=${getAppLocale() === "de" ? "German" : "English"}` : "";
+  return apiFetch<ProcessStory>(`/api/journeys/${journeyId}/process-story${query}`);
+}
+
+export function getLogProcessStory(logId: string, aiPriority = false): Promise<ProcessStory> {
+  const query = aiPriority ? `?ai_priority=true&language=${getAppLocale() === "de" ? "German" : "English"}` : "";
+  return apiFetch<ProcessStory>(`/api/logs/${logId}/process-story${query}`);
 }
 
 export function confirmJourneyRelationship(

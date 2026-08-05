@@ -209,7 +209,7 @@ class LogService:
             timestamp_column="timestamp",
         ).model_dump(mode="json")
         self.store.set(generated.log_id, payload)
-        return LogUploadResponse(**payload)
+        return self._replace_with_analysis_copy(generated.log_id)
 
     def save_milestone_mapping(
         self,
@@ -240,14 +240,120 @@ class LogService:
             return None
         serialized_mapping = mapping.model_dump(mode="json")
         if payload.get("column_mapping") != serialized_mapping:
-            payload["process_context"] = _guess_process_context(
-                payload.get("original_filename", "event_log.csv"),
-                payload.get("columns", []),
-                [],
-            )
+            previous_context = payload.get("process_context") or {}
+            payload["process_context"] = {
+                **_guess_process_context(
+                    payload.get("original_filename", "event_log.csv"),
+                    payload.get("columns", []),
+                    [],
+                ),
+                "process_name": previous_context.get("process_name", ""),
+                "case_label": previous_context.get("case_label", ""),
+            }
         payload["column_mapping"] = serialized_mapping
         self.store.set(log_id, payload)
-        return LogUploadResponse(**payload)
+        return self._replace_with_analysis_copy(log_id)
+
+    def _replace_with_analysis_copy(self, log_id: str) -> LogUploadResponse:
+        payload = self.store.get(log_id)
+        if payload is None:
+            raise LogUploadError("log_not_found", "Log not found.")
+        current = LogUploadResponse(**payload)
+        mapping = current.column_mapping
+        required = [mapping.case_id_column, mapping.activity_column, mapping.timestamp_column] if mapping else []
+        if not mapping or any(not column for column in required):
+            raise LogUploadError("incomplete_mapping", "Confirm the item, activity, and timestamp columns first.")
+        if (
+            current.stored_path.endswith("_analysis.csv.gz")
+            and mapping.case_id_column == "case_id"
+            and mapping.activity_column == "activity"
+            and mapping.timestamp_column == "timestamp"
+            and mapping.resource_column in {None, "resource"}
+        ):
+            return current
+
+        frame = self.read_frame(current)
+        missing = [column for column in [*required, mapping.resource_column] if column and column not in frame.columns]
+        if missing:
+            raise LogUploadError("invalid_mapping", f"Mapped columns are missing: {', '.join(missing)}")
+
+        source_columns = {
+            "case_id": mapping.case_id_column,
+            "activity": mapping.activity_column,
+            "timestamp": mapping.timestamp_column,
+            "resource": mapping.resource_column,
+        }
+        analysis = pd.DataFrame({
+            output: frame[source]
+            for output, source in source_columns.items()
+            if source
+        })
+        analysis["source_file"] = frame["source_file"] if "source_file" in frame else current.original_filename
+        analysis["source_row_number"] = (
+            frame["source_row_number"]
+            if "source_row_number" in frame
+            else range(current.source_row_offset, current.source_row_offset + len(frame))
+        )
+        used = {str(column).casefold() for column in analysis.columns}
+        selected = {column for column in source_columns.values() if column}
+        selected.update({"source_file", "source_row_number"})
+        for column in frame.columns:
+            if column in selected:
+                continue
+            target = str(column)
+            while target.casefold() in used:
+                target = f"source_{target}"
+            analysis[target] = frame[column]
+            used.add(target.casefold())
+
+        old_path = Path(current.stored_path)
+        stem = re.sub(r"(?i)\.(csv|xlsx)(\.gz)?$", "", current.original_filename)
+        final_path = settings.uploads_dir / f"{log_id}_{stem}_analysis.csv.gz"
+        temporary = final_path.with_suffix(".tmp.gz")
+        analysis.to_csv(temporary, index=False, compression="gzip")
+        verified = pd.read_csv(temporary, compression="gzip")
+        if len(verified) != len(analysis) or list(verified.columns) != list(analysis.columns):
+            temporary.unlink(missing_ok=True)
+            raise LogUploadError("analysis_copy_failed", "The normalized analysis log could not be verified.")
+        temporary.replace(final_path)
+
+        canonical_mapping = LogColumnMapping(
+            case_id_column="case_id",
+            activity_column="activity",
+            timestamp_column="timestamp",
+            resource_column="resource" if mapping.resource_column else None,
+        )
+        provenance = [
+            {
+                "output_name": output,
+                "source_filename": current.original_filename,
+                "source_column": source,
+            }
+            for output, source in source_columns.items()
+            if source
+        ]
+        updated = dict(payload)
+        updated.update({
+            "stored_path": str(final_path),
+            "file_size_bytes": final_path.stat().st_size,
+            "detected_format": "csv",
+            "csv_delimiter": ",",
+            "text_encoding": "utf-8",
+            "header_detected": True,
+            "confirmed_header_mode": "first_row_is_names",
+            "columns": list(analysis.columns),
+            "row_count": len(analysis),
+            "detected_case_column": "case_id",
+            "detected_activity_column": "activity",
+            "detected_timestamp_column": "timestamp",
+            "detected_resource_column": "resource" if mapping.resource_column else None,
+            "column_mapping": canonical_mapping.model_dump(mode="json"),
+            "attribute_provenance": [*payload.get("attribute_provenance", []), *provenance],
+        })
+        self.store.set(log_id, updated)
+        if old_path != final_path:
+            old_path.unlink(missing_ok=True)
+        return LogUploadResponse(**updated)
 
     def save_process_context(self, log_id: str, context: LogProcessContext) -> LogUploadResponse | None:
         payload = self.store.get(log_id)

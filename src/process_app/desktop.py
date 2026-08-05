@@ -134,6 +134,7 @@ def main() -> None:
         width=1440,
         height=920,
         min_size=(1100, 700),
+        maximized=True,
     )
     servers: list[tuple[Any, threading.Thread]] = []
     startup_errors: list[Exception] = []

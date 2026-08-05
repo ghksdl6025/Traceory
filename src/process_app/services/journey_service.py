@@ -16,6 +16,7 @@ from process_app.schemas.api_journeys import (
     JourneyAttributeMapping,
     JourneyAttributeMappingRequest,
     JourneyFileSummary,
+    FindingReviewRecord,
     ProcessCandidate,
     ProcessDataGap,
     ProcessDraftResponse,
@@ -94,6 +95,34 @@ class JourneyService:
     def get(self, journey_id: str) -> JourneyRecord | None:
         payload = self.store.get(journey_id)
         return JourneyRecord(**payload) if payload else None
+
+    def get_by_generated_log(self, generated_log_id: str) -> JourneyRecord | None:
+        for payload in self.store.all().values():
+            if payload.get("generated_log_id") == generated_log_id:
+                return JourneyRecord(**payload)
+        return None
+
+    def save_finding_review(
+        self,
+        journey_id: str,
+        review: FindingReviewRecord,
+    ) -> JourneyRecord:
+        journey = self.get(journey_id)
+        if journey is None:
+            raise LookupError("Journey was not found.")
+        reviews = {**journey.finding_reviews, review.finding_id: review}
+        updated = journey.model_copy(update={"finding_reviews": reviews})
+        self.store.set(journey_id, updated.model_dump(mode="json"))
+        return updated
+
+    def clear_finding_review(self, journey_id: str, finding_id: str) -> JourneyRecord:
+        journey = self.get(journey_id)
+        if journey is None:
+            raise LookupError("Journey was not found.")
+        reviews = {key: value for key, value in journey.finding_reviews.items() if key != finding_id}
+        updated = journey.model_copy(update={"finding_reviews": reviews})
+        self.store.set(journey_id, updated.model_dump(mode="json"))
+        return updated
 
     def recipe_options(self, journey_id: str) -> list[JourneyRecipeCompatibility]:
         journey = self.get(journey_id)

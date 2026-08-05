@@ -9,7 +9,7 @@ class StorageMaintenanceService:
     def status(self) -> StorageStatusResponse:
         return StorageStatusResponse(
             areas=[
-                _area("Uploaded logs", settings.uploads_dir, "user_data"),
+                _area("Imported and analysis logs", settings.uploads_dir, "user_data"),
                 _area("Process documents", settings.documents_dir, "user_data"),
                 _area("Runs", settings.runs_dir, "runtime_artifacts"),
                 _area("Artifacts", settings.artifacts_dir, "runtime_artifacts"),

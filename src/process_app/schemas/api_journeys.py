@@ -1,7 +1,9 @@
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field
+
+from process_app.schemas.api_process_story import EvidenceRef
 
 
 class JourneyCreateRequest(BaseModel):
@@ -111,6 +113,73 @@ class JourneyRecipeCompatibility(BaseModel):
     reasons: list[str] = Field(default_factory=list)
 
 
+class FindingReviewTarget(BaseModel):
+    value: str = Field(min_length=1, max_length=80)
+    unit: str = Field(min_length=1, max_length=40)
+    evidence_reference: str | None = Field(default=None, max_length=240)
+
+
+class FindingReviewBaseline(BaseModel):
+    source_log_ids: list[str] = Field(default_factory=list)
+    start_at: str | None = None
+    end_at: str | None = None
+    case_count: int
+    event_count: int
+    metric_reference: str
+    stage_ids: list[str] = Field(default_factory=list)
+    evidence_ids: list[str] = Field(default_factory=list)
+
+
+class FindingReviewRequest(BaseModel):
+    status: Literal["new", "reviewing", "explained", "improvement_candidate"] = "new"
+    note: str = Field(default="", max_length=2000)
+    next_check: str = Field(min_length=1, max_length=500)
+    review_after: date
+    expected_direction: Literal["increase", "decrease", "maintain", "unknown"] = "unknown"
+    user_confirmed_target: FindingReviewTarget | None = None
+    priority_source_hint: Literal["ai", "deterministic_fallback"] = Field(
+        default="deterministic_fallback",
+        exclude=True,
+    )
+
+
+class FindingReviewRecord(FindingReviewRequest):
+    finding_id: str
+    finding_algorithm_version: str
+    priority_source: Literal["ai", "deterministic_fallback", "not_priority"]
+    baseline: FindingReviewBaseline
+    created_at: datetime
+    updated_at: datetime
+
+
+class FindingRemeasureRequest(BaseModel):
+    followup_log_id: str = Field(min_length=1)
+
+
+class FindingMeasure(BaseModel):
+    log_id: str
+    start_at: str | None = None
+    end_at: str | None = None
+    value: float | None = None
+    unit: Literal["seconds", "share"]
+    population_count: int
+    affected_count: int | None = None
+    evidence_refs: list[EvidenceRef] = Field(default_factory=list)
+
+
+class FindingRemeasureResponse(BaseModel):
+    status: Literal["comparable", "missing", "not_comparable"]
+    finding_id: str
+    metric_reference: str
+    baseline: FindingMeasure
+    followup: FindingMeasure | None = None
+    absolute_change: float | None = None
+    percentage_change: float | None = None
+    direction: Literal["increased", "decreased", "unchanged", "unknown"] = "unknown"
+    assessment: Literal["improved", "moved_away", "maintained", "not_assessed"] = "not_assessed"
+    reason: str | None = None
+    limitations: list[str] = Field(default_factory=list)
+
 class JourneyRecord(BaseModel):
     journey_id: str
     log_ids: list[str]
@@ -141,6 +210,7 @@ class JourneyRecord(BaseModel):
     source_purposes: dict[str, Literal["process_steps", "descriptive_attributes", "excluded"]] = Field(default_factory=dict)
     attribute_mappings: list["JourneyAttributeMapping"] = Field(default_factory=list)
     built_source_fingerprints: dict[str, str] = Field(default_factory=dict)
+    finding_reviews: dict[str, FindingReviewRecord] = Field(default_factory=dict)
 
 
 class RelationshipSuggestionsResponse(BaseModel):

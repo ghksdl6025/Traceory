@@ -99,6 +99,7 @@ class RuntimeService:
                 filter_context=request.filter_context,
                 story_selection=story_selection,
             )
+            agent_model = _build_agent_model(app_settings)
 
             event_log_path = Path(uploaded_log.stored_path).resolve()
             active_filter = request.filter_context.model_dump(exclude_none=True)
@@ -134,7 +135,7 @@ class RuntimeService:
                     "custom_function_generation_decision"
                 ),
                 approval_decision=request.options.get("approval_decision"),
-                model=app_settings.get_openai_model(),
+                model=agent_model,
             )
             payload = result.model_dump(mode="json")
             self.run_service.complete_run(run_id, payload)
@@ -176,6 +177,11 @@ def _build_web_evidence_provider(enabled: bool) -> Any | None:
         settings.web_evidence_cache_dir,
         settings.web_evidence_cache_ttl_seconds,
     )
+
+
+def _build_agent_model(app_settings: AppSettingsService) -> Any:
+    app_settings.get_openai_api_key()
+    return app_settings.get_openai_model()
 
 
 def _question_with_context(
@@ -264,7 +270,12 @@ def _resolve_story_selection(options: dict[str, Any], log_id: str) -> dict[str, 
         raise ValueError("Process Story selection IDs must be non-empty strings.")
 
     try:
-        story = ProcessStoryService().get(journey_id)
+        if journey_id.startswith("log:"):
+            if journey_id != f"log:{log_id}":
+                raise ValueError("The selected Process Story belongs to a different event log.")
+            story = ProcessStoryService().get_for_log(log_id)
+        else:
+            story = ProcessStoryService().get(journey_id)
     except ProcessStoryError as exc:
         raise ValueError(str(exc)) from exc
     if story.generated_log_id != log_id:

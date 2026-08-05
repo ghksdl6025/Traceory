@@ -19,6 +19,7 @@ from process_app.schemas.api_log_profile import (
 )
 from process_app.schemas.api_logs import LogProcessContext, LogStructureConfirmation, LogUploadResponse
 from process_app.schemas.api_process_map import ProcessMapResponse
+from process_app.schemas.api_process_story import ProcessStory
 from process_app.services.log_profile_service import LogProfileService
 from process_app.services.log_service import LogService, LogUploadError
 from process_app.services.process_context_service import (
@@ -26,6 +27,7 @@ from process_app.services.process_context_service import (
     ProcessContextService,
 )
 from process_app.services.process_map_service import ProcessMapService
+from process_app.services.process_story_service import ProcessStoryError, ProcessStoryService
 
 
 router = APIRouter()
@@ -77,6 +79,25 @@ def get_log(log_id: str) -> LogUploadResponse:
     if log is None:
         raise HTTPException(status_code=404, detail=error_detail("log_not_found", "Log not found"))
     return log
+
+
+@router.get("/{log_id}/process-story", response_model=ProcessStory)
+def get_log_process_story(
+    log_id: str,
+    ai_priority: bool = False,
+    language: str = "English",
+) -> ProcessStory:
+    try:
+        return ProcessStoryService().get_for_log(
+            log_id,
+            include_ai_priority=ai_priority,
+            language=language,
+        )
+    except ProcessStoryError as error:
+        raise HTTPException(
+            error.status_code,
+            error_detail(error.error_code, str(error)),
+        ) from error
 
 
 @router.post("/{log_id}/structure", response_model=LogUploadResponse)
@@ -284,7 +305,10 @@ def process_map(
 
 @router.post("/{log_id}/column-mapping", response_model=LogUploadResponse)
 def save_column_mapping(log_id: str, mapping: LogColumnMapping) -> LogUploadResponse:
-    log = LogProfileService().save_mapping(log_id, mapping)
+    try:
+        log = LogProfileService().save_mapping(log_id, mapping)
+    except LogUploadError as exc:
+        raise HTTPException(400, error_detail(exc.error_code, exc.message)) from exc
     if log is None:
         raise HTTPException(status_code=404, detail=error_detail("log_not_found", "Log not found"))
     return log

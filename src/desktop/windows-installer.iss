@@ -1,6 +1,6 @@
 #define AppName "Traceory"
 #ifndef AppVersion
-#define AppVersion "0.6.4"
+#define AppVersion "0.6.5"
 #endif
 #define AppExeName "Traceory.exe"
 
@@ -8,7 +8,7 @@
 AppId={{A82D36E5-9D6D-44B8-89C0-12EC8B7D1D6A}
 AppName={#AppName}
 AppVersion={#AppVersion}
-DefaultDirName={localappdata}\Programs\Traceory
+DefaultDirName={%LOCALAPPDATA}\Programs\Traceory
 DefaultGroupName={#AppName}
 OutputDir=..\..\dist\installer
 OutputBaseFilename=Traceory-Setup-{#AppVersion}

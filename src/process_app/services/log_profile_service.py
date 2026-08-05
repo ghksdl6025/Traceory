@@ -66,13 +66,14 @@ class LogProfileService:
         if log is None:
             return None
 
-        cached = self.cache.get(log, "profile", {}, LogProfileResponse)
+        cache_parameters = {"validation_version": "2"}
+        cached = self.cache.get(log, "profile", cache_parameters, LogProfileResponse)
         if cached is not None:
             return cached
 
         df = self.log_service.read_frame(log)
         mapping = log.column_mapping or _detect_mapping(list(df.columns))
-        issues = _validate(df, mapping)
+        issues = _validate(df, mapping, log.source_row_offset)
         diagnosis = _diagnose_input(df, mapping, issues)
         valid = not any(issue.severity == "error" for issue in issues)
         kpi_definitions = (
@@ -93,7 +94,7 @@ class LogProfileService:
             source_profile=_source_profile(df, mapping, log.original_filename),
             **stats,
         )
-        return self.cache.set(log, "profile", {}, result)
+        return self.cache.set(log, "profile", cache_parameters, result)
 
     def save_mapping(self, log_id: str, mapping: LogColumnMapping):
         return self.log_service.save_column_mapping(log_id, mapping)
@@ -494,7 +495,7 @@ def _column_key(value: str) -> str:
     return re.sub(r"[^a-z0-9]+", "", value.lower())
 
 
-def _validate(df: pd.DataFrame, mapping: LogColumnMapping) -> list[LogValidationIssue]:
+def _validate(df: pd.DataFrame, mapping: LogColumnMapping, source_row_offset: int = 2) -> list[LogValidationIssue]:
     issues: list[LogValidationIssue] = []
     required = {
         "missing_case_column": mapping.case_id_column,
@@ -503,22 +504,33 @@ def _validate(df: pd.DataFrame, mapping: LogColumnMapping) -> list[LogValidation
     }
     for code, column in required.items():
         if not column or column not in df.columns:
-            issues.append(LogValidationIssue(severity="error", code=code, message=code.replace("_", " ")))
+            role = code.removeprefix("missing_").removesuffix("_column").replace("_", " ")
+            issues.append(LogValidationIssue(
+                severity="error",
+                code=code,
+                message=f"Choose the column that records the {role}.",
+                observed=f"Traceory could not identify a {role} column.",
+                impact="The work sequence cannot be reconstructed until this role is confirmed.",
+                recovery_action="Return to import step 3 and choose the matching column.",
+            ))
             continue
         if df[column].isna().all():
-            issues.append(LogValidationIssue(severity="error", code="empty_required_column", message="Required column is fully empty.", column=column))
+            issues.append(LogValidationIssue(severity="error", code="empty_required_column", message="This required column is empty.", column=column, observed=f"{column} has no recorded values.", impact="Traceory cannot reconstruct the work sequence from an empty required column.", recovery_action="Choose another column or upload a corrected file.", source_row_numbers=list(range(source_row_offset, source_row_offset + min(len(df), 5)))))
         elif df[column].isna().any():
-            issues.append(LogValidationIssue(severity="warning", code="missing_values", message="Required column contains missing values.", column=column))
+            rows = [int(index) + source_row_offset for index in df.index[df[column].isna()][:5]]
+            issues.append(LogValidationIssue(severity="warning", code="missing_values", message="Some required values are blank.", column=column, observed=f"{column} is blank in {int(df[column].isna().sum())} rows.", impact="Those rows may be excluded, so totals and routes can be incomplete.", recovery_action="Review the listed rows and upload a corrected file if they should be included.", source_row_numbers=rows))
 
     if mapping.timestamp_column in df.columns:
         parsed = pd.to_datetime(df[mapping.timestamp_column], errors="coerce")
         if parsed.isna().all():
-            issues.append(LogValidationIssue(severity="error", code="timestamp_not_parseable", message="Timestamp column could not be parsed.", column=mapping.timestamp_column))
+            issues.append(LogValidationIssue(severity="error", code="timestamp_not_parseable", message="Dates could not be read.", column=mapping.timestamp_column, observed=f"No value in {mapping.timestamp_column} could be read as a date and time.", impact="Waiting times and event order cannot be calculated.", recovery_action="Choose the correct date column or upload a file with consistent dates.", source_row_numbers=list(range(source_row_offset, source_row_offset + min(len(df), 5)))))
         elif parsed.isna().any():
-            issues.append(LogValidationIssue(severity="warning", code="timestamp_missing_or_invalid", message="Some timestamps could not be parsed.", column=mapping.timestamp_column))
+            rows = [int(index) + source_row_offset for index in df.index[parsed.isna()][:5]]
+            issues.append(LogValidationIssue(severity="warning", code="timestamp_missing_or_invalid", message="Some dates could not be read.", column=mapping.timestamp_column, observed=f"{int(parsed.isna().sum())} dates in {mapping.timestamp_column} are blank or invalid.", impact="Those rows are excluded from waiting-time calculations.", recovery_action="Review the listed rows and upload a corrected file if their timing matters.", source_row_numbers=rows))
 
     if df.duplicated().any():
-        issues.append(LogValidationIssue(severity="warning", code="duplicate_rows", message="Duplicate rows detected."))
+        rows = [int(index) + source_row_offset for index in df.index[df.duplicated(keep=False)][:5]]
+        issues.append(LogValidationIssue(severity="warning", code="duplicate_rows", message="Repeated source rows were found.", observed=f"{int(df.duplicated(keep=False).sum())} rows have an identical copy.", impact="Counts may be higher than the source work actually performed.", recovery_action="Check whether these are valid repeated records; otherwise remove them in the source and re-upload.", source_row_numbers=rows))
     if len(df) < 2:
         issues.append(LogValidationIssue(severity="warning", code="too_few_events", message="Very few events found."))
     if mapping.case_id_column in df.columns and df[mapping.case_id_column].nunique(dropna=True) < 2:

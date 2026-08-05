@@ -10,6 +10,9 @@ export type WorkbenchMapNodeData = {
   isStart: boolean;
   isEnd: boolean;
   kind: "activity" | "start" | "end";
+  isHighlighted?: boolean;
+  isDimmed?: boolean;
+  onSelect?: () => void;
 };
 
 export type WorkbenchMapEdgeData = {
@@ -19,6 +22,9 @@ export type WorkbenchMapEdgeData = {
   caseCount: number;
   avgWaitingLabel: string;
   medianWaitingLabel: string;
+  isHighlighted?: boolean;
+  isDimmed?: boolean;
+  routePoints?: Array<{ x: number; y: number }>;
 };
 
 export type WorkbenchFlowNode = Node<WorkbenchMapNodeData, "processActivity" | "processTerminal">;
@@ -39,20 +45,37 @@ export function adaptProcessMap(
   metric: ProcessMapMetric,
   topVariantPaths = 5,
   variants: VariantListResponse | null = null,
+  focusedLabels: string[] = [],
 ): WorkbenchMap {
   if (!map) return { nodes: [], flowEdges: [], edges: [], warnings: [] };
   const model = variants?.variants.length
     ? selectVariantPathModel(map, variants, topVariantPaths)
     : selectDrawableEdgeModel(map, topVariantPaths);
-  const drawnEdges = model.edges;
+  const focusSet = new Set(focusedLabels);
+  const focusEdge = focusedLabels.length > 1
+    ? map.edges.find((edge) => edge.source === focusedLabels[0] && edge.target === focusedLabels[1])
+    : undefined;
+  const drawnEdges = focusEdge && !model.edges.some((edge) => edge.source === focusEdge.source && edge.target === focusEdge.target)
+    ? [...model.edges, focusEdge]
+    : model.edges;
   const maxCount = Math.max(...drawnEdges.map((edge) => edge.count), 1);
   const maxWaiting = Math.max(...drawnEdges.map((edge) => edge.avg_waiting_seconds ?? 0), 0);
   const visibleIds = new Set([...drawnEdges.flatMap((edge) => [edge.source, edge.target]), ...model.startIds, ...model.endIds]);
-  const nodes = layoutFlowNodes(map, visibleIds, drawnEdges, model.startIds, model.endIds);
+  const layout = layoutFlowNodes(map, visibleIds, drawnEdges, model.startIds, model.endIds);
+  const nodes = layout.nodes.map((node) => ({
+    ...node,
+    data: {
+      ...node.data,
+      isHighlighted: focusSet.has(node.data.label),
+      isDimmed: focusSet.size > 0 && !focusSet.has(node.data.label),
+    },
+  }));
   const activityNodeIds = new Set(nodes.filter((node) => node.data.kind === "activity").map((node) => node.id));
   const flowEdges = drawnEdges.flatMap((edge, index) => {
     if (!activityNodeIds.has(edge.source) || !activityNodeIds.has(edge.target) || edge.source === edge.target) return [];
     const waiting = edge.avg_waiting_seconds ?? 0;
+    const isHighlighted = focusedLabels.length > 1 && edge.source === focusedLabels[0] && edge.target === focusedLabels[1];
+    const isDimmed = focusSet.size > 0 && !isHighlighted;
     return [{
       id: `${edge.source}->${edge.target}-${index}`,
       source: edge.source,
@@ -69,10 +92,14 @@ export function adaptProcessMap(
         caseCount: edge.case_count,
         avgWaitingLabel: formatSeconds(edge.avg_waiting_seconds),
         medianWaitingLabel: formatSeconds(edge.median_waiting_seconds),
+        isHighlighted,
+        isDimmed,
+        routePoints: layout.edgeRoutes.get(`${edge.source}->${edge.target}`),
       } satisfies WorkbenchMapEdgeData,
       style: {
-        stroke: metric === "performance" && waiting > 0 && waiting === maxWaiting ? "#f59e0b" : "#334155",
-        strokeWidth: 1.4 + (edge.count / maxCount) * 4,
+        opacity: isDimmed ? 0.18 : 1,
+        stroke: isHighlighted || (metric === "performance" && waiting > 0 && waiting === maxWaiting) ? "#d97706" : "#334155",
+        strokeWidth: isHighlighted ? 6 : 1.4 + (edge.count / maxCount) * 4,
       },
       labelStyle: { fill: "#334155", fontWeight: 700 },
       labelBgStyle: { fill: "#ffffff", fillOpacity: 0.92 },
@@ -157,10 +184,10 @@ function layoutFlowNodes(
   edges: ProcessMapResponse["edges"],
   startIds: Set<string>,
   endIds: Set<string>,
-): WorkbenchFlowNode[] {
+): { nodes: WorkbenchFlowNode[]; edgeRoutes: Map<string, Array<{ x: number; y: number }>> } {
   const graph = new dagre.graphlib.Graph();
   graph.setDefaultEdgeLabel(() => ({}));
-  graph.setGraph({ rankdir: "TB", nodesep: 48, ranksep: 54, marginx: 8, marginy: 8 });
+  graph.setGraph({ rankdir: "TB", nodesep: 64, ranksep: 64, edgesep: 28, marginx: 8, marginy: 8 });
 
   const sourceNodes = map.nodes.filter((node) => visibleIds.has(node.id));
   if (startIds.size) {
@@ -185,11 +212,19 @@ function layoutFlowNodes(
   }
   dagre.layout(graph);
 
+  const edgeRoutes = new Map<string, Array<{ x: number; y: number }>>();
+  for (const edge of graph.edges()) {
+    if (edge.v === "__start__" || edge.w === "__end__") continue;
+    const points = graph.edge(edge)?.points;
+    if (points?.length) edgeRoutes.set(`${edge.v}->${edge.w}`, points);
+  }
+
   const activityNodes: WorkbenchFlowNode[] = sourceNodes.map((node) => {
     const position = graph.node(node.id) ?? { x: 0, y: 0 };
     return {
       id: node.id,
       type: "processActivity",
+      ariaLabel: `Review ${node.label}`,
       position: {
         x: position.x - NODE_WIDTH / 2,
         y: position.y - NODE_HEIGHT / 2,
@@ -212,6 +247,7 @@ function layoutFlowNodes(
     terminalNodes.push({
       id: "__start__",
       type: "processTerminal",
+      ariaLabel: "Process start",
       position: { x: startPosition.x - 29, y: startPosition.y - 29 },
       sourcePosition: Position.Bottom,
       data: { label: "Start", count: startIds.size, caseCount: 0, isStart: true, isEnd: false, kind: "start" },
@@ -222,12 +258,13 @@ function layoutFlowNodes(
     terminalNodes.push({
       id: "__end__",
       type: "processTerminal",
+      ariaLabel: "Process end",
       position: { x: endPosition.x - 29, y: endPosition.y - 29 },
       targetPosition: Position.Top,
       data: { label: "End", count: endIds.size, caseCount: 0, isStart: false, isEnd: true, kind: "end" },
     });
   }
-  return [...terminalNodes, ...activityNodes];
+  return { nodes: [...terminalNodes, ...activityNodes], edgeRoutes };
 }
 
 function terminalEdges(nodes: WorkbenchFlowNode[]): Edge[] {

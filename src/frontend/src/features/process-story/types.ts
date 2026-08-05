@@ -58,7 +58,9 @@ export type ProcessFinding = {
   finding_id: string;
   finding_type: "long_wait" | "rework";
   title: string;
+  title_de: string | null;
   observed_fact: string;
+  observed_fact_de: string | null;
   interpretation: string | null;
   severity: "notice" | "important" | "urgent";
   rank_score: number;
@@ -68,6 +70,20 @@ export type ProcessFinding = {
   stage_ids: string[];
   evidence_refs: EvidenceRef[];
   limitations: string[];
+  comparison?: {
+    typical_case_count: number;
+    typical_median_waiting_seconds: number | null;
+    flagged_case_count: number;
+    flagged_median_waiting_seconds: number | null;
+    review_threshold_seconds: number;
+    sample_count?: number;
+    p90_waiting_seconds?: number | null;
+    excluded_count?: number;
+    trend?: Array<{ period: string; sample_count: number; median_waiting_seconds: number; flagged_count: number }>;
+    typical_top_route?: string[];
+    flagged_top_route?: string[];
+    segment_unavailable_reason?: string | null;
+  } | null;
 };
 
 export type SuggestedQuestion = {
@@ -107,6 +123,17 @@ export type ProcessStory = {
   branch_stage_ids: string[];
   findings: ProcessFinding[];
   priority_finding_id: string | null;
+  priority: {
+    source: "ai" | "deterministic_fallback";
+    status: "unavailable" | "ready" | "failed" | "invalid";
+    finding_id: string | null;
+    reason: string | null;
+    alternative_finding_ids: string[];
+    cited_evidence_refs: string[];
+    candidate_set_fingerprint: string;
+    ai_model: string | null;
+    ai_prompt_version: string | null;
+  };
   suggested_questions: SuggestedQuestion[];
   limitations: Limitation[];
   provenance: StoryProvenance;

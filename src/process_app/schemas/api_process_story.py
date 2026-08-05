@@ -66,11 +66,28 @@ class EvidenceRef(BaseModel):
     value: str | float | int | bool | None = None
 
 
+class FindingComparison(BaseModel):
+    typical_case_count: int
+    typical_median_waiting_seconds: float | None = None
+    flagged_case_count: int
+    flagged_median_waiting_seconds: float | None = None
+    review_threshold_seconds: float
+    sample_count: int = 0
+    p90_waiting_seconds: float | None = None
+    excluded_count: int = 0
+    trend: list[dict] = Field(default_factory=list)
+    typical_top_route: list[str] = Field(default_factory=list)
+    flagged_top_route: list[str] = Field(default_factory=list)
+    segment_unavailable_reason: str | None = None
+
+
 class ProcessFinding(BaseModel):
     finding_id: str
     finding_type: Literal["long_wait", "rework"]
     title: str
+    title_de: str | None = None
     observed_fact: str
+    observed_fact_de: str | None = None
     interpretation: str | None = None
     severity: Literal["notice", "important", "urgent"]
     rank_score: float
@@ -80,6 +97,7 @@ class ProcessFinding(BaseModel):
     stage_ids: list[str] = Field(default_factory=list)
     evidence_refs: list[EvidenceRef] = Field(default_factory=list)
     limitations: list[str] = Field(default_factory=list)
+    comparison: FindingComparison | None = None
 
 
 class SuggestedQuestion(BaseModel):
@@ -110,6 +128,18 @@ class StoryProvenance(BaseModel):
     stage_grouping_version: str
 
 
+class StoryPriority(BaseModel):
+    source: Literal["ai", "deterministic_fallback"] = "deterministic_fallback"
+    status: Literal["unavailable", "ready", "failed", "invalid"] = "unavailable"
+    finding_id: str | None = None
+    reason: str | None = None
+    alternative_finding_ids: list[str] = Field(default_factory=list)
+    cited_evidence_refs: list[str] = Field(default_factory=list)
+    candidate_set_fingerprint: str
+    ai_model: str | None = None
+    ai_prompt_version: str | None = None
+
+
 class ProcessStory(BaseModel):
     schema_version: Literal["1.0"] = "1.0"
     journey_id: str
@@ -126,6 +156,7 @@ class ProcessStory(BaseModel):
     branch_stage_ids: list[str] = Field(default_factory=list)
     findings: list[ProcessFinding] = Field(default_factory=list)
     priority_finding_id: str | None = None
+    priority: StoryPriority
     suggested_questions: list[SuggestedQuestion] = Field(default_factory=list)
     limitations: list[Limitation] = Field(default_factory=list)
     provenance: StoryProvenance

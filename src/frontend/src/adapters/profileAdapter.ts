@@ -63,8 +63,8 @@ function formatNumber(value: number | null | undefined): string {
 export function formatSeconds(value: number | null | undefined): string {
   if (value == null || Number.isNaN(value)) return tr("Not available", "Nicht verfügbar");
   const hours = value / 3600;
-  if (hours < 48) return `${hours.toFixed(1)}h`;
-  return `${(hours / 24).toFixed(1)}d`;
+  if (hours < 48) return tr(`${hours.toFixed(1)}h`, `${hours.toFixed(1)} Std.`);
+  return tr(`${(hours / 24).toFixed(1)}d`, `${(hours / 24).toFixed(1)} Tage`);
 }
 
 function formatRange(start?: string | null, end?: string | null): string {

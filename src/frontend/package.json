@@ -5,8 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
-    "build:desktop": "tsc -b && vite build --mode desktop",
+    "build": "tsc -b && vite build --configLoader runner",
+    "build:desktop": "tsc -b && vite build --mode desktop --configLoader runner",
     "test:process-story": "node scripts/check-process-story-regressions.mjs"
   },
   "dependencies": {
