@@ -1,12 +1,6 @@
 from pi_schemas.multi_agent import MultiAgentDiagnosisAnswer
 
 
-def _model_copy(obj, update: dict):
-    if hasattr(obj, "model_copy"):
-        return obj.model_copy(update=update)
-    return obj.copy(update=update)
-
-
 def enforce_action_approval_consistency(
     answer: MultiAgentDiagnosisAnswer,
 ) -> MultiAgentDiagnosisAnswer:
@@ -26,11 +20,10 @@ def enforce_action_approval_consistency(
             + " Human approval is required before execution because the risk assessment "
             "flagged approval_required=True."
         ).strip()
-    updated_action = _model_copy(
-        action,
-        {"execution_mode": "requires_human_approval", "reason": reason},
+    updated_action = action.model_copy(
+        update={"execution_mode": "requires_human_approval", "reason": reason},
     )
-    return _model_copy(answer, {"proposed_action": updated_action})
+    return answer.model_copy(update={"proposed_action": updated_action})
 
 
 def enforce_governance_and_consistency(

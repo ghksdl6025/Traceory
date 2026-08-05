@@ -5,20 +5,18 @@
 <h1 align="center">🧭 Traceory</h1>
 
 <p align="center">
-  A friendly process analyst for everyday business files.
+  See how work moves through CSV and Excel files.
   <br>
-  Turn scattered CSV and Excel records into one clear workflow.
+  Find delays, repeated steps, and the records behind them.
 </p>
 
 ## 0.6.5 Preview
 
-> **Public preview:** Traceory is ready for real-world feedback, but it is not
-> yet a supported production service. Please report confusing workflows,
-> incorrect results, and installation problems through GitHub Issues.
+> **Public preview:** Try Traceory with real data, but do not use it as a production service yet. Report unclear workflows, incorrect results, and  installation problems through [GitHub Issues](https://github.com/ghksdl6025/Traceory/issues).
 
-- Faster Process Atlas exploration with reused relationship evidence and one-pass Journey builds.
-- Process Story opens first; advanced map, cases, and variants remain on demand.
-- Generated Journey logs include a deterministic process summary without requiring AI.
+- Opens large Process Atlas views faster.
+- Starts with Process Story. Open the full map, cases, and variants when needed.
+- Summarizes Journey logs without AI.
 
 <p align="center">
   <img alt="Windows" src="https://img.shields.io/badge/Windows-x64-2f80ed?style=flat-square">
@@ -38,73 +36,71 @@
   <a href="https://github.com/ghksdl6025/Traceory/releases">All releases</a>
 </p>
 
-## ✨ What can it do?
+## ✨ What it does
 
-Traceory is a local desktop app for small teams that manage work across
-spreadsheets and exports from everyday tools. It reveals the workflow without
-requiring an ERP system or process-mining terminology.
+Import a CSV or Excel log. Review the process, check unusual waits or repeated steps, and trace each finding to its source rows. No ERP or process-mining training required.
 
-| Explore | Understand |
+| View | Use it to |
 | --- | --- |
-| 🗺️ Process maps | See activities, paths, frequency, and waiting time |
-| 🔎 Cases and variants | Compare common routes and inspect unusual cases |
-| 💬 AI process analyst | Ask about delays, rework, risk, and improvements |
-| 📚 Process documents | Add PDF, Markdown, or text policies for grounded answers |
+| 🗺️ Process Story | See the main flow and the signals worth checking |
+| 🔎 Cases and source rows | Check affected items and the records behind them |
+| 📊 Advanced analysis | Compare paths, frequency, waiting time, and variants |
+| 💬 Optional AI | Ask follow-up questions about the current evidence |
+| 📚 Process documents | Add PDF, Markdown, or text policies as context |
 
 ## 🎬 See it in action
 
 <p align="center">
-  <img src="src/resources/traceory-demo.gif" alt="Import a log, explore its process map, and ask Traceory a question" width="900">
+  <img src="src/resources/traceory-demo.gif" alt="Import a work file, review a process signal, and trace it to source evidence" width="900">
 </p>
 
 <details>
 <summary><strong>More screenshots</strong></summary>
 
-### Confirm your event-log columns
+### Import a file
 
-<img src="src/resources/traceory-import.png" alt="Traceory event-log column confirmation">
+<img src="src/resources/traceory-import.png" alt="Traceory work-file import screen">
 
-### Explore the process map
+### Review a signal on the map
 
-<img src="src/resources/traceory-process-map.png" alt="Traceory process map and inspector">
+<img src="src/resources/traceory-process-map.png" alt="Traceory process story with the selected wait highlighted on the map">
 
-### Ask the process analyst
+### Check the affected item and source row
 
-<img src="src/resources/traceory-agent-answer.png" alt="Traceory agent answer grounded in the active event log">
+<img src="src/resources/traceory-agent-answer.png" alt="Traceory affected-item timeline, event attributes, and source row evidence">
 
 </details>
 
 ## 🚀 Getting started
 
-1. Download and install the latest Windows release.
-2. Import a `.csv` or `.xlsx` event log.
-3. Confirm the case ID, activity, and timestamp columns.
-4. Explore the map, statistics, variants, and cases.
-5. Optionally add your own OpenAI API key and ask the analyst a question.
+1. Download and install Traceory for Windows.
+2. Import a `.csv` or `.xlsx` log.
+3. Check the case ID, activity, and timestamp columns.
+4. Open **Process** and review the signals and map.
+5. Select a signal to inspect affected items and source rows.
+6. Add an OpenAI API key only if you want AI follow-up.
 
-For AI features, create an [OpenAI API key](https://platform.openai.com/api-keys)
-and add it in **Settings**. API usage is billed separately from ChatGPT.
+Create an [OpenAI API key](https://platform.openai.com/api-keys) and add it in **Settings**. OpenAI bills API usage separately from ChatGPT.
 
-Use the `EN / DE` selector in the app header to switch between English and
-German. Agent answers follow the selected language.
+Choose English or German from the app header. AI answers use the selected language.
 
-Traceory checks GitHub Releases at startup and can download, verify, and install
-new versions from inside the desktop app.
+Updates can be checked, verified, and installed in the app.
 
-> 💡 **No API key?** The process map, statistics, variants, and case explorer still
-> work. AI features are optional.
+> 💡 **No API key?** Import, maps, findings, variants, and cases still work.
 
 ## 🔒 Local by default
 
-Your event logs, settings, and generated files stay on your computer. Traceory
-does not ship with an API key and does not perform real ERP, email, database,
-or RPA actions.
+Logs, settings, and generated files stay on your computer. No API key is
+included. No live ERP, email, database, or RPA actions are performed.
 
-The preview is collecting feedback and is currently available for Windows x64.
-An unsigned preview may
-show a Windows SmartScreen warning. Release downloads include a matching
-SHA-256 checksum.
+Available for Windows x64. The unsigned preview may trigger a Windows SmartScreen warning. Each download includes a matching SHA-256 checksum.
+
+## 💚 Support Traceory
+
+Built independently for people who work with spreadsheets, not enterprise systems. Found a delay, explained a process, or saved an afternoon? Sponsor the next improvement.
+
+[![Sponsor Traceory](https://img.shields.io/badge/Sponsor-Traceory-ea4aaa?style=for-the-badge&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/ghksdl6025)
 
 ## 📄 License
 
-Traceory is available under the [MIT License](LICENSE).
+Released under the [MIT License](LICENSE).

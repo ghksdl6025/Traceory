@@ -1,9 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
 from uuid import uuid4
-from datetime import datetime, timezone
 
 import json
 
@@ -15,18 +13,10 @@ from pi_schemas.multi_agent import (
     RiskAssessment
 )
 
-from orchestration.trace_logger import append_jsonl, to_jsonable
+from orchestration.trace_logger import append_jsonl, to_jsonable, utc_now_iso
 
 APPROVAL_LOG_PATH = Path("logs") / "action_approvals.jsonl"
 EXECUTION_LOG_PATH = Path("logs") / "simulated_action_executions.jsonl"
-
-def utc_now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
-
-def model_copy(obj: Any, update: dict):
-    if hasattr(obj, "model_copy"):
-        return obj.model_copy(update=update)
-    return obj.copy(update=update)
 
 def answer_requires_human_approval(answer: MultiAgentDiagnosisAnswer) -> bool:
     action = answer.proposed_action
@@ -70,9 +60,8 @@ def create_approval_request(answer: MultiAgentDiagnosisAnswer, user_input: str, 
 def record_approval_decision(approval: ApprovalRequest, approved: bool, reason: str, path: Path = APPROVAL_LOG_PATH) -> ApprovalRequest:
     new_status = "approved" if approved else "rejected"
 
-    updated = model_copy(
-        approval,
-        {
+    updated = approval.model_copy(
+        update={
             "status": new_status,
             "decided_at": utc_now_iso(),
             "decision_reason": reason

@@ -48,3 +48,8 @@ src/frontend/*-review.png
 /data/rel_debug/
 /data/validation/
 /src/frontend.zip
+/requirements-dev.txt
+/scripts/benchmark_*.py
+/src/evals/
+/src/scripts/*
+!/src/scripts/build_windows_app.ps1

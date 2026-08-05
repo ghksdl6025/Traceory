@@ -1,1 +1,0 @@
-"""Golden runtime evaluation helpers."""
