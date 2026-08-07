@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from pi_schemas.common import EvidenceItem
 
@@ -15,6 +15,13 @@ class AnalysisToolRequest(BaseModel):
     tool_name: str
     purpose: str
     arguments: Dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="before")
+    @classmethod
+    def default_missing_purpose(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "purpose" not in data:
+            return {**data, "purpose": ""}
+        return data
 
 
 class AnalysisPlanningResult(BaseModel):
