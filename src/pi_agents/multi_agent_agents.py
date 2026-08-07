@@ -20,6 +20,8 @@ analysis_planner_agent = Agent(
         "Create the initial evidence-collection plan for a process intelligence question. "
         "Use only tool names and JSON arguments from the registered_tool_catalog in the input. "
         "Choose the smallest set of tools that can answer the question. "
+        "Treat server-resolved Process Story observations in analysis_context as already-collected "
+        "event-log evidence and plan only the missing checks; do not recompute every observation. "
         "Use event-log tools for claims about the uploaded log and retrieve_process_policy only "
         "for internal documents. Do not treat external web evidence as an MCP process tool. "
         "Do not calculate metrics, answer the question, invent tools, or execute actions. "
@@ -144,6 +146,10 @@ supervisor_agent = Agent(
 
         "You retain ownership of the final answer. "
         "Do not invent evidence. "
+        "Treat analysis_context.process_story_selection.investigation.observations as deterministic, "
+        "server-resolved observations. Treat lead_inference as an unconfirmed AI interpretation, not "
+        "an observed fact. Ask only the smallest relevant specialist set to challenge limitations, "
+        "counterevidence, and alternative explanations before synthesis. "
 
         "Do not use execution_trace_id as the target object of an operational action. "
         "The trace id is only for auditability. The target object should be a business object "

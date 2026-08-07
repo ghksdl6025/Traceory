@@ -1,15 +1,23 @@
 import { Background, Controls, ReactFlow } from "@xyflow/react";
 import { useEffect, useMemo, useState } from "react";
-import { Layers, ListChecks, RotateCcw, Route, TriangleAlert } from "lucide-react";
+import { CircleHelp, ListChecks, RotateCcw, Route, TriangleAlert } from "lucide-react";
 import { adaptProcessMap } from "../../adapters/processMapAdapter";
 import { formatSeconds } from "../../adapters/profileAdapter";
+import { presentApproval, type ApprovalPresentationKind } from "../../adapters/approvalAdapter";
+import {
+  presentRunOutcome,
+  snapshotRunOutcome,
+  type RunOutcomeSnapshot,
+} from "../../adapters/runAdapter";
 import { getCaseDetail } from "../../api/cases";
-import { clearFindingReview, getJourney, remeasureFinding, saveFindingReview } from "../../api/journeys";
+import { clearFindingReview, createJourney, getJourney, getJourneyByGeneratedLog, remeasureFinding, saveFindingReview } from "../../api/journeys";
 import { getProcessMap, getSourceRow, listLogs } from "../../api/logs";
 import { submitRuntimeQuery } from "../../api/runtime";
 import { getRunEvents } from "../../api/runs";
 import { getVariants } from "../../api/variants";
 import { useRunPolling } from "../../hooks/useRunPolling";
+import { ApprovalPanel } from "../approval/ApprovalPanel";
+import { useApprovalResource } from "../approval/useApprovalResource";
 import { localeTag, tr } from "../../locale";
 import type { CaseDetailResponse, FindingRemeasureResponse, FindingReviewRecord, FindingReviewRequest, LogUploadResponse, ProcessMapMetric, ProcessMapResponse, RunEvent, SourceRowResponse, VariantListResponse } from "../../types/api";
 import { edgeTypes, nodeTypes } from "../../workbench/WorkbenchUi";
@@ -49,6 +57,14 @@ function StoryError({ message }: { message: string }) {
 }
 
 type EvidenceRef = ProcessStoryViewModel["findings"][number]["evidenceRefs"][number];
+type FindingType = ProcessStoryViewModel["findings"][number]["findingType"];
+
+const findingReviewNotes: Record<FindingType, [string, string]> = {
+  long_wait: ["This does not prove that a target was missed.", "Das beweist noch keine Zielverfehlung."],
+  rework: ["The repeat may be normal. Check the affected work before changing anything.", "Die Wiederholung kann normal sein. Prüfen Sie die betroffenen Vorgänge, bevor Sie etwas ändern."],
+  negative_outcome: ["Traceory guessed the meaning from the step name. Check the affected work first.", "Traceory hat die Bedeutung aus dem Schrittnamen abgeleitet. Prüfen Sie zuerst die betroffenen Vorgänge."],
+  unresolved: ["The work may still have been in progress when the data ended.", "Die Vorgänge waren am Ende der Daten möglicherweise noch in Bearbeitung."],
+};
 
 function sourceReferenceKey(reference: EvidenceRef): string {
   return `${reference.source_log_id ?? ""}:${reference.source_row_number ?? ""}`;
@@ -75,7 +91,17 @@ type ConversationMessage = {
   role: "user" | "assistant";
   text: string;
   runId?: string;
+  runOutcome?: RunOutcomeSnapshot;
+  approvalId?: string;
 };
+
+function approvalReviewLabel(kind: ApprovalPresentationKind | null): string {
+  if (kind === "pending") return tr("Approval needed", "Freigabe erforderlich");
+  if (kind === "approved") return tr("View simulation result", "Simulationsergebnis anzeigen");
+  if (kind === "rejected") return tr("View rejected simulation", "Abgelehnte Simulation anzeigen");
+  if (kind === "approved_missing_execution") return tr("Complete simulation", "Simulation abschließen");
+  return tr("Review approval", "Freigabe prüfen");
+}
 
 type AskPhase = "Plan" | "Evidence" | "Answer";
 
@@ -86,22 +112,34 @@ const emptyReviewDraft: FindingReviewRequest = {
   review_after: "",
   expected_direction: "unknown",
   user_confirmed_target: null,
+  verdict: null,
+  correction: null,
 };
 
 function hasCompletedActivity(events: RunEvent[], activities: string[]): boolean {
   return events.some((event) => event.status === "completed" && activities.includes(event.activity));
 }
 
-function phaseStatus(phase: AskPhase, events: RunEvent[], lifecycleStatus?: string, runtimeStatus?: string | null): "waiting" | "active" | "complete" | "failed" {
+function phaseStatus(
+  phase: AskPhase,
+  events: RunEvent[],
+  run: RunOutcomeSnapshot | null,
+): "waiting" | "active" | "complete" | "degraded" | "failed" {
   const activities = phase === "Plan"
     ? ["Full MCP-backed flow started"]
     : phase === "Evidence"
       ? ["MCP tool called", "MCP evidence collection completed", "RAG policy retrieved"]
       : ["Initial answer extracted", "Final answer composer completed", "Runtime completed"];
-  if (runtimeStatus === "failed" || lifecycleStatus === "failed") return phase === "Answer" ? "failed" : "waiting";
+  const outcome = presentRunOutcome(run);
+  if (phase === "Answer") {
+    if (outcome.kind === "generated") return "complete";
+    if (["deterministic_fallback", "insufficient_evidence", "blocked"].includes(outcome.kind)) return "degraded";
+    if (outcome.kind === "failed") return "failed";
+    if (outcome.kind === "running") return "active";
+    return "waiting";
+  }
   if (hasCompletedActivity(events, activities)) return "complete";
-  if (lifecycleStatus === "completed") return "complete";
-  if (lifecycleStatus === "running" && phase === "Plan" && events.length === 0) return "active";
+  if (run?.lifecycle_status === "running" && phase === "Plan" && events.length === 0) return "active";
   return "waiting";
 }
 
@@ -119,6 +157,7 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [conversation, setConversation] = useState<ConversationMessage[]>([]);
   const [runtimeRunId, setRuntimeRunId] = useState<string | null>(null);
+  const [selectedApprovalId, setSelectedApprovalId] = useState<string | null>(null);
   const [runtimeEvents, setRuntimeEvents] = useState<RunEvent[]>([]);
   const [runtimeError, setRuntimeError] = useState("");
   const [processMap, setProcessMap] = useState<ProcessMapResponse | null>(null);
@@ -127,34 +166,50 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
   const [mapError, setMapError] = useState("");
   const [affectedCaseLimit, setAffectedCaseLimit] = useState(5);
   const [findingReviews, setFindingReviews] = useState<Record<string, FindingReviewRecord>>({});
+  const [reviewJourneyId, setReviewJourneyId] = useState<string | null>(null);
   const [reviewDraft, setReviewDraft] = useState<FindingReviewRequest>(emptyReviewDraft);
   const [reviewState, setReviewState] = useState<"idle" | "loading" | "saving" | "error">("idle");
   const [reviewError, setReviewError] = useState("");
+  const [inferenceCorrection, setInferenceCorrection] = useState("");
+  const [inferenceFeedbackState, setInferenceFeedbackState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [inferenceFeedbackError, setInferenceFeedbackError] = useState("");
   const [followupLogs, setFollowupLogs] = useState<LogUploadResponse[]>([]);
   const [followupLogId, setFollowupLogId] = useState("");
   const [remeasurement, setRemeasurement] = useState<FindingRemeasureResponse | null>(null);
   const [remeasureState, setRemeasureState] = useState<"idle" | "loading" | "error">("idle");
   const [remeasureError, setRemeasureError] = useState("");
   const polledRun = useRunPolling(runtimeRunId);
+  const approvalResource = useApprovalResource(selectedApprovalId);
 
   useEffect(() => {
-    if (!story || story.journeyId.startsWith("log:")) {
+    if (!story) {
       setFindingReviews({});
+      setReviewJourneyId(null);
       return;
     }
     let current = true;
     setReviewState("loading");
     setReviewError("");
-    getJourney(story.journeyId)
+    const loadJourney = story.journeyId.startsWith("log:")
+      ? getJourneyByGeneratedLog(story.generatedLogId)
+      : getJourney(story.journeyId);
+    loadJourney
       .then((journey) => {
         if (!current) return;
+        setReviewJourneyId(journey.journey_id);
         setFindingReviews(journey.finding_reviews ?? {});
         setReviewState("idle");
       })
       .catch((error: unknown) => {
         if (!current) return;
-        setReviewState("error");
-        setReviewError(error instanceof Error ? error.message : "Saved reviews could not be loaded.");
+        if (story.journeyId.startsWith("log:")) {
+          setReviewJourneyId(null);
+          setFindingReviews({});
+          setReviewState("idle");
+        } else {
+          setReviewState("error");
+          setReviewError(error instanceof Error ? error.message : "Saved reviews could not be loaded.");
+        }
       });
     return () => { current = false; };
   }, [story?.journeyId]);
@@ -168,6 +223,8 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
       review_after: review.review_after,
       expected_direction: review.expected_direction,
       user_confirmed_target: review.user_confirmed_target ?? null,
+      verdict: review.verdict ?? null,
+      correction: review.correction ?? null,
     } : emptyReviewDraft);
     setReviewError("");
   }, [findingReviews, selectedFindingId]);
@@ -205,13 +262,9 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
         ? story.findings.filter((item) => item.evidenceRefs.some((reference) => sourceReferenceKey(reference) === sourceKey))
         : [];
       const finding = sourceKey
-        ? requestedFinding && sourceFindings.includes(requestedFinding)
-          ? requestedFinding
-          : !contextFindingId && sourceFindings.length === 1 ? sourceFindings[0] : null
+        ? requestedFinding ?? (sourceFindings.length === 1 ? sourceFindings[0] : null)
         : caseId
-          ? requestedFinding && caseFindings.includes(requestedFinding)
-            ? requestedFinding
-            : !contextFindingId && caseFindings.length === 1 ? caseFindings[0] : null
+          ? requestedFinding ?? (caseFindings.length === 1 ? caseFindings[0] : null)
           : requestedFinding;
       const source = sourceKey && finding
         ? finding.evidenceRefs.find((reference) => sourceReferenceKey(reference) === sourceKey) ?? null
@@ -237,10 +290,11 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
     syncSelection();
     window.addEventListener("popstate", syncSelection);
     return () => window.removeEventListener("popstate", syncSelection);
-  }, [story?.journeyId]);
+  }, [story]);
 
   useEffect(() => {
-    const anchor = window.location.hash.slice(1);
+    const anchor = window.location.hash.slice(1)
+      || (sourceReference ? "source-row-title" : selectedCaseId ? "selected-case-title" : selectedFindingId ? "selected-finding" : "");
     if (!anchor) return;
     window.requestAnimationFrame(() => document.getElementById(anchor)?.scrollIntoView({ block: "start" }));
   }, [selectedCaseId, selectedFindingId, selectedStageId, sourceReference]);
@@ -303,10 +357,20 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
   useEffect(() => {
     const run = polledRun.run;
     if (!run || run.run_id !== runtimeRunId || (run.lifecycle_status !== "completed" && run.lifecycle_status !== "failed")) return;
-    const text = run.answer ?? run.error?.message ?? "The analysis finished without an answer.";
+    const text = run.user_message ?? run.answer ?? tr(
+      "Traceory could not generate an interpretation. The verified Story is still available above.",
+      "Traceory konnte keine Interpretation erstellen. Die überprüfte Story ist oben weiterhin verfügbar.",
+    );
+    setSelectedApprovalId(run.approval_id ?? null);
     setConversation((messages) => messages.some((message) => message.role === "assistant" && message.runId === run.run_id)
       ? messages
-      : [...messages, { role: "assistant", text, runId: run.run_id }]);
+      : [...messages, {
+          role: "assistant",
+          text,
+          runId: run.run_id,
+          runOutcome: snapshotRunOutcome(run),
+          ...(run.approval_id ? { approvalId: run.approval_id } : {}),
+        }]);
   }, [polledRun.run, runtimeRunId]);
 
   useEffect(() => {
@@ -405,7 +469,7 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
   if (state === "loading") {
     return (
       <section className="process-story" aria-busy="true" aria-label="Building your process story">
-        <p className="eyebrow">{tr("Current process", "Aktueller Prozess")}</p>
+        <p className="eyebrow">{tr("Your work", "Ihre Abläufe")}</p>
         <div className="process-story-skeleton title" />
         {loadingMessage && <p className="process-story-loading-copy">{loadingMessage}</p>}
         <p className="process-story-loading-copy">{tr("Finding the work sequence and checking timing.", "Arbeitsablauf und Zeitangaben werden geprüft.")}</p>
@@ -443,6 +507,7 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
   }
 
   const priorityFinding = story.findings.find((finding) => finding.findingId === story.priorityFindingId) ?? story.findings[0];
+  const inferenceReview = priorityFinding ? findingReviews[priorityFinding.findingId] : undefined;
   const businessName = story.title.replace(/ process story$/i, "");
   const localizedStoryTitle = tr(businessName, businessName);
   const analysisPeriod = story.scope.startAt || story.scope.endAt
@@ -457,6 +522,31 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
     ...(priorityFinding ? [priorityFinding] : []),
     ...story.findings.filter((finding) => finding.findingId !== priorityFinding?.findingId),
   ].slice(0, 3);
+  const evidenceById = new Map(
+    story.findings.flatMap((finding) => finding.evidenceRefs).map((reference) => [reference.evidence_id, reference]),
+  );
+  const evidenceLabel = (evidenceId: string) => {
+    const reference = evidenceById.get(evidenceId);
+    const segment = priorityFinding?.segmentConcentration;
+    if (segment?.evidenceId === evidenceId) {
+      return localeTag().startsWith("de")
+        ? `${segment.attribute}: ${segment.value}. ${segment.affectedCaseCount} von ${segment.segmentCaseCount} betroffen (${formatMeasure(segment.affectedRate, "share")} zu ${formatMeasure(segment.baselineRate, "share")} insgesamt).`
+        : `${segment.attribute}: ${segment.value}. ${segment.affectedCaseCount} of ${segment.segmentCaseCount} affected (${formatMeasure(segment.affectedRate, "share")} vs ${formatMeasure(segment.baselineRate, "share")} overall).`;
+    }
+    if (!reference || !localeTag().startsWith("de")) return reference?.label ?? evidenceId;
+    if (reference.case_id && reference.value != null) return `${reference.case_id} endete mit ${String(reference.value)}`;
+    return tr("Source data", "Quelldaten");
+  };
+  const inferenceConfidence = story.inference ? {
+    low: tr("Low confidence", "Niedrige Sicherheit"),
+    medium: tr("Medium confidence", "Mittlere Sicherheit"),
+    high: tr("High confidence", "Hohe Sicherheit"),
+  }[story.inference.confidence] : "";
+  const solutionLevel = {
+    low: tr("Low", "Niedrig"),
+    medium: tr("Medium", "Mittel"),
+    high: tr("High", "Hoch"),
+  };
   const orderedStages = [...story.stages].sort((left, right) => left.position - right.position);
   const stagesById = new Map(orderedStages.map((stage) => [stage.stageId, stage]));
   const primaryStages = story.primaryPathStageIds
@@ -470,6 +560,15 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
   const missingFindingReviews = Object.values(findingReviews).filter(
     (review) => !story.findings.some((finding) => finding.findingId === review.finding_id),
   );
+  const reusedInferenceFeedback = Object.values(findingReviews).find(
+    (review) => review.verdict === "corrected" || review.verdict === "rejected",
+  );
+  const inferenceVerdictLabel = inferenceReview?.verdict ? {
+    plausible: tr("Marked likely right", "Als wahrscheinlich richtig markiert"),
+    confirmed: tr("Confirmed", "Bestätigt"),
+    rejected: tr("Marked not relevant", "Als nicht relevant markiert"),
+    corrected: tr("Correction saved", "Korrektur gespeichert"),
+  }[inferenceReview.verdict] : "";
   const visibleAffectedCaseIds = selectedFinding
     ? [...new Set([
         ...(selectedCaseId && selectedFinding.affectedCaseIds.includes(selectedCaseId) ? [selectedCaseId] : []),
@@ -554,6 +653,13 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
     window.requestAnimationFrame(() => document.getElementById("process-story-main")?.focus());
   }
 
+  function recoverSelection() {
+    if (selectedFindingId) updateStorySelection("finding", selectedFindingId);
+    else if (selectedStageId) updateStorySelection("stage", selectedStageId);
+    else updateStorySelection();
+    setInvalidSelection(false);
+  }
+
   function updateReviewTarget(field: "value" | "unit" | "evidence_reference", value: string) {
     setReviewDraft((draft) => ({
       ...draft,
@@ -564,6 +670,39 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
         [field]: value,
       },
     }));
+  }
+
+  async function saveInferenceFeedback(
+    verdict: NonNullable<FindingReviewRequest["verdict"]>,
+    correction = "",
+  ) {
+    if (!story || !story.inference || !priorityFinding) return;
+    if (verdict === "corrected" && !correction.trim()) return;
+    setInferenceFeedbackState("saving");
+    setInferenceFeedbackError("");
+    try {
+      const previous = findingReviews[priorityFinding.findingId];
+      const journeyId = reviewJourneyId ?? (await createJourney([story.generatedLogId])).journey_id;
+      setReviewJourneyId(journeyId);
+      const journey = await saveFindingReview(journeyId, priorityFinding.findingId, {
+        status: previous?.status ?? "reviewing",
+        note: previous?.note ?? "",
+        next_check: previous?.next_check ?? story.inference.nextCheck,
+        review_after: previous?.review_after ?? new Date().toISOString().slice(0, 10),
+        expected_direction: previous?.expected_direction ?? "unknown",
+        user_confirmed_target: previous?.user_confirmed_target ?? null,
+        verdict,
+        correction: verdict === "corrected" ? correction.trim() : null,
+        priority_source_hint: story.priority.source,
+      });
+      setFindingReviews(journey.finding_reviews ?? {});
+      setInferenceFeedbackState("saved");
+      if (verdict === "corrected") setInferenceCorrection("");
+      if (verdict === "corrected" || verdict === "rejected") onRetry?.();
+    } catch (error) {
+      setInferenceFeedbackState("error");
+      setInferenceFeedbackError(error instanceof Error ? error.message : "This feedback could not be saved.");
+    }
   }
 
   async function persistReview() {
@@ -634,6 +773,8 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
   async function askAboutSelection() {
     const trimmedQuestion = question.trim();
     if (!story || !trimmedQuestion || isRunning) return;
+    setSelectedApprovalId(null);
+    approvalResource.reset();
     setRuntimeError("");
     setRuntimeEvents([]);
     setConversation((messages) => [...messages, { role: "user", text: trimmedQuestion }]);
@@ -649,6 +790,9 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
           activeStageId: selectedStageId,
           activeFindingId: selectedFindingId,
           activeCaseId: selectedCaseId,
+          webEvidenceMode: /search the web|im web suchen/i.test(trimmedQuestion)
+            ? "required"
+            : "auto",
         },
       );
       setConversationId(submitted.conversation_id ?? conversationId);
@@ -662,10 +806,10 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
   const isRunning = Boolean(runtimeRunId && (!run || (run.lifecycle_status !== "completed" && run.lifecycle_status !== "failed")));
   const phases: AskPhase[] = ["Plan", "Evidence", "Answer"];
   const suggestedQuestions = selectedFinding
-    ? [tr("Why are these items affected?", "Warum sind diese Vorgänge betroffen?"), tr("What should I check first?", "Was sollte ich zuerst prüfen?")]
+    ? [tr("Why are these affected?", "Warum sind diese Vorgänge betroffen?"), tr("What should I check first?", "Was sollte ich zuerst prüfen?"), tr("How do similar businesses solve this? Search the web and show sources.", "Wie lösen ähnliche Betriebe das? Im Web suchen und Quellen zeigen.")]
     : selectedStage
       ? [tr("What happens at this step?", "Was passiert in diesem Schritt?"), tr("What should I check here?", "Was sollte ich hier prüfen?")]
-      : [tr("Where does work wait longest?", "Wo wartet die Arbeit am längsten?"), tr("What repeats most?", "Was wiederholt sich am häufigsten?")];
+      : [tr("Which problem matters most?", "Welches Problem ist am wichtigsten?"), tr("What should I do first?", "Was sollte ich zuerst tun?"), tr("How do similar businesses solve this? Search the web and show sources.", "Wie lösen ähnliche Betriebe das? Im Web suchen und Quellen zeigen.")];
   const reviewPriorityLabel = selectedReview?.priority_source === "ai"
     ? tr("AI prioritized", "Von KI priorisiert")
     : selectedReview?.priority_source === "deterministic_fallback"
@@ -700,26 +844,59 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
     <section className="process-story-ask" id="process-story-ask" aria-labelledby="process-story-ask-title">
       <div>
         <p className="eyebrow">{tr("Ask Traceory", "Traceory fragen")} <kbd className="process-story-shortcut" title={tr("Keyboard shortcut", "Tastenkürzel")}>/</kbd></p>
-        <h2 id="process-story-ask-title">{selectedFinding ? tr("Ask about this finding", "Fragen zu diesem Befund") : tr("Ask about this process", "Fragen zu diesem Prozess stellen")}</h2>
-        <p>{tr("Traceory uses the current process selection and its source-backed evidence.", "Traceory verwendet die aktuelle Prozessauswahl und die zugehörigen Quelldaten.")}</p>
+        <h2 id="process-story-ask-title">{selectedFinding ? tr("Ask about this issue", "Zu diesem Problem fragen") : tr("Ask about your work", "Zu Ihren Abläufen fragen")}</h2>
       </div>
       <div className="process-story-suggested-questions" aria-label={tr("Suggested questions", "Vorgeschlagene Fragen")}>
         {suggestedQuestions.map((suggestion) => <button className="ghost" key={suggestion} onClick={() => setQuestion(suggestion)} type="button">{suggestion}</button>)}
       </div>
       {conversation.length > 0 && (
         <div className="process-story-conversation" aria-live="polite">
-          {conversation.map((message, index) => (
-            <article className={`process-story-message-bubble ${message.role}`} key={`${message.role}-${message.runId ?? index}`}>
-              <strong>{message.role === "user" ? tr("You", "Sie") : "Traceory"}</strong>
-              <p>{message.text}</p>
-            </article>
-          ))}
+          {conversation.map((message, index) => {
+            const outcome = message.runOutcome ? presentRunOutcome(message.runOutcome) : null;
+            const approvalSelected = Boolean(message.approvalId && message.approvalId === selectedApprovalId);
+            const approvalPresentation = approvalSelected
+              ? presentApproval(approvalResource.approval, approvalResource.status)
+              : null;
+            return (
+              <article className={`process-story-message-bubble ${message.role}`} key={`${message.role}-${message.runId ?? index}`}>
+                <strong>{message.role === "user" ? tr("You", "Sie") : "Traceory"}</strong>
+                <p>{message.text}</p>
+                {outcome && (
+                  <span
+                    aria-label={outcome.label}
+                    className={`message-result-status ${outcome.tone}`}
+                    title={outcome.description || outcome.label}
+                  >
+                    {outcome.label}
+                  </span>
+                )}
+                {message.approvalId && (
+                  <button
+                    aria-label={approvalSelected ? tr("Close approval details", "Freigabedetails schließen") : tr("Review approval", "Freigabe prüfen")}
+                    className="process-story-approval-toggle ghost"
+                    onClick={() => setSelectedApprovalId(approvalSelected ? null : message.approvalId ?? null)}
+                    type="button"
+                  >
+                    {approvalReviewLabel(approvalPresentation?.kind ?? null)}
+                  </button>
+                )}
+                {approvalSelected && (
+                  <ApprovalPanel
+                    approval={approvalResource.approval}
+                    error={approvalResource.error}
+                    onDecision={approvalResource.submitDecision}
+                    status={approvalResource.status}
+                  />
+                )}
+              </article>
+            );
+          })}
         </div>
       )}
       {runtimeRunId && (
         <div className="process-story-run-progress" aria-live="polite" aria-label="Analysis progress">
           {phases.map((phase) => {
-            const status = phaseStatus(phase, runtimeEvents, run?.lifecycle_status, run?.runtime_status);
+            const status = phaseStatus(phase, runtimeEvents, run);
             return <span aria-label={`${phase}: ${status}`} className={status} key={phase} title={`${phase}: ${status}`}>{phase}</span>;
           })}
         </div>
@@ -727,12 +904,12 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
       {runtimeError && <StoryError message={runtimeError} />}
       {polledRun.error && <StoryError message={polledRun.error} />}
       <div className="process-story-ask-form">
-        <label className="sr-only" htmlFor="process-story-question">{tr("Question about this process", "Frage zu diesem Prozess")}</label>
+        <label className="sr-only" htmlFor="process-story-question">{tr("Question about your work", "Frage zu Ihren Abläufen")}</label>
         <textarea
           aria-keyshortcuts="/"
           id="process-story-question"
           onChange={(event) => setQuestion(event.target.value)}
-          placeholder={tr("Ask what is slowing this process down, what repeats, or what to improve first.", "Fragen Sie, was den Prozess verlangsamt, was sich wiederholt oder was zuerst verbessert werden sollte.")}
+          placeholder={tr("What is going wrong? What should I try first?", "Was läuft schief? Was sollte ich zuerst versuchen?")}
           value={question}
         />
         <button disabled={!question.trim() || isRunning} onClick={() => void askAboutSelection()} type="button">
@@ -742,37 +919,204 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
     </section>
   );
 
+  const outcomeItem = story.perspective.caseLabel.trim().toLocaleLowerCase() || "item";
+  const outcomeItems = outcomeItem.endsWith("s") ? outcomeItem : `${outcomeItem}s`;
+
   return (
     <section className="process-story" aria-label={localizedStoryTitle}>
-      <header className="process-story-header">
+      {story.terminalOutcomeSummary && story.terminalOutcomeSummary.values.length > 0 && (
+        <section className="process-story-terminal-outcomes" aria-labelledby="process-story-terminal-outcomes-title">
+          <p className="eyebrow">{tr("Observed", "Beobachtet")}</p>
+          <h2 id="process-story-terminal-outcomes-title">{tr("What happened", "Was passiert ist")}</h2>
+          <ul>
+            {story.terminalOutcomeSummary.values.map((outcome) => (
+              <li key={outcome.value}>
+                <strong>{outcome.count.toLocaleString(localeTag())} {tr(outcome.count === 1 ? outcomeItem : outcomeItems, outcome.count === 1 ? "Vorgang" : "Vorgänge")}</strong>
+                {" — "}
+                <strong>{outcome.value}</strong>
+                <span>{formatMeasure(outcome.rate, "share")}</span>
+              </li>
+            ))}
+          </ul>
+          {story.terminalOutcomeSummary.assumptionRequiresConfirmation && story.terminalOutcomeSummary.inferredCompletionValues.length > 0 && (
+            <div className="process-story-terminal-assumption">
+              <strong>{tr("Treated as finished", "Als erledigt gewertet")}:</strong>{" "}
+              {story.terminalOutcomeSummary.inferredCompletionValues.join(", ")}.{" "}
+              {tr("The counts stay the same.", "Die Zahlen bleiben gleich.")}
+              {story.terminalOutcomeSummary.completionAssumption && (
+                <details>
+                  <summary className="process-story-help" title={tr("Why this guess?", "Warum diese Einschätzung?")}>
+                    <CircleHelp aria-hidden="true" />
+                    <span className="sr-only">{tr("Why this guess?", "Warum diese Einschätzung?")}</span>
+                  </summary>
+                  <p>{story.terminalOutcomeSummary.completionAssumption}</p>
+                </details>
+              )}
+            </div>
+          )}
+        </section>
+      )}
+      {story.inference && (
+        <section className="process-story-inference" aria-labelledby="process-story-inference-title">
+          <header className="process-story-inference-header">
+            <div>
+              <p className="eyebrow">{tr("Main issue", "Hauptproblem")}</p>
+              <h2 id="process-story-inference-title">{story.inference.hypothesis}</h2>
+            </div>
+            <span>{tr("Traceory's guess", "Traceorys Vermutung")} · {inferenceConfidence}</span>
+          </header>
+          {story.inference.solutionOptions.length > 0 && (
+            <section className="process-story-solutions" aria-labelledby="process-story-solutions-title">
+              <h3 id="process-story-solutions-title">{tr("Ideas to try", "Ideen zum Ausprobieren")}</h3>
+              <p className="muted">{tr("Nothing changes automatically.", "Es wird nichts automatisch geändert.")}</p>
+              <div className="process-story-solution-grid">
+                {story.inference.solutionOptions.map((solution) => (
+                  <article key={solution.title}>
+                    <h4>{solution.title}</h4>
+                    <p>{solution.mechanism}</p>
+                    <p className="process-story-solution-levels">
+                      <span>{tr("Effort", "Aufwand")}: {solutionLevel[solution.effort]}</span>
+                      <span>{tr("Risk", "Risiko")}: {solutionLevel[solution.risk]}</span>
+                    </p>
+                    <p><strong>{tr("First step", "Erster Schritt")}:</strong> {solution.reversibleFirstStep}</p>
+                    <details className="process-story-solution-details">
+                      <summary>{tr("More", "Mehr")}</summary>
+                      <div>
+                        <p><strong>{tr("Downside", "Nachteil")}:</strong> {solution.tradeoff}</p>
+                        <p><strong>{tr("A good sign", "Woran Sie Erfolg erkennen")}:</strong> {solution.successMeasure}</p>
+                        {solution.assumptions.length > 0 && <p><strong>{tr("Needed for this idea", "Dafür müsste gelten")}:</strong> {solution.assumptions.join("; ")}</p>}
+                        <p><strong>{tr("Why this idea", "Grundlage der Idee")}:</strong></p>
+                        <ul>
+                          {solution.supportingEvidenceRefs.map((evidenceId) => <li key={evidenceId}>{evidenceLabel(evidenceId)}</li>)}
+                        </ul>
+                      </div>
+                    </details>
+                  </article>
+                ))}
+              </div>
+            </section>
+          )}
+          {story.inference.solutionOptions.length === 0 && (
+            <p className="muted">{tr("More evidence needed. Check the affected work first.", "Es fehlen noch Belege. Prüfen Sie zuerst die betroffenen Vorgänge.")}</p>
+          )}
+          {priorityFinding && (
+            <div className="process-story-inference-feedback">
+              {reusedInferenceFeedback && (
+                <p className="muted">
+                  {tr("Saved feedback applied.", "Gespeichertes Feedback berücksichtigt.")}
+                  {reusedInferenceFeedback.correction && <> {tr("Your correction", "Ihre Korrektur")}: {reusedInferenceFeedback.correction}</>}
+                </p>
+              )}
+              <strong>{tr("Is this right?", "Stimmt das?")}</strong>
+              <button
+                aria-pressed={inferenceReview?.verdict === "plausible"}
+                className="ghost"
+                disabled={inferenceFeedbackState === "saving"}
+                onClick={() => void saveInferenceFeedback("plausible")}
+                type="button"
+              >{tr("Looks right", "Passt")}</button>
+              <button
+                aria-pressed={inferenceReview?.verdict === "rejected"}
+                className="ghost"
+                disabled={inferenceFeedbackState === "saving"}
+                onClick={() => void saveInferenceFeedback("rejected")}
+                type="button"
+              >{tr("Not right", "Passt nicht")}</button>
+              <details>
+                <summary>{tr("Correct it", "Korrigieren")}</summary>
+                <form onSubmit={(event) => { event.preventDefault(); void saveInferenceFeedback("corrected", inferenceCorrection); }}>
+                  <input
+                    aria-label={tr("Correction", "Korrektur")}
+                    maxLength={1000}
+                    onChange={(event) => setInferenceCorrection(event.target.value)}
+                    placeholder={tr("What is wrong?", "Was stimmt nicht?")}
+                    value={inferenceCorrection}
+                  />
+                  <button disabled={!inferenceCorrection.trim() || inferenceFeedbackState === "saving"} type="submit">{tr("Save", "Speichern")}</button>
+                </form>
+              </details>
+              <button className="ghost" onClick={() => selectFinding(priorityFinding.findingId)} type="button">
+                {tr(
+                  `Open ${priorityFinding.affectedCaseCount.toLocaleString(localeTag())} ${priorityFinding.affectedCaseCount === 1 ? outcomeItem : outcomeItems}`,
+                  `${priorityFinding.affectedCaseCount.toLocaleString(localeTag())} ${priorityFinding.affectedCaseCount === 1 ? "Vorgang" : "Vorgänge"} öffnen`,
+                )}
+              </button>
+              {inferenceReview?.verdict && <small>{inferenceVerdictLabel}</small>}
+              {inferenceFeedbackError && <small role="alert">{inferenceFeedbackError}</small>}
+            </div>
+          )}
+          <div className="process-story-inference-grid">
+            <article>
+              <h3>{tr("Why Traceory thinks this", "Warum Traceory das vermutet")}</h3>
+              <ul>{story.inference.supportingEvidenceRefs.map((evidenceId) => (
+                <li key={evidenceId}>{evidenceLabel(evidenceId)}</li>
+              ))}</ul>
+            </article>
+            <article>
+              <h3>{tr("Check next", "Als Nächstes prüfen")}</h3>
+              <p>{story.inference.solutionOptions.length > 0
+                ? story.inference.nextCheck
+                : tr("Check the affected work and source rows first.", "Prüfen Sie zuerst die betroffenen Vorgänge und Quelldaten.")}</p>
+            </article>
+          </div>
+          {(story.inference.counterevidenceRefs.length > 0 || story.inference.alternatives.length > 0 || story.inference.limitations.length > 0) && (
+            <details className="process-story-calculation">
+              <summary>{tr("Other possibilities", "Weitere Möglichkeiten")}</summary>
+              {story.inference.counterevidenceRefs.length > 0 && (
+                <><h3>{tr("What does not fit", "Was nicht dazu passt")}</h3><ul>{story.inference.counterevidenceRefs.map((evidenceId) => (
+                  <li key={evidenceId}>{evidenceLabel(evidenceId)}</li>
+                ))}</ul></>
+              )}
+              {story.inference.alternatives.length > 0 && (
+                <><h3>{tr("Other explanations", "Andere Erklärungen")}</h3><ul>{story.inference.alternatives.map((alternative) => (
+                  <li key={alternative.hypothesis}>{alternative.hypothesis}</li>
+                ))}</ul></>
+              )}
+              {story.inference.limitations.length > 0 && (
+                <><h3>{tr("Missing information", "Fehlende Informationen")}</h3><ul>{story.inference.limitations.map((limitation) => <li key={limitation}>{limitation}</li>)}</ul></>
+              )}
+            </details>
+          )}
+        </section>
+      )}
+
+      {!story.inference && !story.terminalOutcomeSummary && <header className="process-story-header">
         <div>
-          <p className="eyebrow">{tr("Process story", "Prozessübersicht")}</p>
+          <p className="eyebrow">{tr("Your work", "Ihre Abläufe")}</p>
           <h1>{localizedStoryTitle}</h1>
           <p>{tr(story.summary, `${orderedStages.length} Schritte wurden in ${story.scope.caseCount.toLocaleString(localeTag())} Vorgängen beobachtet.`)}</p>
+          {story.businessContext && (
+            <div className="process-story-business-context">
+              <span>{tr("Type of work", "Arbeitsart")}</span>
+              <strong>{story.businessContext.businessEntity}</strong>
+              {story.businessContext.completionActivities.length > 0 && <small>{tr("Finished when", "Erledigt bei")}: {story.businessContext.completionActivities.join(", ")}</small>}
+              {story.businessContext.negativeOutcomeActivities.length > 0 && <small>{tr("Unwanted results", "Unerwünschte Ergebnisse")}: {story.businessContext.negativeOutcomeActivities.join(", ")}</small>}
+              <small title={story.businessContext.reasoning}>{tr("Guessed from the uploaded history", "Aus den hochgeladenen Daten abgeleitet")} · {story.businessContext.confidence}</small>
+            </div>
+          )}
         </div>
-      </header>
+      </header>}
 
       {invalidSelection && (
         <StoryMessage
-          action={<button onClick={showFullProcess} type="button">{tr("Show the current process", "Aktuellen Prozess anzeigen")}</button>}
-          title={tr("This saved link no longer matches this process", "Dieser gespeicherte Link passt nicht mehr zu diesem Prozess")}
+          action={<button onClick={recoverSelection} type="button">{selectedFindingId ? tr("Continue with this issue", "Mit diesem Hinweis fortfahren") : tr("Show the current process", "Aktuellen Prozess anzeigen")}</button>}
+          title={tr("This saved link is out of date", "Dieser gespeicherte Link ist veraltet")}
           tone="danger"
         >
-          {tr("The selected issue or item may have changed or been removed. Clear the old selection to continue with the current evidence.", "Der ausgewählte Hinweis oder Vorgang wurde möglicherweise geändert oder entfernt. Entfernen Sie die alte Auswahl, um mit den aktuellen Nachweisen fortzufahren.")}
+          {tr("The issue or item changed. Clear the old selection to continue.", "Problem oder Vorgang haben sich geändert. Löschen Sie die alte Auswahl, um fortzufahren.")}
         </StoryMessage>
       )}
 
       <section className="process-story-scope-strip" aria-label={tr("Analysis scope", "Analyseumfang")}>
-        <span><Layers aria-hidden="true" /> <strong>{tr("Work", "Arbeit")}:</strong> {localizedStoryTitle}</span>
         <span><ListChecks aria-hidden="true" /> <strong>{tr("Period", "Zeitraum")}:</strong> {analysisPeriod}</span>
         <span><Route aria-hidden="true" /> <strong>{tr("Data trust", "Datenstatus")}:</strong> {trustState}</span>
       </section>
 
-      <section className="process-story-findings" aria-labelledby="process-story-findings-title">
+      {!story.inference && <section className="process-story-findings" aria-labelledby="process-story-findings-title">
         <header>
           <div>
-            <h2 id="process-story-findings-title">{tr("Signals worth checking", "Prüfenswerte Hinweise")}</h2>
-            <p>{tr("Traceory checks unusual waits and repeated or returning steps.", "Traceory prüft ungewöhnliche Wartezeiten sowie wiederholte oder zurückkehrende Schritte.")}</p>
+            <h2 id="process-story-findings-title">{tr("What to check", "Was zu prüfen ist")}</h2>
+            <p>{tr("Unusual waits or repeated steps.", "Auffällige Wartezeiten oder Wiederholungen.")}</p>
           </div>
         </header>
         {highlightedFindings.length > 0 ? (
@@ -785,26 +1129,29 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
               >
                 <span>{index === 0 && <TriangleAlert aria-hidden="true" />}{index === 0
                   ? story.priority.source === "ai"
-                    ? tr("AI prioritized · Review first", "Von KI priorisiert · Zuerst prüfen")
-                    : tr("Deterministic fallback · Review first", "Deterministische Auswahl · Zuerst prüfen")
+                    ? tr("Check first", "Zuerst prüfen")
+                    : tr("Check first", "Zuerst prüfen")
                   : tr(`Check ${index + 1}`, `Prüfung ${index + 1}`)}</span>
                 <h3>{tr(finding.title, finding.titleDe ?? finding.title)}</h3>
                 <p>{tr(finding.observedFact, finding.observedFactDe ?? finding.observedFact)}</p>
+                {finding.segmentConcentration && (
+                  <p className="process-story-segment-signal">
+                    <strong>{finding.segmentConcentration.attribute}:</strong> {finding.segmentConcentration.value} · {formatMeasure(finding.segmentConcentration.affectedRate, "share")} {tr("vs", "zu")} {formatMeasure(finding.segmentConcentration.baselineRate, "share")}
+                  </p>
+                )}
                 {index === 0 && priorityLoading && (
                   <p className="process-story-priority-status" role="status">
-                    {tr("AI is comparing the evidence-backed signals…", "Die KI vergleicht die belegten Hinweise…")}
+                    {tr("Comparing evidence…", "Belege werden verglichen…")}
                   </p>
                 )}
                 {index === 0 && !priorityLoading && story.priority.reason && (
-                  <p className="process-story-priority-reason">
-                    {story.priority.source === "ai" && <strong>{tr("AI explanation: ", "KI-Erklärung: ")}</strong>}
-                    {story.priority.source === "ai"
-                      ? story.priority.reason
-                      : tr(
-                          "This signal ranks highest using affected items, magnitude, and evidence confidence.",
-                          "Dieser Hinweis steht anhand betroffener Vorgänge, Ausmaß und Belegqualität an erster Stelle.",
-                        )}
-                  </p>
+                  <details className="process-story-priority-reason">
+                    <summary className="process-story-help" title={tr("Why first?", "Warum zuerst?")}>
+                      <CircleHelp aria-hidden="true" />
+                      <span className="sr-only">{tr("Why first?", "Warum zuerst?")}</span>
+                    </summary>
+                    <p>{story.priority.source === "ai" ? story.priority.reason : tr("Most affected work and strongest evidence.", "Meiste betroffene Vorgänge und stärkste Belege.")}</p>
+                  </details>
                 )}
                 {index === 0 && !priorityLoading && ["failed", "invalid"].includes(story.priority.status) && onRetry && (
                   <button className="ghost" onClick={onRetry} type="button">
@@ -812,21 +1159,22 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
                   </button>
                 )}
                 <button data-tour={index === 0 ? "primary-finding" : undefined} onClick={() => selectFinding(finding.findingId)} type="button">
-                  {selectedFindingId === finding.findingId ? tr("Currently viewing", "Wird gerade angezeigt") : tr("View on process map", "Auf der Prozesskarte anzeigen")}
+                  {selectedFindingId === finding.findingId ? tr("Shown on map", "Auf Karte gezeigt") : tr("Show on map", "Auf Karte zeigen")}
                 </button>
               </article>
             ))}
           </div>
+        ) : priorityLoading ? (
+          <p className="process-story-priority-status" role="status">{tr("Comparing evidence…", "Belege werden verglichen…")}</p>
         ) : (
-          <p>{tr("No unusual wait or repeated/returning step met the evidence rules. You can still inspect the process map.", "Keine ungewöhnliche Wartezeit und kein wiederholter oder zurückkehrender Schritt erfüllte die Belegregeln. Sie können die Prozesskarte trotzdem prüfen.")}</p>
+          <p>{tr("Nothing unusual found. The map is still available.", "Nichts Auffälliges gefunden. Die Karte bleibt verfügbar.")}</p>
         )}
-      </section>
+      </section>}
 
       <section className={`process-story-flow${selectedFinding ? " has-selection" : ""}`} aria-labelledby="process-story-flow-title">
         <header className="process-story-flow-header">
           <div>
-            <p className="eyebrow">{tr("Process flow", "Prozessablauf")}</p>
-            <h2 id="process-story-flow-title">{tr("How the work actually moves", "Wie die Arbeit tatsächlich abläuft")}</h2>
+            <h2 id="process-story-flow-title">{tr("How work moves", "Arbeitsablauf")}</h2>
             {selectedFinding && (
               <button className="ghost process-story-show-all" onClick={showFullProcess} type="button">
                 <RotateCcw aria-hidden="true" />
@@ -839,9 +1187,7 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
               <button aria-pressed={processMapMetric === "frequency"} onClick={() => setProcessMapMetric("frequency")} type="button">{tr("Frequency", "Häufigkeit")}</button>
               <button aria-pressed={processMapMetric === "performance"} onClick={() => setProcessMapMetric("performance")} type="button">{tr("Waiting time", "Wartezeit")}</button>
             </div>
-            <small>{selectedFinding
-              ? tr("The selected signal is highlighted; other connections are muted.", "Der ausgewählte Hinweis ist hervorgehoben; andere Verbindungen sind gedämpft.")
-              : tr("The map shows the most common routes. Select a signal to focus its connection.", "Die Karte zeigt die häufigsten Routen. Wählen Sie einen Hinweis, um seine Verbindung hervorzuheben.")}</small>
+            {selectedFinding && <small>{tr("Selected issue highlighted.", "Ausgewähltes Problem hervorgehoben.")}</small>}
           </div>
         </header>
         <div className="process-story-map">
@@ -950,34 +1296,37 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
         <section className="process-story-panel" id="selected-finding" aria-labelledby="selected-finding-title">
           <div className="process-story-panel-header">
             <div>
-              <p className="eyebrow">{tr("Finding evidence", "Nachweise zum Befund")}</p>
+              <p className="eyebrow">{tr("What we found", "Was wir gefunden haben")}</p>
               <h2 id="selected-finding-title">{tr(selectedFinding.title, selectedFinding.titleDe ?? selectedFinding.title)}</h2>
             </div>
             <button className="ghost" onClick={() => closeSelection("finding")} type="button">{tr("Close", "Schließen")}</button>
           </div>
           <p>{tr(selectedFinding.observedFact, selectedFinding.observedFactDe ?? selectedFinding.observedFact)}</p>
-          <p className="process-story-panel-note">{selectedFinding.findingType === "long_wait"
-            ? tr("This is a review signal, not proof that a target was missed.", "Dies ist ein Prüfhinweis, kein Beweis für eine Zielverfehlung.")
-            : tr("A repeated step may be expected. Check the affected items before changing the process.", "Ein wiederholter Schritt kann erwartet sein. Prüfen Sie die betroffenen Vorgänge vor einer Änderung.")}</p>
+          {selectedFinding.segmentConcentration && (
+            <p className="process-story-segment-signal">
+              <strong>{tr("Where it appears more often", "Wo es häufiger auftritt")}:</strong> {selectedFinding.segmentConcentration.attribute}: {selectedFinding.segmentConcentration.value}. {selectedFinding.segmentConcentration.affectedCaseCount.toLocaleString(localeTag())} {tr("of", "von")} {selectedFinding.segmentConcentration.segmentCaseCount.toLocaleString(localeTag())} {tr("were affected", "waren betroffen")} · {formatMeasure(selectedFinding.segmentConcentration.affectedRate, "share")} {tr("vs", "zu")} {formatMeasure(selectedFinding.segmentConcentration.baselineRate, "share")} {tr("overall", "insgesamt")}.
+            </p>
+          )}
+          <p className="process-story-panel-note">{tr(...findingReviewNotes[selectedFinding.findingType])}</p>
           {selectedFinding.limitations.length > 0 && (
             <details className="process-story-calculation">
-              <summary>{tr("Calculation details", "Berechnungsdetails")}</summary>
+              <summary>{tr("How this was calculated", "So wurde gerechnet")}</summary>
               <ul>{selectedFinding.limitations.map((limitation) => <li key={limitation}>{limitation}</li>)}</ul>
             </details>
           )}
 
           <nav className="process-story-context-actions" aria-label={tr("Finding actions", "Aktionen zum Hinweis")}>
-            <a className="button-link" href={findingDestinationHref("map", selectedFinding)}>{tr("Compare conditions", "Bedingungen vergleichen")}</a>
-            <a className="button-link" data-tour="affected-items" href={findingDestinationHref("cases", selectedFinding)}>{tr(`View all ${selectedFinding.affectedCaseCount.toLocaleString(localeTag())} affected items`, `Alle ${selectedFinding.affectedCaseCount.toLocaleString(localeTag())} betroffenen Vorgänge anzeigen`)}</a>
-            <a aria-keyshortcuts="/" className="button-link ghost" href="#process-story-ask">{tr("Ask about this finding", "Zu diesem Hinweis fragen")}</a>
+            <a className="button-link" href={findingDestinationHref("map", selectedFinding)}>{tr("See what differs", "Unterschiede ansehen")}</a>
+            <a className="button-link" data-tour="affected-items" href={findingDestinationHref("cases", selectedFinding)}>{tr(`Open all ${selectedFinding.affectedCaseCount.toLocaleString(localeTag())} affected ${outcomeItems}`, `Alle ${selectedFinding.affectedCaseCount.toLocaleString(localeTag())} betroffenen Vorgänge öffnen`)}</a>
+            <a aria-keyshortcuts="/" className="button-link ghost" href="#process-story-ask">{tr("Ask about this issue", "Zu diesem Problem fragen")}</a>
           </nav>
 
           {!story.journeyId.startsWith("log:") && (
             <details className="process-story-review" key={selectedFinding.findingId} open={Boolean(selectedReview)}>
-              <summary>{selectedReview ? tr("Review saved", "Prüfung gespeichert") : tr("Save for review", "Zur Prüfung speichern")}</summary>
+              <summary>{selectedReview ? tr("Saved for later", "Für später gespeichert") : tr("Save for later", "Für später speichern")}</summary>
               {reviewIsStale && (
                 <p className="process-story-review-warning" role="alert">
-                  {tr("The finding calculation changed since this review was saved. Your note is preserved; save again after checking the current evidence.", "Die Berechnung des Hinweises hat sich seit dem Speichern geändert. Ihre Notiz bleibt erhalten; speichern Sie nach Prüfung der aktuellen Nachweise erneut.")}
+                  {tr("The result changed. Check it and save again. Your note is still here.", "Das Ergebnis hat sich geändert. Prüfen und speichern Sie es erneut. Ihre Notiz bleibt erhalten.")}
                 </p>
               )}
               {reviewError && <StoryError message={reviewError} />}
@@ -988,7 +1337,7 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
                     <option value="new">{tr("New", "Neu")}</option>
                     <option value="reviewing">{tr("Reviewing", "In Prüfung")}</option>
                     <option value="explained">{tr("Explained", "Erklärt")}</option>
-                    <option value="improvement_candidate">{tr("Improvement candidate", "Verbesserungskandidat")}</option>
+                    <option value="improvement_candidate">{tr("Improvement idea", "Verbesserungsidee")}</option>
                   </select>
                 </label>
                 <label className="process-story-review-wide">
@@ -1016,16 +1365,16 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
                   </select>
                 </label>
                 <details className="process-story-review-target process-story-review-wide">
-                  <summary>{tr("Optional confirmed target", "Optional bestätigtes Ziel")}</summary>
+                  <summary>{tr("Add a target (optional)", "Ziel hinzufügen (optional)")}</summary>
                   <div>
                     <label><span>{tr("Value", "Wert")}</span><input value={reviewDraft.user_confirmed_target?.value ?? ""} onChange={(event) => updateReviewTarget("value", event.target.value)} /></label>
                     <label><span>{tr("Unit", "Einheit")}</span><input value={reviewDraft.user_confirmed_target?.unit ?? ""} onChange={(event) => updateReviewTarget("unit", event.target.value)} /></label>
-                    <label><span>{tr("Evidence reference", "Nachweisreferenz")}</span><input value={reviewDraft.user_confirmed_target?.evidence_reference ?? ""} onChange={(event) => updateReviewTarget("evidence_reference", event.target.value)} /></label>
+                    <label><span>{tr("Where did this target come from?", "Woher kommt dieses Ziel?")}</span><input value={reviewDraft.user_confirmed_target?.evidence_reference ?? ""} onChange={(event) => updateReviewTarget("evidence_reference", event.target.value)} /></label>
                   </div>
                 </details>
                 <div className="process-story-review-actions process-story-review-wide">
-                  <button disabled={reviewState === "saving" || !reviewDraft.next_check.trim() || !reviewDraft.review_after} type="submit">{reviewState === "saving" ? tr("Saving…", "Speichern…") : tr("Save review", "Prüfung speichern")}</button>
-                  {selectedReview && <button className="ghost" disabled={reviewState === "saving"} onClick={() => void removeReview()} type="button">{tr("Clear saved review", "Gespeicherte Prüfung löschen")}</button>}
+                  <button disabled={reviewState === "saving" || !reviewDraft.next_check.trim() || !reviewDraft.review_after} type="submit">{reviewState === "saving" ? tr("Saving…", "Wird gespeichert…") : tr("Save", "Speichern")}</button>
+                  {selectedReview && <button className="ghost" disabled={reviewState === "saving"} onClick={() => void removeReview()} type="button">{tr("Remove", "Löschen")}</button>}
                 </div>
               </form>
 
@@ -1034,8 +1383,8 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
                   <p className="eyebrow">{tr("Review summary", "Prüfzusammenfassung")}</p>
                   <h3>{tr(selectedFinding.title, selectedFinding.titleDe ?? selectedFinding.title)}</h3>
                   <dl>
-                    <div><dt>{tr("Priority source", "Prioritätsquelle")}</dt><dd>{reviewPriorityLabel}</dd></div>
-                    <div><dt>{tr("Typical / flagged", "Typisch / markiert")}</dt><dd>{reviewComparison}</dd></div>
+                    <div><dt>{tr("Why shown first", "Warum zuerst gezeigt")}</dt><dd>{reviewPriorityLabel}</dd></div>
+                    <div><dt>{tr("Usual / affected", "Üblich / betroffen")}</dt><dd>{reviewComparison}</dd></div>
                     <div><dt>{tr("Affected", "Betroffen")}</dt><dd>{selectedFinding.affectedCaseCount.toLocaleString(localeTag())} {tr("items", "Vorgänge")}</dd></div>
                     <div><dt>{tr("Next check", "Nächste Prüfung")}</dt><dd>{selectedReview.next_check}</dd></div>
                     <div><dt>{tr("Review after", "Erneut prüfen ab")}</dt><dd>{selectedReview.review_after}</dd></div>
@@ -1043,21 +1392,20 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
                     <div><dt>{tr("Expected direction", "Erwartete Richtung")}</dt><dd>{selectedReview.expected_direction}</dd></div>
                     {selectedReview.user_confirmed_target && <div><dt>{tr("Confirmed target", "Bestätigtes Ziel")}</dt><dd>{selectedReview.user_confirmed_target.value} {selectedReview.user_confirmed_target.unit}</dd></div>}
                     <div><dt>{tr("Baseline", "Ausgangswert")}</dt><dd>{selectedReview.baseline.case_count.toLocaleString(localeTag())} {tr("items", "Vorgänge")} · {selectedReview.baseline.metric_reference}</dd></div>
-                    <div><dt>{tr("Algorithm", "Algorithmus")}</dt><dd>{selectedReview.finding_algorithm_version}</dd></div>
                   </dl>
                   {selectedReview.note && <p><strong>{tr("User note", "Nutzernotiz")}:</strong> {selectedReview.note}</p>}
-                  <p><strong>{tr("Representative evidence", "Repräsentativer Nachweis")}:</strong> {selectedFinding.evidenceRefs[0]?.label ?? tr("Unavailable", "Nicht verfügbar")}</p>
-                  <p><strong>{tr("Limitations", "Einschränkungen")}:</strong> {selectedFinding.limitations.join("; ") || tr("None recorded", "Keine erfasst")}</p>
+                  <p><strong>{tr("Example source row", "Beispiel aus den Quelldaten")}:</strong> {selectedFinding.evidenceRefs[0]?.label ?? tr("Unavailable", "Nicht verfügbar")}</p>
+                  <p><strong>{tr("What the data cannot show", "Was die Daten nicht zeigen")}:</strong> {selectedFinding.limitations.join("; ") || tr("Nothing noted", "Keine Hinweise")}</p>
                   <div className="process-story-review-actions">
-                    <a className="button-link ghost" download={`${selectedFinding.findingId}-review-summary.txt`} href={reviewExportHref}>{tr("Export review summary", "Prüfzusammenfassung exportieren")}</a>
+                    <a className="button-link ghost" download={`${selectedFinding.findingId}-review-summary.txt`} href={reviewExportHref}>{tr("Export notes", "Notizen exportieren")}</a>
                     <button className="ghost" onClick={() => window.print()} type="button">{tr("Print or save PDF", "Drucken oder als PDF speichern")}</button>
                   </div>
                 </article>
               )}
               {selectedReview && (
                 <details className="process-story-remeasure">
-                  <summary>{tr("Compare with later data", "Mit späteren Daten vergleichen")}</summary>
-                  <p>{tr("Choose a later generated process log. Traceory checks that the process and measure still match before showing a change.", "Wählen Sie ein später erzeugtes Prozessprotokoll. Traceory prüft vor der Anzeige einer Änderung, ob Prozess und Messwert weiterhin übereinstimmen.")}</p>
+                  <summary>{tr("Check later data", "Spätere Daten prüfen")}</summary>
+                  <p>{tr("Choose later data. Traceory checks that the comparison is valid.", "Wählen Sie spätere Daten. Traceory prüft, ob der Vergleich gültig ist.")}</p>
                   {remeasureError && <StoryError message={remeasureError} />}
                   {followupLogs.length > 0 ? (
                     <div className="process-story-remeasure-controls">
@@ -1078,18 +1426,18 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
                       <h4>{remeasurement.status === "comparable"
                         ? tr(`The measure ${remeasurement.direction}.`, `Der Messwert hat sich ${remeasurement.direction === "increased" ? "erhöht" : remeasurement.direction === "decreased" ? "verringert" : "nicht verändert"}.`)
                         : remeasurement.status === "missing"
-                          ? tr("The same signal was not found.", "Derselbe Hinweis wurde nicht gefunden.")
-                          : tr("These scopes are not comparable.", "Diese Bereiche sind nicht vergleichbar.")}</h4>
+                          ? tr("The same issue was not found.", "Dasselbe Problem wurde nicht gefunden.")
+                          : tr("These data sets cannot be compared.", "Diese Datensätze lassen sich nicht vergleichen.")}</h4>
                       {remeasurement.reason && <p>{remeasurement.reason}</p>}
                       {remeasurement.followup && (
                         <div className="process-story-remeasure-grid">
                           <section>
-                            <span>{tr("Baseline", "Ausgangswert")}</span>
+                            <span>{tr("Before", "Vorher")}</span>
                             <strong>{formatMeasure(remeasurement.baseline.value, remeasurement.baseline.unit)}</strong>
                             <small>{remeasurement.baseline.population_count.toLocaleString(localeTag())} {tr("items", "Vorgänge")} · {formatStoryDate(remeasurement.baseline.start_at)} – {formatStoryDate(remeasurement.baseline.end_at)}</small>
                           </section>
                           <section>
-                            <span>{tr("Follow-up", "Folgemessung")}</span>
+                            <span>{tr("Later", "Später")}</span>
                             <strong>{formatMeasure(remeasurement.followup.value, remeasurement.followup.unit)}</strong>
                             <small>{remeasurement.followup.population_count.toLocaleString(localeTag())} {tr("items", "Vorgänge")} · {formatStoryDate(remeasurement.followup.start_at)} – {formatStoryDate(remeasurement.followup.end_at)}</small>
                           </section>
@@ -1105,7 +1453,7 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
                         </p>
                       )}
                       <details>
-                        <summary>{tr("Evidence and limitations", "Nachweise und Einschränkungen")}</summary>
+                        <summary>{tr("How this was measured", "So wurde gemessen")}</summary>
                         <p><strong>{tr("Baseline evidence", "Nachweise zum Ausgangswert")}:</strong> {remeasurement.baseline.evidence_refs.map((item) => item.label).join("; ") || tr("No representative row is available.", "Keine repräsentative Zeile verfügbar.")}</p>
                         {remeasurement.followup && <p><strong>{tr("Follow-up evidence", "Nachweise zur Folgemessung")}:</strong> {remeasurement.followup.evidence_refs.map((item) => item.label).join("; ") || tr("No representative row is available.", "Keine repräsentative Zeile verfügbar.")}</p>}
                         <ul>{remeasurement.limitations.map((item) => <li key={item}>{item}</li>)}</ul>
@@ -1117,7 +1465,7 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
             </details>
           )}
 
-          <h3 id="finding-evidence-title">{tr("Affected items", "Betroffene Vorgänge")} ({selectedFinding.affectedCaseCount.toLocaleString(localeTag())})</h3>
+          <h3 id="finding-evidence-title">{tr(`Affected ${outcomeItems}`, "Betroffene Vorgänge")} ({selectedFinding.affectedCaseCount.toLocaleString(localeTag())})</h3>
           <div className="process-story-list" id="finding-evidence" aria-labelledby="finding-evidence-title">
             {visibleAffectedCaseIds.map((caseId) => (
               <div className="process-story-list-entry" key={caseId}>
@@ -1129,22 +1477,22 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
                   type="button"
                 >
                   <strong>{caseId}</strong>
-                  <span>{selectedCaseId === caseId ? tr("Timeline shown below", "Zeitverlauf wird unten angezeigt") : tr("View timeline and source records", "Zeitverlauf und Quelldatensätze anzeigen")}</span>
+                  <span>{selectedCaseId === caseId ? tr("Opened below", "Unten geöffnet") : tr("Open steps and source rows", "Schritte und Quelldaten öffnen")}</span>
                 </button>
                 {selectedCaseId === caseId && (
                   <section className="process-story-case" aria-live="polite" aria-labelledby="selected-case-title">
                     <h3 id="selected-case-title">{selectedCaseId}</h3>
                     {caseError && <StoryError message={caseError} />}
-                    {!caseError && !caseDetail && <p>{tr("Loading the case timeline…", "Fallverlauf wird geladen…")}</p>}
+                    {!caseError && !caseDetail && <p>{tr("Loading steps…", "Schritte werden geladen…")}</p>}
                     {caseDetail && (
                       <>
-                        <p>{caseDetail.event_count.toLocaleString(localeTag())} {tr("events in this case.", "Ereignisse in diesem Fall.")}</p>
+                        <p>{caseDetail.event_count.toLocaleString(localeTag())} {tr("recorded steps", "aufgezeichnete Schritte")}</p>
                         <ol className="process-story-event-list">
                           {caseDetail.events.map((event, index) => <li key={`${event.activity}-${event.timestamp ?? ""}-${index}`}>{event.activity}{event.timestamp ? ` · ${event.timestamp}` : ""}</li>)}
                         </ol>
                       </>
                     )}
-                    <h3>{tr("Source records", "Quelldatensätze")}</h3>
+                    <h3>{tr("Source rows", "Quellzeilen")}</h3>
                     {visibleEvidence.length > 0 ? (
                       <div className="process-story-list">
                         {visibleEvidence.map((reference) => {
@@ -1152,12 +1500,12 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
                           return (
                             <button className="process-story-list-item" disabled={!available} key={sourceReferenceKey(reference)} onClick={() => selectSource(reference)} type="button">
                               <strong>{reference.label}</strong>
-                              <span>{available ? `${reference.source_filename ?? tr("Source file", "Quelldatei")}, ${tr("row", "Zeile")} ${reference.source_row_number}` : tr("Source-row reference unavailable", "Quellzeilenverweis nicht verfügbar")}</span>
+                              <span>{available ? `${reference.source_filename ?? tr("Source file", "Quelldatei")}, ${tr("row", "Zeile")} ${reference.source_row_number}` : tr("Source row unavailable", "Quellzeile nicht verfügbar")}</span>
                             </button>
                           );
                         })}
                       </div>
-                    ) : <p>{tr("No source-row reference is available for this case.", "Für diesen Fall ist kein Quellzeilenverweis verfügbar.")}</p>}
+                    ) : <p>{tr("No source row is available.", "Keine Quellzeile verfügbar.")}</p>}
                     {sourceReference && (
                       <section className="process-story-source" aria-live="polite" aria-labelledby="source-row-title">
                         <div className="process-story-panel-header">
@@ -1188,12 +1536,13 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
 
       {missingFindingReviews.length > 0 && (
         <section className="process-story-review-warning" role="alert">
-          <h2>{tr("Saved reviews needing attention", "Gespeicherte Prüfungen mit Klärungsbedarf")}</h2>
+          <h2>{tr("Earlier feedback needs review", "Früheres Feedback prüfen")}</h2>
           {missingFindingReviews.map((review) => (
             <article key={review.finding_id}>
-              <strong>{tr("A saved finding is no longer in the current results.", "Ein gespeicherter Hinweis ist nicht mehr in den aktuellen Ergebnissen enthalten.")}</strong>
+              <strong>{review.verdict === "plausible" || review.verdict === "confirmed"
+                ? tr("Current data no longer supports an interpretation you marked as likely right in the same way.", "Die aktuellen Daten stützen eine zuvor als wahrscheinlich richtig markierte Interpretation nicht mehr auf dieselbe Weise.")
+                : tr("A saved issue is no longer in the current results.", "Ein gespeichertes Problem ist nicht mehr in den aktuellen Ergebnissen enthalten.")}</strong>
               <p>{review.note || review.next_check}</p>
-              <small>{tr("Saved with algorithm", "Gespeichert mit Algorithmus")}: {review.finding_algorithm_version}</small>
             </article>
           ))}
         </section>
@@ -1201,9 +1550,8 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
 
       {story.limitations.length > 0 && (
         <details className="process-story-limitations">
-          <summary>{state === "degraded" ? tr("Some results need extra care", "Einige Ergebnisse erfordern besondere Aufmerksamkeit") : tr("About these results", "Über diese Ergebnisse")}</summary>
+          <summary>{state === "degraded" ? tr("Check these results", "Diese Ergebnisse prüfen") : tr("What the data cannot tell us", "Was die Daten nicht zeigen")}</summary>
           <div>
-            <p>{tr("Open these notes to see what the available data could not confirm.", "Diese Hinweise zeigen, was mit den verfügbaren Daten nicht bestätigt werden konnte.")}</p>
             <ul>{story.limitations.map((limitation) => <li key={limitation.code}>{limitation.message}</li>)}</ul>
           </div>
         </details>

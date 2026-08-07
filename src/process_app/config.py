@@ -46,11 +46,12 @@ class AppSettings(BaseModel):
         )
     )
     openai_api_key: str | None = os.getenv("OPENAI_API_KEY")
-    openai_model: str = os.getenv("OPENAI_MODEL", "gpt-5.5")
+    openai_model: str = os.getenv("OPENAI_MODEL", "gpt-5-nano")
+    openai_web_model: str = os.getenv("OPENAI_WEB_MODEL", "gpt-5.4-nano")
     openai_model_choices: list[str] = Field(
         default_factory=lambda: _csv_env(
             "OPENAI_MODEL_CHOICES",
-            ["gpt-5.5", "gpt-5", "gpt-5-mini", "gpt-4.1", "gpt-4.1-mini"],
+            ["gpt-5-nano", "gpt-5.5", "gpt-5", "gpt-5-mini", "gpt-4.1", "gpt-4.1-mini"],
         )
     )
 

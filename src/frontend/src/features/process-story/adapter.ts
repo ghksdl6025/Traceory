@@ -74,6 +74,19 @@ export type ProcessStoryViewModel = {
       flaggedTopRoute: string[];
       segmentUnavailableReason: string | null;
     } | null;
+    segmentConcentration: {
+      attribute: string;
+      value: string;
+      affectedCaseCount: number;
+      segmentCaseCount: number;
+      affectedRate: number;
+      baselineRate: number;
+      lift: number;
+      knownCaseCount: number;
+      missingCaseCount: number;
+      affectedCaseIds: string[];
+      evidenceId: string;
+    } | null;
   }>;
   priorityFindingId: string | null;
   priority: {
@@ -82,6 +95,46 @@ export type ProcessStoryViewModel = {
     reason: string | null;
     alternativeFindingIds: string[];
   };
+  businessContext: {
+    businessEntity: string;
+    completionActivities: string[];
+    negativeOutcomeActivities: string[];
+    confidence: "low" | "medium" | "high";
+    reasoning: string;
+  } | null;
+  terminalOutcomeSummary: {
+    values: Array<{
+      value: string;
+      count: number;
+      rate: number;
+      affectedItemIds: string[];
+      sourceEvidenceRefs: ProcessStory["findings"][number]["evidence_refs"];
+    }>;
+    inferredCompletionValues: string[];
+    completionAssumption: string | null;
+    assumptionConfidence: "low" | "medium" | "high" | null;
+    assumptionRequiresConfirmation: boolean;
+  } | null;
+  inference: {
+    hypothesis: string;
+    confidence: "low" | "medium" | "high";
+    supportingEvidenceRefs: string[];
+    counterevidenceRefs: string[];
+    alternatives: Array<{ hypothesis: string; supportingEvidenceRefs: string[] }>;
+    solutionOptions: Array<{
+      title: string;
+      mechanism: string;
+      supportingEvidenceRefs: string[];
+      effort: "low" | "medium" | "high";
+      risk: "low" | "medium" | "high";
+      tradeoff: string;
+      reversibleFirstStep: string;
+      successMeasure: string;
+      assumptions: string[];
+    }>;
+    nextCheck: string;
+    limitations: string[];
+  } | null;
   suggestedQuestions: Array<{
     questionId: string;
     label: string;
@@ -167,7 +220,22 @@ export function adaptProcessStory(story: ProcessStory): ProcessStoryViewModel {
         trend: finding.comparison.trend ?? [],
         typicalTopRoute: finding.comparison.typical_top_route ?? [],
         flaggedTopRoute: finding.comparison.flagged_top_route ?? [],
-        segmentUnavailableReason: finding.comparison.segment_unavailable_reason ?? trSegmentUnavailable(),
+        segmentUnavailableReason: "segment_unavailable_reason" in finding.comparison
+          ? finding.comparison.segment_unavailable_reason ?? null
+          : trSegmentUnavailable(),
+      } : null,
+      segmentConcentration: finding.segment_concentration ? {
+        attribute: finding.segment_concentration.attribute,
+        value: finding.segment_concentration.value,
+        affectedCaseCount: finding.segment_concentration.affected_case_count,
+        segmentCaseCount: finding.segment_concentration.segment_case_count,
+        affectedRate: finding.segment_concentration.affected_rate,
+        baselineRate: finding.segment_concentration.baseline_rate,
+        lift: finding.segment_concentration.lift,
+        knownCaseCount: finding.segment_concentration.known_case_count,
+        missingCaseCount: finding.segment_concentration.missing_case_count,
+        affectedCaseIds: finding.segment_concentration.affected_case_ids,
+        evidenceId: finding.segment_concentration.evidence_id,
       } : null,
     })),
     priorityFindingId: story.priority_finding_id,
@@ -177,6 +245,49 @@ export function adaptProcessStory(story: ProcessStory): ProcessStoryViewModel {
       reason: story.priority.reason,
       alternativeFindingIds: story.priority.alternative_finding_ids,
     },
+    businessContext: story.business_context ? {
+      businessEntity: story.business_context.business_entity,
+      completionActivities: story.business_context.completion_activities,
+      negativeOutcomeActivities: story.business_context.negative_outcome_activities,
+      confidence: story.business_context.confidence,
+      reasoning: story.business_context.reasoning,
+    } : null,
+    terminalOutcomeSummary: story.terminal_outcome_summary ? {
+      values: story.terminal_outcome_summary.values.map((value) => ({
+        value: value.value,
+        count: value.count,
+        rate: value.rate,
+        affectedItemIds: value.affected_item_ids,
+        sourceEvidenceRefs: value.source_evidence_refs,
+      })),
+      inferredCompletionValues: story.terminal_outcome_summary.inferred_completion_values,
+      completionAssumption: story.terminal_outcome_summary.completion_assumption,
+      assumptionConfidence: story.terminal_outcome_summary.assumption_confidence,
+      assumptionRequiresConfirmation: story.terminal_outcome_summary.assumption_requires_confirmation,
+    } : null,
+    inference: story.inference ? {
+      hypothesis: story.inference.hypothesis,
+      confidence: story.inference.confidence,
+      supportingEvidenceRefs: story.inference.supporting_evidence_refs,
+      counterevidenceRefs: story.inference.counterevidence_refs,
+      alternatives: story.inference.alternatives.map((alternative) => ({
+        hypothesis: alternative.hypothesis,
+        supportingEvidenceRefs: alternative.supporting_evidence_refs,
+      })),
+      solutionOptions: story.inference.solution_options.map((solution) => ({
+        title: solution.title,
+        mechanism: solution.mechanism,
+        supportingEvidenceRefs: solution.supporting_evidence_refs,
+        effort: solution.effort,
+        risk: solution.risk,
+        tradeoff: solution.tradeoff,
+        reversibleFirstStep: solution.reversible_first_step,
+        successMeasure: solution.success_measure,
+        assumptions: solution.assumptions,
+      })),
+      nextCheck: story.inference.next_check,
+      limitations: story.inference.limitations,
+    } : null,
     suggestedQuestions: story.suggested_questions.map((question) => ({
       questionId: question.question_id,
       label: question.label,

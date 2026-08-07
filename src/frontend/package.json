@@ -1,13 +1,14 @@
 {
   "name": "traceory-frontend",
   "private": true,
-  "version": "0.6.5",
+  "version": "0.6.6",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build --configLoader runner",
     "build:desktop": "tsc -b && vite build --mode desktop --configLoader runner",
-    "test:process-story": "node scripts/check-process-story-regressions.mjs"
+    "test:process-story": "node scripts/check-process-story-regressions.mjs",
+    "test:approval": "node scripts/check-approval-regressions.mjs"
   },
   "dependencies": {
     "@xyflow/react": "^12.11.2",

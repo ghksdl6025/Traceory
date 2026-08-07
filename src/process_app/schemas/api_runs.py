@@ -43,14 +43,20 @@ class RunRecord(BaseModel):
     updated_at: str
     duration_ms: int | None = None
     error: RunError | None = None
+    approval_id: str | None = None
 
 
 class RunResultResponse(RunRecord):
     runtime_status: str | None = None
+    inference_status: Literal[
+        "generated",
+        "deterministic_fallback",
+        "insufficient_evidence",
+    ] | None = None
+    user_message: str | None = None
     answer: str | None = None
     requires_approval: bool = False
     has_tool_proposal: bool = False
-    approval_id: str | None = None
     tool_proposal_id: str | None = None
     artifacts: list[RunArtifact] = Field(default_factory=list)
 

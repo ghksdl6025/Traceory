@@ -1,22 +1,20 @@
-from typing import Any, Dict, Optional
+from typing import Any, Dict
 
 from orchestration.multi_agent_graph import multi_agent_graph
 from orchestration.analysis_planner import run_analysis_planner
 from orchestration.agentic_supervisor_runner import run_agentic_supervisor
 from orchestration.trace_logger import log_multi_agent_run, to_jsonable, utc_now_iso
-from mcp_client.process_mining_client import ProcessMiningMCPClient
-from orchestration.evidence_collector import MCP_SERVER_URL
 from orchestration.action_approval import (
     answer_requires_human_approval as _answer_requires_human_approval,
+)
+from orchestration.action_governance import (
+    enforce_governance_and_consistency,
+    suppress_unrequested_action,
 )
 
 
 def answer_requires_human_approval(answer) -> bool:
-    """
-    Local check only.
-    The actual approval creation / decision / simulated execution
-    must go through MCP tools.
-    """
+    """Return whether the answer requires an application-layer approval."""
     return _answer_requires_human_approval(answer)
 
 
@@ -46,21 +44,13 @@ def _build_flow_result(
     }
 
 
-def _default_approval_reason(approved: bool) -> str:
-    if approved:
-        return "User approved the simulated follow-up action."
-    return "User rejected or skipped the simulated follow-up action."
-
-
 async def run_full_process_improvement_flow(
     question: str,
-    approval_decision: Optional[bool] = None,
-    approval_reason: Optional[str] = None,
-    interactive_approval: bool = True,
     event_log_path: str | None = None,
     documentation_path: str | None = None,
     analysis_context: Dict[str, Any] | None = None,
     model: str | None = None,
+    raw_user_question: str | None = None,
 ) -> Dict[str, Any]:
     """
     Runs the full Process Improvement Agent flow.
@@ -69,21 +59,23 @@ async def run_full_process_improvement_flow(
     - deterministic evidence collection
     - agentic supervisor
     - trace logging
-    - approval request through MCP
-    - human approval / rejection
-    - simulated execution through MCP
-
-    No real-world action is executed.
+    - approval-required classification
     """
 
+    agent_prompt_context = question
+    effective_raw_user_question = (
+        raw_user_question if raw_user_question is not None else question
+    )
+
     evidence_policy, tool_plan = await run_analysis_planner(
-        user_input=question,
+        user_input=agent_prompt_context,
         analysis_context=analysis_context,
         model=model,
     )
     deterministic_state = await multi_agent_graph.ainvoke(
         {
-            "user_input": question,
+            "user_input": agent_prompt_context,
+            "raw_user_question": effective_raw_user_question,
             "conversation": [],
             "event_log_path": event_log_path,
             "documentation_path": documentation_path,
@@ -94,20 +86,27 @@ async def run_full_process_improvement_flow(
     )
 
     answer = await run_agentic_supervisor(
-        user_input=question,
+        user_input=agent_prompt_context,
         evidence_policy=deterministic_state["evidence_policy"],
         tool_plan=deterministic_state["tool_plan"],
         collected_evidence=deterministic_state["collected_evidence"],
         model=model,
         trace_id=deterministic_state["trace_id"],
         analysis_context=analysis_context,
+        raw_user_question=effective_raw_user_question,
+    )
+    answer = enforce_governance_and_consistency(
+        suppress_unrequested_action(
+            answer,
+            raw_user_question=effective_raw_user_question,
+        )
     )
 
     agentic_answer_produced_at = utc_now_iso()
     
     log_multi_agent_run(
         trace_id=deterministic_state["trace_id"],
-        user_input=question,
+        user_input=effective_raw_user_question,
         evidence_policy=deterministic_state["evidence_policy"],
         tool_plan=deterministic_state["tool_plan"],
         collected_evidence=deterministic_state["collected_evidence"],
@@ -116,56 +115,28 @@ async def run_full_process_improvement_flow(
     )
 
     result = _build_flow_result(
-        question=question,
+        question=effective_raw_user_question,
         deterministic_state=deterministic_state,
         answer=answer,
         agentic_answer_produced_at=agentic_answer_produced_at,
     )
+
+    if answer.status == "blocked_by_risk":
+        result["status"] = "blocked_by_risk"
+        result["message"] = (
+            "The proposed action was blocked because its risk assessment was missing. "
+            "No approval request or simulation was created."
+        )
+        return result
 
     if not result["approval_required"]:
         result["status"] = "answered_without_approval"
         result["message"] = "No human approval was required. No action simulation was created."
         return result
 
-    async with ProcessMiningMCPClient(MCP_SERVER_URL) as client:
-        approval = await client.create_approval_request(
-            trace_id=answer.execution_trace_id,
-            user_input=question,
-            proposed_action=to_jsonable(answer.proposed_action),
-            risk_assessment=to_jsonable(answer.risk_assessment),
-        )
-
-    result["approval_request"] = to_jsonable(approval)
-
-    if approval_decision is None:
-        if not interactive_approval:
-            result["status"] = "waiting_for_approval_decision"
-            result["message"] = "Approval request was created, but no approval decision was provided."
-            return result
-
-        decision = input("\nApprove simulated action? [y/N]: ").strip().lower()
-        approval_decision = decision == "y"
-
-    if approval_reason is None:
-        approval_reason = _default_approval_reason(approval_decision)
-
-    async with ProcessMiningMCPClient(MCP_SERVER_URL) as client:
-        decided = await client.record_approval_decision(
-            approval_id=approval["approval_id"],
-            approved=approval_decision,
-            reason=approval_reason,
-        )
-
-        execution_result = await client.simulate_action_execution(
-            approval_id=decided["approval_id"]
-        )
-
-    result["approval_decision"] = to_jsonable(decided)
-    result["execution_result"] = to_jsonable(execution_result)
-
-    if approval_decision:
-        result["status"] = "simulated_action_completed"
-    else:
-        result["status"] = "simulated_action_rejected"
-
+    result["status"] = "approval_required"
+    result["message"] = (
+        "Human approval is required before the proposed simulation. "
+        "No simulation or real business action has been executed."
+    )
     return result

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ChevronDown, CircleHelp, Clock3, Globe2, Plus, Settings as SettingsIcon } from "lucide-react";
+import { ChevronDown, CircleHelp, Clock3, Plus, Settings as SettingsIcon } from "lucide-react";
 import { getHealth, type HealthResponse } from "../api/health";
 import { getLogProcessStory, getProcessStory } from "../api/journeys";
 import {
@@ -12,12 +12,13 @@ import {
 } from "../api/settings";
 import { getAppLocale, setAppLocale, tr, type AppLocale } from "../locale";
 import { adaptProcessStory } from "../features/process-story/adapter";
+import { presentApproval } from "../adapters/approvalAdapter";
 import { OnboardingGuide } from "./OnboardingGuide";
 import { AgentScreen, ArtifactsScreen } from "./WorkbenchAgent";
 import { CasesScreen, MapScreen, StatisticsScreen } from "./WorkbenchAnalysis";
 import { ImportScreen, LogsScreen } from "./WorkbenchImport";
 import { SettingsScreen, UpdateDialog } from "./WorkbenchSettings";
-import { MoreNavigation, StatusPill, readUiError } from "./WorkbenchUi";
+import { HeaderLanguageMenu, MoreNavigation, StatusPill, readUiError } from "./WorkbenchUi";
 import { useWorkbench } from "./WorkbenchProvider";
 import { type ScreenId, type StoryDestinationContext } from "./workbenchTypes";
 import { GuidedTour, startInteractiveWalkthrough, type GuidedTourStep } from "./GuidedTour";
@@ -85,7 +86,7 @@ function storyContextBackHref(logId: string, journeyId: string | null, params: U
 }
 
 export function WorkbenchApp() {
-  const { screen, setScreen, imported, phase, activeLog, activeRun } = useWorkbench();
+  const { screen, setScreen, imported, phase, activeLog, activeRun, approval, approvalStatus } = useWorkbench();
   const [locale, setLocale] = useState<AppLocale>(getAppLocale);
   const screenLabel = screenName(screen);
   const [health, setHealth] = useState<HealthResponse | null>(null);
@@ -112,6 +113,7 @@ export function WorkbenchApp() {
     : null;
   const headerStatusTone = healthError ? "danger" : !health || (health.ai_provider !== "none" && !health.ai_configured) ? "warning" : "success";
   const headerStatusLabel = healthError ? tr("Needs attention", "Prüfung nötig") : !health ? tr("Checking", "Wird geprüft") : health.ai_provider !== "none" && !health.ai_configured ? tr("Limited", "Eingeschränkt") : tr("Ready", "Bereit");
+  const approvalPresentation = presentApproval(approval, approvalStatus);
 
   function finishOnboarding() {
     window.localStorage.setItem(ONBOARDING_STORAGE_KEY, "true");
@@ -339,7 +341,9 @@ export function WorkbenchApp() {
                 {tr(`Update ${updateInfo.latest_version}`, `Update ${updateInfo.latest_version}`)}
               </button>
             )}
-            {activeRun?.approval_id && <span className="pill warning">{tr("Approval needed", "Freigabe erforderlich")}</span>}
+            {activeRun?.approval_id && approvalPresentation.kind !== "unavailable" && (
+              <span className={`pill approval-${approvalPresentation.tone}`}>{approvalPresentation.statusLabel}</span>
+            )}
             {activeLog && screen !== "import" && (
               <a className="button-link header-new-action" href="/?experience=workbench&screen=import" title={tr("Import a new log", "Neues Log importieren")}><Plus aria-hidden="true" size={17} /><span>{tr("New analysis", "Neue Analyse")}</span></a>
             )}
@@ -352,16 +356,9 @@ export function WorkbenchApp() {
                 <StatusPill label="AI" status={healthError ? tr("Unavailable", "Nicht verfügbar") : !health ? tr("Checking", "Wird geprüft") : health.ai_provider === "none" ? tr("Off", "Aus") : health.ai_configured ? tr("Operational", "Betriebsbereit") : tr("Limited", "Eingeschränkt verfügbar")} tone={healthError ? "danger" : !health ? "warning" : health.ai_provider === "none" ? "neutral" : health.ai_configured ? "success" : "warning"} />
               </div>
             </details>
-            <label className="language-select header-language-select">
-              <span className="sr-only">{tr("Language", "Sprache")}</span>
-              <Globe2 aria-hidden="true" size={17} />
-              <select aria-label={tr("Language", "Sprache")} onChange={(event) => changeLocale(event.target.value as AppLocale)} value={locale}>
-                <option value="en">EN</option>
-                <option value="de">DE</option>
-              </select>
-            </label>
+            <HeaderLanguageMenu locale={locale} onChange={changeLocale} />
             <button aria-label={tr("Guide to this page", "Anleitung zu dieser Seite")} className="ghost icon-button header-guide-action" onClick={() => setTourReplay((value) => value + 1)} title={tr("Guide to this page", "Anleitung zu dieser Seite")} type="button"><CircleHelp aria-hidden="true" size={18} /></button>
-            <button className="ghost header-utility-action" onClick={() => setScreen("settings")} type="button" aria-label={tr("Settings", "Einstellungen")}><SettingsIcon aria-hidden="true" size={17} /><span className="header-action-label">{tr("Settings", "Einstellungen")}</span></button>
+            <button aria-label={tr("Settings", "Einstellungen")} className="ghost icon-button header-guide-action" onClick={() => setScreen("settings")} title={tr("Settings", "Einstellungen")} type="button"><SettingsIcon aria-hidden="true" size={18} /></button>
           </div>
         </header>
 

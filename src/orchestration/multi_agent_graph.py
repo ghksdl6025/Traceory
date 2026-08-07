@@ -12,6 +12,7 @@ from pi_schemas.multi_agent import AgentTraceEvent
 
 class MultiAgentState(TypedDict, total=False):
     user_input: str
+    raw_user_question: str
     conversation: List[Any]
     event_log_path: str
     documentation_path: str
@@ -81,7 +82,7 @@ async def collect_required_evidence_node(state: MultiAgentState) -> Dict[str, An
             agent_name="supervisor",
             activity="collect_required_evidence",
             status="completed",
-            input_summary=user_input,
+            input_summary=state.get("raw_user_question") or user_input,
             output_summary=(
                 f"Policy={policy_dict}; Evidence keys={list(evidence_dict.keys())}"
             ),

@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
-import { ChevronDown, CircleHelp, Clock3, Globe2, Plus, Settings as SettingsIcon } from "lucide-react";
+import { ChevronDown, CircleHelp, Clock3, Plus, Settings as SettingsIcon } from "lucide-react";
 import { buildJourney, getLogProcessStory, getProcessStory } from "../../api/journeys";
 import { getLog, getLogProfile } from "../../api/logs";
 import { getHealth, type HealthResponse } from "../../api/health";
 import { getAppLocale, setAppLocale, tr, type AppLocale } from "../../locale";
 import type { LogProfileResponse, LogUploadResponse } from "../../types/api";
-import { MoreNavigation, StatusPill } from "../../workbench/WorkbenchUi";
+import { HeaderLanguageMenu, MoreNavigation, StatusPill } from "../../workbench/WorkbenchUi";
 import { GuidedTour, startInteractiveWalkthrough, type GuidedTourStep } from "../../workbench/GuidedTour";
 import { adaptProcessStory, type ProcessStoryViewModel } from "./adapter";
 import { ProcessStoryView } from "./ProcessStoryView";
@@ -30,11 +30,11 @@ function storyTour(screen: StoryScreen, hasPriorityFinding: boolean): GuidedTour
   if (screen === "process") return [
     {
       title: tr("Pick one problem", "Ein Problem auswählen"),
-      body: tr("Tap a signal. Traceory will show the same problem on the map.", "Hinweis anklicken. Traceory zeigt dasselbe Problem auf der Karte."),
+      body: tr("Click a problem to see it on the map.", "Klicken Sie ein Problem an, um es auf der Karte zu sehen."),
     },
     {
       title: tr("Follow the orange path", "Dem orangen Pfad folgen"),
-      body: tr("Orange shows the place to check. The pale paths are the rest of the process.", "Orange zeigt die zu prüfende Stelle. Die hellen Pfade sind der restliche Prozess."),
+      body: tr("Orange shows where to look. Pale paths show the rest.", "Orange zeigt die auffällige Stelle. Helle Pfade zeigen den Rest."),
     },
     {
       title: tr("Open the affected items", "Betroffene Vorgänge öffnen"),
@@ -54,15 +54,15 @@ function storyTour(screen: StoryScreen, hasPriorityFinding: boolean): GuidedTour
   return [
     {
       title: tr("Start here", "Hier starten"),
-      body: tr("See your work, the first problem, and the button that opens the process.", "Arbeit, erstes Problem und die Schaltfläche zum Prozess ansehen."),
+      body: tr("See your work and the first problem.", "Sehen Sie Ihre Abläufe und das erste Problem."),
     },
     ...(hasPriorityFinding ? [{
       title: tr("Look at this problem first", "Dieses Problem zuerst ansehen"),
       body: tr("Traceory picked this from the work data. Open it to see where it happens.", "Traceory hat dies aus den Arbeitsdaten gewählt. Öffnen Sie es und sehen Sie, wo es passiert."),
     }] : []),
     {
-      title: tr("Press Continue", "Weiter drücken"),
-      body: tr("The Process tab shows the problems, the map, and the proof.", "Der Prozess-Tab zeigt Probleme, Karte und Nachweise."),
+      title: tr("Open the problem", "Problem öffnen"),
+      body: tr("See the problem, map, and evidence.", "Sehen Sie Problem, Karte und Belege."),
     },
   ];
 }
@@ -167,8 +167,8 @@ export function ProcessStoryShell() {
         setStoryState("loaded");
         setPriorityLoading(true);
         const prioritized = journeyId
-          ? getProcessStory(journeyId, true)
-          : getLogProcessStory(logId!, true);
+          ? getProcessStory(journeyId, true, locale)
+          : getLogProcessStory(logId!, true, locale);
         void prioritized
           .then((priorityResponse) => {
             if (current) setStory(adaptProcessStory(priorityResponse));
@@ -186,7 +186,7 @@ export function ProcessStoryShell() {
       });
 
     return () => { current = false; };
-  }, [journeyId, logId, retryVersion]);
+  }, [journeyId, locale, logId, retryVersion]);
 
   useEffect(() => {
     if ((screen !== "home" && screen !== "files") || !story?.scope.sourceLogIds.length) {
@@ -247,7 +247,6 @@ export function ProcessStoryShell() {
   function changeLocale(nextLocale: AppLocale) {
     setAppLocale(nextLocale);
     setLocale(nextLocale);
-    setRetryVersion((version) => version + 1);
   }
 
   function changeLegacyNavigation(enabled: boolean) {
@@ -320,16 +319,9 @@ export function ProcessStoryShell() {
                 <StatusPill label="AI" status={healthError ? tr("Unavailable", "Nicht verfügbar") : !health ? tr("Checking", "Wird geprüft") : health.ai_provider === "none" ? tr("Off", "Aus") : health.ai_configured ? tr("Operational", "Betriebsbereit") : tr("Limited", "Eingeschränkt verfügbar")} tone={healthError ? "danger" : !health ? "warning" : health.ai_provider === "none" ? "neutral" : health.ai_configured ? "success" : "warning"} />
               </div>
             </details>
-            <label className="language-select header-language-select">
-              <span className="sr-only">{tr("Language", "Sprache")}</span>
-              <Globe2 aria-hidden="true" size={17} />
-              <select aria-label={tr("Language", "Sprache")} onChange={(event) => changeLocale(event.target.value as AppLocale)} value={locale}>
-                <option value="en">EN</option>
-                <option value="de">DE</option>
-              </select>
-            </label>
+            <HeaderLanguageMenu locale={locale} onChange={changeLocale} />
             <button aria-label={tr("Guide to this page", "Anleitung zu dieser Seite")} className="ghost icon-button header-guide-action" onClick={() => setTourReplay((value) => value + 1)} title={tr("Guide to this page", "Anleitung zu dieser Seite")} type="button"><CircleHelp aria-hidden="true" size={18} /></button>
-            <button aria-label={tr("Settings", "Einstellungen")} className="ghost header-utility-action" onClick={() => { window.location.href = workbenchHref("settings"); }} type="button"><SettingsIcon aria-hidden="true" size={17} /><span className="header-action-label">{tr("Settings", "Einstellungen")}</span></button>
+            <button aria-label={tr("Settings", "Einstellungen")} className="ghost icon-button header-guide-action" onClick={() => { window.location.href = workbenchHref("settings"); }} title={tr("Settings", "Einstellungen")} type="button"><SettingsIcon aria-hidden="true" size={18} /></button>
           </div>
         </header>
 
@@ -376,7 +368,7 @@ export function ProcessStoryShell() {
             <>
               <h2 id="story-home-title">{tr(story.title, story.title.replace(/ process story$/i, " Prozessübersicht"))}</h2>
               <p>{tr(story.summary, `${story.stages.length} Schritte wurden in ${story.scope.caseCount.toLocaleString("de-DE")} Vorgängen beobachtet.`)}</p>
-              <div className="process-story-home-scope" aria-label={tr("Journey scope", "Journey-Umfang")}>
+              <div className="process-story-home-scope" aria-label={tr("Analysis summary", "Übersicht der Analyse")}>
                 <span><strong>{story.scope.caseCount.toLocaleString()}</strong>{tr(" work items", " Vorgänge")}</span>
                 <span><strong>{story.scope.eventCount.toLocaleString()}</strong>{tr(" recorded events", " aufgezeichnete Ereignisse")}</span>
                 <span><strong>{story.scope.sourceLogIds.length.toLocaleString()}</strong>{tr(" source files", " Quelldateien")}</span>
@@ -392,21 +384,21 @@ export function ProcessStoryShell() {
               </button>
               {priorityFinding && (
                 <div className="process-story-home-finding">
-                  <span className="eyebrow">{tr("First issue to review", "Zuerst zu prüfender Hinweis")}</span>
+                  <span className="eyebrow">{tr("Check this first", "Zuerst prüfen")}</span>
                   <strong>{tr(priorityFinding.title, priorityFinding.titleDe ?? priorityFinding.title)}</strong>
                   <p>{tr(priorityFinding.observedFact, priorityFinding.observedFactDe ?? priorityFinding.observedFact)}</p>
                 </div>
               )}
               <div className="process-story-screen-actions">
                 <button className="primary-button" data-tour="continue-story" onClick={() => navigate("process")} type="button">
-                  {tr("Continue process story", "Prozessübersicht fortsetzen")}
+                  {tr("View problem and evidence", "Problem und Belege ansehen")}
                 </button>
               </div>
             </>
           ) : (
             <>
               <h2 id="story-home-title">{tr("Start with your work files", "Beginnen Sie mit Ihren Arbeitsdateien")}</h2>
-              <p>{tr("Traceory turns confirmed spreadsheet data into a process story you can review without AI.", "Traceory erstellt aus bestätigten Tabellendaten eine Prozessübersicht, die Sie ohne KI prüfen können.")}</p>
+              <p>{tr("Traceory finds problems in confirmed spreadsheet data. AI is optional.", "Traceory findet Probleme in bestätigten Tabellendaten. KI ist optional.")}</p>
               <a className="primary-button button-link" href="/?experience=workbench&screen=import">
                 {tr("Add work files", "Arbeitsdateien hinzufügen")}
               </a>
@@ -422,7 +414,7 @@ export function ProcessStoryShell() {
           {storyState === "loading" || sourceState === "loading" ? (
             <div className="process-story-screen-state" role="status">
               <span className="loading-spinner" aria-hidden="true" />
-              <p>{tr("Loading Journey files...", "Journey-Dateien werden geladen...")}</p>
+              <p>{tr("Loading files...", "Dateien werden geladen...")}</p>
             </div>
           ) : storyState === "failed" || sourceState === "failed" ? (
             <div className="process-story-screen-state" role="alert">
@@ -433,7 +425,7 @@ export function ProcessStoryShell() {
             </div>
           ) : sourceLogs.length ? (
             <>
-              <p>{tr("These files supplied the confirmed work data used by this Journey.", "Diese Dateien lieferten die bestätigten Arbeitsdaten für diese Journey.")}</p>
+              <p>{tr("These files contain the work data used here.", "Diese Dateien enthalten die hier verwendeten Arbeitsdaten.")}</p>
               <ul className="process-story-source-files">
                 {sourceLogs.map((log) => (
                   <li key={log.log_id}>
@@ -443,8 +435,8 @@ export function ProcessStoryShell() {
                     </div>
                     <span className={story?.perspective.confirmedByUser || log.column_mapping ? "status-success" : "status-warning"}>
                       {story?.perspective.confirmedByUser || log.column_mapping
-                        ? tr("Journey mapping confirmed", "Journey-Zuordnung bestätigt")
-                        : tr("Journey mapping needs review", "Journey-Zuordnung prüfen")}
+                        ? tr("Columns confirmed", "Spalten bestätigt")
+                        : tr("Check columns", "Spalten prüfen")}
                     </span>
                     {(sourceProfiles[log.log_id]?.validation_issues.length ?? 0) > 0 && (
                       <div className="source-diagnostics">
@@ -452,8 +444,8 @@ export function ProcessStoryShell() {
                           <article className={`source-diagnostic ${issue.severity}`} key={`${issue.code}-${issue.column ?? ""}`}>
                             <strong>{issue.message}</strong>
                             <span><b>{tr("Observed", "Beobachtet")}:</b> {issue.observed || issue.message}</span>
-                            <span><b>{tr("Analysis impact", "Auswirkung auf die Analyse")}:</b> {issue.impact || tr("Review before relying on this result.", "Vor Verwendung dieses Ergebnisses prüfen.")}</span>
-                            <span><b>{tr("Smallest safe correction", "Kleinste sichere Korrektur")}:</b> {issue.recovery_action || tr("Review the file mapping or upload a corrected file.", "Dateizuordnung prüfen oder eine korrigierte Datei hochladen.")}</span>
+                            <span><b>{tr("Why it matters", "Warum das wichtig ist")}:</b> {issue.impact || tr("Check this before using the result.", "Prüfen Sie dies, bevor Sie das Ergebnis verwenden.")}</span>
+                            <span><b>{tr("What to do", "Was zu tun ist")}:</b> {issue.recovery_action || tr("Check the columns or upload a corrected file.", "Prüfen Sie die Spalten oder laden Sie eine korrigierte Datei hoch.")}</span>
                             <small>
                               {log.original_filename}{issue.column ? ` · ${issue.column}` : ""}
                               {issue.source_row_numbers?.length ? ` · ${tr("rows", "Zeilen")} ${issue.source_row_numbers.join(", ")}` : ""}

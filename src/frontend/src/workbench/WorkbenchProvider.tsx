@@ -1,5 +1,4 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { decideApproval, getApproval } from "../api/approvals";
 import { getRunArtifacts } from "../api/artifacts";
 import { getCaseDetail, getCases } from "../api/cases";
 import { errorMessage } from "../api/client";
@@ -18,11 +17,14 @@ import {
 } from "../api/logs";
 import { getRun } from "../api/runs";
 import { submitRuntimeQuery } from "../api/runtime";
+import { snapshotRunOutcome, type RunOutcomeSnapshot } from "../adapters/runAdapter";
 import { decideToolProposal, getToolProposal } from "../api/toolProposals";
 import { getVariants } from "../api/variants";
 import { useRunPolling } from "../hooks/useRunPolling";
+import { useApprovalResource } from "../features/approval/useApprovalResource";
 import type {
   ApprovalResponse,
+  ApprovalDecision,
   CaseDetailResponse,
   CaseFilterContext,
   CaseListResponse,
@@ -102,7 +104,7 @@ type WorkbenchContextValue = {
   approval: ApprovalResponse | null;
   approvalStatus: LoadStatus;
   approvalError: string;
-  submitApprovalDecision: (decision: "approve" | "reject" | "skip") => Promise<void>;
+  submitApprovalDecision: (decision: ApprovalDecision) => Promise<void>;
   toolProposal: ToolProposalResponse | null;
   toolProposalStatus: LoadStatus;
   toolProposalError: string;
@@ -123,6 +125,7 @@ type AgentMessage = {
   role: "user" | "assistant";
   text: string;
   runId?: string;
+  runOutcome?: RunOutcomeSnapshot;
 };
 
 const WorkbenchContext = createContext<WorkbenchContextValue | null>(null);
@@ -165,9 +168,6 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
   const [runtimeStatus, setRuntimeStatus] = useState<LoadStatus>("idle");
   const [runtimeError, setRuntimeError] = useState("");
   const [pollingRunId, setPollingRunId] = useState<string | null>(null);
-  const [approval, setApproval] = useState<ApprovalResponse | null>(null);
-  const [approvalStatus, setApprovalStatus] = useState<LoadStatus>("idle");
-  const [approvalError, setApprovalError] = useState("");
   const [toolProposal, setToolProposal] = useState<ToolProposalResponse | null>(null);
   const [toolProposalStatus, setToolProposalStatus] = useState<LoadStatus>("idle");
   const [toolProposalError, setToolProposalError] = useState("");
@@ -184,6 +184,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
 
   const imported = activeLog !== null;
   const polled = useRunPolling(pollingRunId);
+  const approvalResource = useApprovalResource(activeRun?.approval_id ?? null);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -208,6 +209,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
                 role: "assistant",
                 text: run.answer ?? "",
                 runId: run.run_id,
+                runOutcome: snapshotRunOutcome(run),
               },
             ],
       );
@@ -220,7 +222,6 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!activeRun) return;
     void loadArtifacts(activeRun.run_id);
-    void loadApproval(activeRun.approval_id);
     void loadToolProposal(activeRun.tool_proposal_id);
   }, [activeRun?.run_id, activeRun?.approval_id, activeRun?.tool_proposal_id]);
 
@@ -245,7 +246,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     setVariants(null);
     setActiveRun(null);
     setPollingRunId(null);
-    setApproval(null);
+    approvalResource.reset();
     setToolProposal(null);
     setArtifacts([]);
     setConversation([]);
@@ -546,6 +547,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
 
   async function submitQuestion(nextQuestion: string) {
     if (!activeLog || runtimeStatus === "loading") return;
+    approvalResource.reset();
     setQuestion(nextQuestion);
     setAnswer("");
     setConversation((messages) => [...messages, { role: "user", text: nextQuestion }]);
@@ -591,36 +593,6 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
 
   async function retryArtifacts() {
     if (activeRun) await loadArtifacts(activeRun.run_id);
-  }
-
-  async function loadApproval(approvalId?: string | null) {
-    if (!approvalId) {
-      setApproval(null);
-      setApprovalStatus("idle");
-      return;
-    }
-    setApprovalStatus("loading");
-    setApprovalError("");
-    try {
-      setApproval(await getApproval(approvalId));
-      setApprovalStatus("loaded");
-    } catch (error) {
-      setApprovalStatus("error");
-      setApprovalError(readError(error));
-    }
-  }
-
-  async function submitApprovalDecision(decision: "approve" | "reject" | "skip") {
-    if (!activeRun?.approval_id || approvalStatus === "loading") return;
-    setApprovalStatus("loading");
-    setApprovalError("");
-    try {
-      setApproval(await decideApproval(activeRun.approval_id, decision));
-      setApprovalStatus("loaded");
-    } catch (error) {
-      setApprovalStatus("error");
-      setApprovalError(readError(error));
-    }
   }
 
   async function loadToolProposal(proposalId?: string | null) {
@@ -710,10 +682,10 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
       runtimeError,
       submitQuestion,
       pollingError: polled.error,
-      approval,
-      approvalStatus,
-      approvalError,
-      submitApprovalDecision,
+      approval: approvalResource.approval,
+      approvalStatus: approvalResource.status,
+      approvalError: approvalResource.error ?? "",
+      submitApprovalDecision: approvalResource.submitDecision,
       toolProposal,
       toolProposalStatus,
       toolProposalError,

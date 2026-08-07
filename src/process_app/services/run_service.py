@@ -56,6 +56,7 @@ class RunService:
         run.completed_at = normalized.completed_at
         run.updated_at = normalized.completed_at or _now()
         run.duration_ms = normalized.duration_ms
+        run.approval_id = normalized.approval_id
 
         self._write_json(run_id, "result.json", normalized.model_dump(mode="json"))
         self._write_events(run_id, result.get("runtime_events") or [])
@@ -67,7 +68,15 @@ class RunService:
         self._write_run(run)
         return normalized
 
-    def fail_run(self, run_id: str, error: str, error_type: str | None = None) -> RunResultResponse:
+    def fail_run(
+        self,
+        run_id: str,
+        error: str,
+        error_type: str | None = None,
+        *,
+        user_message: str | None = None,
+        inference_status: str = "insufficient_evidence",
+    ) -> RunResultResponse:
         run = self._require_run(run_id)
         now = _now()
         run.lifecycle_status = "failed"
@@ -77,10 +86,19 @@ class RunService:
         run.error = RunError(error_type=error_type, message=error)
         self._write_run(run)
         self._write_json(run_id, "errors.json", run.error.model_dump(mode="json"))
-        self._write_json(run_id, "result.json", self._result_from_run(run).model_dump(mode="json"))
+        result = self._result_from_run(run).model_copy(
+            update={
+                "runtime_status": "failed",
+                "inference_status": inference_status,
+                "user_message": user_message,
+                "answer": user_message,
+                "error": None,
+            }
+        )
+        self._write_json(run_id, "result.json", result.model_dump(mode="json"))
         self._write_events(run_id, [])
         self._write_json(run_id, "artifacts.json", [])
-        return self._result_from_run(run)
+        return result
 
     def get_run(self, run_id: str) -> RunRecord | None:
         payload = self._read_json(run_id, "run.json")
@@ -180,6 +198,8 @@ def normalize_runtime_result(run: RunRecord, payload: dict) -> RunResultResponse
             "updated_at": completed_at,
             "duration_ms": run.duration_ms,
             "runtime_status": payload.get("runtime_status"),
+            "inference_status": payload.get("inference_status", "generated"),
+            "user_message": payload.get("user_message"),
             "answer": final_answer.get("summary"),
             "requires_approval": bool(payload.get("approval_required")),
             "has_tool_proposal": bool(metadata.get("proposal_id")),

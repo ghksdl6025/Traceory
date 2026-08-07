@@ -10,13 +10,15 @@ import {
 import "@xyflow/react/dist/style.css";
 import {
   ArrowUp,
+  ChevronDown,
+  Globe2,
   LoaderCircle,
 } from "lucide-react";
 import { useEffect, useRef, useState, type FocusEvent, type MouseEvent, type ReactNode } from "react";
 import { type WorkbenchFlowNode, type WorkbenchMapEdgeData } from "../adapters/processMapAdapter";
 import { formatSeconds } from "../adapters/profileAdapter";
 import { compareVariants } from "../api/variants";
-import { localeTag, tr } from "../locale";
+import { localeTag, tr, type AppLocale } from "../locale";
 import type {
   CaseFilterOption,
   LogColumnMapping,
@@ -33,6 +35,26 @@ import { type ScreenId } from "./workbenchTypes";
 
 export function StatusPill({ label, status, tone }: { label: string; status: string; tone: "success" | "warning" | "danger" | "info" | "neutral" }) {
   return <span aria-label={`${label}: ${status}`} className={`status-pill ${tone}`} role="status" title={`${label}: ${status}`}>{label}<i /></span>;
+}
+
+export function HeaderLanguageMenu({ locale, onChange }: { locale: AppLocale; onChange: (locale: AppLocale) => void }) {
+  const menuRef = useRef<HTMLDetailsElement>(null);
+  const choose = (nextLocale: AppLocale) => {
+    onChange(nextLocale);
+    menuRef.current?.removeAttribute("open");
+  };
+  return (
+    <details className="header-language-menu" ref={menuRef}>
+      <summary aria-label={tr(`Language: ${locale.toUpperCase()}`, `Sprache: ${locale.toUpperCase()}`)} title={tr("Choose language", "Sprache wählen")}>
+        <Globe2 aria-hidden="true" size={17} /><span aria-hidden="true" className={`language-flag flag-${locale}`} /><ChevronDown aria-hidden="true" size={15} />
+      </summary>
+      <div aria-label={tr("Choose language", "Sprache wählen")} role="group">
+        <strong>{tr("Language", "Sprache")}</strong>
+        <label><input className="sr-only" checked={locale === "en"} name="header-language" onChange={() => choose("en")} type="radio" /><span aria-hidden="true" className="language-flag flag-en" /><span>English</span></label>
+        <label><input className="sr-only" checked={locale === "de"} name="header-language" onChange={() => choose("de")} type="radio" /><span aria-hidden="true" className="language-flag flag-de" /><span>Deutsch</span></label>
+      </div>
+    </details>
+  );
 }
 
 export const nodeTypes = {
@@ -301,7 +323,7 @@ export function ProcessActivityNode({ data }: NodeProps<WorkbenchFlowNode>) {
       <div aria-hidden="true" className="process-tooltip">
         <strong>{tr("Activity Info", "Aktivitätsdetails")}</strong>
         <strong>{data.label}</strong>
-        <span><b>Events</b>{data.count.toLocaleString(localeTag())}</span>
+        <span><b>{tr("Events", "Ereignisse")}</b>{data.count.toLocaleString(localeTag())}</span>
         <span><b>{tr("Cases", "Fälle")}</b>{data.caseCount.toLocaleString(localeTag())}</span>
         {data.isStart && <em>{tr("Start activity", "Startaktivität")}</em>}
         {data.isEnd && <em>{tr("End activity", "Endaktivität")}</em>}
@@ -380,7 +402,7 @@ export function ProcessEdge({
               <strong>{tr("Transition", "Übergang")}</strong>
               <span><b>{tr("From", "Von")}</b>{edgeData.sourceLabel}</span>
               <span><b>{tr("To", "Nach")}</b>{edgeData.targetLabel}</span>
-              <span><b>Events</b>{edgeData.count.toLocaleString(localeTag())}</span>
+              <span><b>{tr("Events", "Ereignisse")}</b>{edgeData.count.toLocaleString(localeTag())}</span>
               <span><b>{tr("Cases", "Fälle")}</b>{edgeData.caseCount.toLocaleString(localeTag())}</span>
               <span><b>{tr("Avg waiting", "Ø Wartezeit")}</b>{edgeData.avgWaitingLabel}</span>
               <span><b>{tr("Median waiting", "Median-Wartezeit")}</b>{edgeData.medianWaitingLabel}</span>
@@ -736,14 +758,14 @@ export function roleForUploadColumn(
   log: LogUploadResponse,
   mapping: LogColumnMapping,
 ): string {
-  if (column === mapping.case_id_column) return "Case ID";
-  if (column === mapping.activity_column) return "Activity";
-  if (column === mapping.timestamp_column) return "Timestamp";
-  if (column === mapping.resource_column) return "Resource";
-  if (column === log.detected_case_column) return "Case ID";
-  if (column === log.detected_activity_column) return "Activity";
-  if (column === log.detected_timestamp_column) return "Timestamp";
-  if (column === log.detected_resource_column) return "Resource";
+  if (column === mapping.case_id_column) return "Work item";
+  if (column === mapping.activity_column) return "What happened";
+  if (column === mapping.timestamp_column) return "When it happened";
+  if (column === mapping.resource_column) return "Who handled it";
+  if (column === log.detected_case_column) return "Work item";
+  if (column === log.detected_activity_column) return "What happened";
+  if (column === log.detected_timestamp_column) return "When it happened";
+  if (column === log.detected_resource_column) return "Who handled it";
   return "Attribute";
 }
 

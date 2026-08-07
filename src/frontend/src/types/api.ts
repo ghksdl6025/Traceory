@@ -354,6 +354,8 @@ export type RunResultResponse = {
   question: string;
   lifecycle_status: "queued" | "running" | "completed" | "failed";
   runtime_status: string | null;
+  inference_status?: "generated" | "deterministic_fallback" | "insufficient_evidence" | null;
+  user_message?: string | null;
   answer: string | null;
   created_at: string;
   started_at?: string | null;
@@ -392,15 +394,74 @@ export type RunEventsResponse = {
   events: RunEvent[];
 };
 
+export type ApprovalStatus = "pending" | "approved" | "rejected";
+export type ApprovalDecision = "approve" | "reject" | "skip";
+export type ApprovalActionType =
+  | "create_follow_up_task"
+  | "notify_order_manager"
+  | "notify_warehouse_team"
+  | "trigger_rpa_bot"
+  | "open_manual_review"
+  | "no_action";
+export type ApprovalExecutionMode = "proposal_only" | "simulation_only" | "requires_human_approval";
+export type ApprovalRiskLevel = "low" | "medium" | "high";
+
+export type ApprovalActionProposal = {
+  action_type: ApprovalActionType;
+  action_description: string;
+  target_object?: string | null;
+  required_inputs: string[];
+  execution_mode: ApprovalExecutionMode;
+  reason?: string | null;
+};
+
+export type ApprovalRiskAssessment = {
+  personal_data_involved: boolean;
+  customer_or_order_data_exposed: boolean;
+  permission_required: boolean;
+  human_approval_required: boolean;
+  audit_log_required: boolean;
+  risk_level: ApprovalRiskLevel;
+  risk_flags: string[];
+  reason: string;
+};
+
+export type ApprovalRecord = {
+  approval_id: string;
+  trace_id: string;
+  user_input: string;
+  action: ApprovalActionProposal;
+  risk_assessment: ApprovalRiskAssessment;
+  status: ApprovalStatus;
+  created_at: string;
+  decided_at?: string | null;
+  decision_reason?: string | null;
+};
+
+export type ActionExecutionStatus = "simulated_completed" | "blocked_no_approval" | "rejected" | "failed";
+export type ActionExecutionResult = {
+  execution_id: string;
+  approval_id: string;
+  trace_id: string;
+  action_type: string;
+  target_object?: string | null;
+  status: ActionExecutionStatus;
+  message: string;
+  executed_at: string;
+  real_execution_performed: boolean;
+  simulation_only: boolean;
+  business_action_executed: boolean;
+};
+
 export type ApprovalResponse = {
   approval_id: string;
-  status: string;
-  decision?: "approve" | "reject" | "skip" | null;
+  status: ApprovalStatus;
+  decision?: ApprovalDecision | null;
   simulation_only: boolean;
   business_action_executed: boolean;
   production_executed: boolean;
-  action_execution_result?: Record<string, unknown> | null;
-  approval?: Record<string, unknown> | null;
+  action_execution_result?: ActionExecutionResult | null;
+  approval?: ApprovalRecord | null;
   error?: string | null;
 };
 
@@ -473,6 +534,8 @@ export interface FindingReviewRequest {
   review_after: string;
   expected_direction: "increase" | "decrease" | "maintain" | "unknown";
   user_confirmed_target?: FindingReviewTarget | null;
+  verdict?: "plausible" | "confirmed" | "rejected" | "corrected" | null;
+  correction?: string | null;
   priority_source_hint?: "ai" | "deterministic_fallback";
 }
 

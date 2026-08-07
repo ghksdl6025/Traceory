@@ -389,7 +389,6 @@ function SingleLogImportScreen() {
           </section>
           {previewStatus === "loading" && <section className="panel">{tr("Loading preview...", "Vorschau wird geladen...")}</section>}
           {previewError && <ErrorMessage message={previewError} />}
-          {preview && <PreviewTable columns={preview.columns} rows={preview.rows} />}
         </section>
 
         <div className="import-step">
@@ -580,6 +579,12 @@ function SingleLogImportScreen() {
               <h3>{tr("Confirm how your work is recorded", "Aufzeichnung der Arbeit bestätigen")}</h3>
               <p className="muted">{tr("Upload or open a saved log first.", "Laden oder öffnen Sie zuerst ein gespeichertes Log.")}</p>
             </section>
+          )}
+          {preview && (
+            <details className="preview-disclosure">
+              <summary>{tr("See example rows", "Beispielzeilen anzeigen")}</summary>
+              <PreviewTable columns={preview.columns} rows={preview.rows} />
+            </details>
           )}
         </div>
       </div>

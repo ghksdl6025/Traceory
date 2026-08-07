@@ -225,7 +225,7 @@ def save_finding_review(
     try:
         story = ProcessStoryService(journey_service=service).get(
             journey_id,
-            include_ai_priority=request.priority_source_hint == "ai",
+            include_ai_priority=True,
         )
     except ProcessStoryError as error:
         raise HTTPException(error.status_code, error_detail(error.error_code, str(error))) from error
@@ -239,8 +239,8 @@ def save_finding_review(
         finding_id=finding_id,
         finding_algorithm_version=story.provenance.finding_algorithm_version,
         priority_source=(
-            story.priority.source
-            if story.priority_finding_id == finding_id
+            request.priority_source_hint
+            if request.priority_source_hint == "ai" or story.priority_finding_id == finding_id
             else "not_priority"
         ),
         baseline=FindingReviewBaseline(

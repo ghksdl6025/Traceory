@@ -105,16 +105,17 @@ class LogService:
             default=None,
         )
         if same_content:
-            payload["column_mapping"] = same_content.get("column_mapping")
             payload["process_context"] = same_content.get("process_context", payload["process_context"])
-            for key in (
-                "confirmed_header_mode", "header_detected", "columns", "row_count",
-                "source_row_offset", "structure_fingerprint", "structure_confirmed_at",
-                "detected_case_column", "detected_activity_column",
-                "detected_timestamp_column", "detected_resource_column",
-            ):
-                if key in same_content:
-                    payload[key] = same_content[key]
+            if same_content.get("columns") == payload["columns"]:
+                payload["column_mapping"] = same_content.get("column_mapping")
+                for key in (
+                    "confirmed_header_mode", "header_detected", "columns", "row_count",
+                    "source_row_offset", "structure_fingerprint", "structure_confirmed_at",
+                    "detected_case_column", "detected_activity_column",
+                    "detected_timestamp_column", "detected_resource_column",
+                ):
+                    if key in same_content:
+                        payload[key] = same_content[key]
         self.store.set(log_id, payload)
         return LogUploadResponse(**payload)
 
@@ -372,6 +373,16 @@ class LogService:
                 if path.exists():
                     payload["content_hash"] = _file_sha256(path)
                     changed = True
+            if not payload.get("detected_case_column"):
+                detected_case_column = detect_case_column(payload.get("columns", []))
+                if detected_case_column:
+                    payload["detected_case_column"] = detected_case_column
+                    changed = True
+            if not payload.get("detected_resource_column"):
+                detected_resource_column = detect_resource_column(payload.get("columns", []))
+                if detected_resource_column:
+                    payload["detected_resource_column"] = detected_resource_column
+                    changed = True
         groups: dict[str, list[dict]] = {}
         for payload in payloads.values():
             groups.setdefault(payload.get("original_filename", "event_log.csv"), []).append(payload)
@@ -438,10 +449,7 @@ def _metadata_for_columns(
         "detected_format": detected_format,
         "columns": columns,
         "row_count": row_count,
-        "detected_case_column": _first_matching_column(
-            columns,
-            ["case_id", "case id", "case:concept:name", "case", "id"],
-        ),
+        "detected_case_column": detect_case_column(columns),
         "detected_activity_column": _first_matching_column(
             columns,
             ["activity", "activity_name", "activity name", "concept:name", "task"],
@@ -450,10 +458,7 @@ def _metadata_for_columns(
             columns,
             ["timestamp", "complete timestamp", "completetime", "time:timestamp", "event_time", "time"],
         ),
-        "detected_resource_column": _first_matching_column(
-            columns,
-            ["resource", "org:resource", "user", "assignee", "owner"],
-        ),
+        "detected_resource_column": detect_resource_column(columns),
     }
 
 
@@ -469,6 +474,29 @@ def _first_matching_column(columns: list[str], candidates: list[str]) -> str | N
         if key in by_lower:
             return by_lower[key]
     return None
+
+
+def detect_case_column(columns: list[str]) -> str | None:
+    detected = _first_matching_column(
+        columns,
+        [
+            "case_id", "case id", "case:concept:name", "case",
+            "order_id", "ticket_id", "work_order_id", "job_id", "request_id",
+            "transaction_id", "incident_id", "appointment_id", "repair_id",
+            "booking_id", "application_id", "claim_id", "delivery_id", "id",
+        ],
+    )
+    if detected:
+        return detected
+    id_columns = [column for column in columns if re.search(r"(?:^|[_\s-])id$", column.strip(), re.I)]
+    return id_columns[0] if len(id_columns) == 1 else None
+
+
+def detect_resource_column(columns: list[str]) -> str | None:
+    return _first_matching_column(
+        columns,
+        ["resource", "org:resource", "user", "assignee", "owner", "employee", "staff", "barista", "server"],
+    )
 
 
 def _column_key(value: str) -> str:

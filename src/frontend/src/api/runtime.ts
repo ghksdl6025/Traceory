@@ -2,11 +2,14 @@ import { apiFetch } from "./client";
 import { getAppLocale } from "../locale";
 import type { CaseFilterContext, RuntimeQueryResponse } from "../types/api";
 
+export type RuntimeWebEvidenceMode = "disabled" | "auto" | "required";
+
 export type ProcessStoryRuntimeSelection = {
   journeyId: string;
   activeStageId?: string | null;
   activeFindingId?: string | null;
   activeCaseId?: string | null;
+  webEvidenceMode?: RuntimeWebEvidenceMode;
 };
 
 export function submitRuntimeQuery(
@@ -26,7 +29,7 @@ export function submitRuntimeQuery(
       conversation_id: conversationId,
       filter_context: filterContext,
       options: {
-        use_web_evidence: true,
+        web_evidence_mode: processStorySelection?.webEvidenceMode ?? "auto",
         response_language: getAppLocale() === "de" ? "German" : "English",
         ...(processStorySelection && {
           journey_id: processStorySelection.journeyId,

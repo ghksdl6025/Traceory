@@ -5,7 +5,10 @@ from agents import Runner
 
 from pi_agents.multi_agent_agents import build_supervisor_agent
 
-from orchestration.action_governance import enforce_governance_and_consistency
+from orchestration.action_governance import (
+    enforce_governance_and_consistency,
+    suppress_unrequested_action,
+)
 from orchestration.trace_logger import to_jsonable
 
 async def run_agentic_supervisor(
@@ -16,6 +19,7 @@ async def run_agentic_supervisor(
         trace_id: str,
         analysis_context: Dict[str, Any] | None = None,
         model: str | None = None,
+        raw_user_question: str | None = None,
 ):
     payload = {
         "user_input": user_input,
@@ -27,6 +31,9 @@ async def run_agentic_supervisor(
         "instruction": (
             "Use the specialist tools to produce a final structured diagnosis. "
             "Do not invent evidence. "
+            "Use server-resolved Process Story observations as verified internal observations, "
+            "but keep its lead_inference explicitly unconfirmed. Select only specialists needed "
+            "to test the current question, limitations, counterevidence, and alternatives. "
             "Do not claim that any action has been executed. "
             "If the user asks for external, current, industry, benchmark, market, or general "
             "common-cause "
@@ -56,7 +63,13 @@ async def run_agentic_supervisor(
         max_turns=8,
     )
 
-    answer = enforce_governance_and_consistency(result.final_output)
+    answer = result.final_output
+    if raw_user_question is not None:
+        answer = suppress_unrequested_action(
+            answer,
+            raw_user_question=raw_user_question,
+        )
+    answer = enforce_governance_and_consistency(answer)
     evidence_keys = [
         key for key in collected_evidence
         if key not in {"tool_source", "mcp_server_url", "collection_notes", "analysis_plan", "tool_calls"}

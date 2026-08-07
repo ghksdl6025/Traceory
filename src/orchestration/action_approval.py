@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from pathlib import Path
+from threading import RLock
+from typing import Literal
 from uuid import uuid4
 
 import json
@@ -9,32 +11,37 @@ from pi_schemas.multi_agent import (
     ApprovalRequest,
     ActionExecutionResult,
     MultiAgentDiagnosisAnswer,
-    ActionProposal,
-    RiskAssessment
 )
 
 from orchestration.trace_logger import append_jsonl, to_jsonable, utc_now_iso
+from orchestration.action_governance import (
+    MissingRiskAssessmentError,
+    classify_action_governance,
+)
 
 APPROVAL_LOG_PATH = Path("logs") / "action_approvals.jsonl"
 EXECUTION_LOG_PATH = Path("logs") / "simulated_action_executions.jsonl"
+_APPROVAL_LOCK = RLock()
+
+
+class ApprovalDecisionConflict(ValueError):
+    pass
+
+
+class ApprovalNotFoundError(LookupError):
+    pass
 
 def answer_requires_human_approval(answer: MultiAgentDiagnosisAnswer) -> bool:
-    action = answer.proposed_action
-    risk = answer.risk_assessment
-
-    if action is None or risk is None:
-        return False
-    
-    if action.action_type == "no_action":
-        return False
-    
-    return (
-        action.execution_mode == "requires_human_approval" or risk.human_approval_required is True
-    )
+    classification = classify_action_governance(answer)
+    if classification == "invalid_missing_risk":
+        raise MissingRiskAssessmentError(
+            "A proposed action requires a risk assessment before approval can be evaluated."
+        )
+    return classification == "approval_required"
 
 def create_approval_request(answer: MultiAgentDiagnosisAnswer, user_input: str, path: Path = APPROVAL_LOG_PATH) -> ApprovalRequest:
     if not answer_requires_human_approval(answer):
-        return ValueError("This answer does not require human approval.")
+        raise ValueError("This answer does not require human approval.")
     
     approval = ApprovalRequest(
         approval_id=f"approval_{uuid4().hex[:8]}",
@@ -46,91 +53,106 @@ def create_approval_request(answer: MultiAgentDiagnosisAnswer, user_input: str, 
         created_at=utc_now_iso()
     )
 
-    append_jsonl(
-        {
-            "event_type": "approval_requested",
-            "timestamp": utc_now_iso(),
-            "approval": to_jsonable(approval)
-        },
-        path = path
-    )
+    with _APPROVAL_LOCK:
+        append_jsonl(
+            {
+                "event_type": "approval_requested",
+                "timestamp": utc_now_iso(),
+                "approval": to_jsonable(approval)
+            },
+            path=path,
+        )
 
     return approval
 
 def record_approval_decision(approval: ApprovalRequest, approved: bool, reason: str, path: Path = APPROVAL_LOG_PATH) -> ApprovalRequest:
-    new_status = "approved" if approved else "rejected"
+    with _APPROVAL_LOCK:
+        try:
+            current = load_latest_approval_by_id(approval.approval_id, path=path)
+        except ApprovalNotFoundError:
+            current = approval
 
-    updated = approval.model_copy(
-        update={
-            "status": new_status,
-            "decided_at": utc_now_iso(),
-            "decision_reason": reason
-        }
-    )
+        requested_status = "approved" if approved else "rejected"
+        if current.status == requested_status:
+            return current
+        if current.status != "pending":
+            raise ApprovalDecisionConflict(
+                f"Approval has already been {current.status} and cannot be {requested_status}."
+            )
 
-    append_jsonl(
-        {
-            "event_type": "approval_decided",
-            "timestamp": utc_now_iso(),
-            "approval": to_jsonable(updated)
-        },
-        path = path
-    )
-
-    return updated
+        updated = current.model_copy(
+            update={
+                "status": requested_status,
+                "decided_at": utc_now_iso(),
+                "decision_reason": reason,
+            }
+        )
+        append_jsonl(
+            {
+                "event_type": "approval_decided",
+                "timestamp": utc_now_iso(),
+                "approval": to_jsonable(updated),
+            },
+            path=path,
+        )
+        return updated
 
 def simulated_action_executions(
         approval: ApprovalRequest, path: Path=EXECUTION_LOG_PATH
 ) -> ActionExecutionResult:
-    if approval.status != "approved":
-        result = ActionExecutionResult(
-            execution_id=f"exec_{uuid4().hex[:8]}",
-            approval_id=approval.approval_id,
-            trace_id=approval.trace_id,
-            action_type=approval.action.action_type,
-            target_object=approval.action.target_object,
-            status="blocked_no_approval"
-            if approval.status == "pending" else "rejected",
-            message=("Action execution was not simulated because approval was not granted."),
-            executed_at=utc_now_iso(),
-            real_execution_performed=False,
+    with _APPROVAL_LOCK:
+        existing = load_latest_action_execution_by_approval_id(
+            approval.approval_id,
+            path=path,
         )
+        reusable_statuses = {
+            "approved": {"simulated_completed", "failed"},
+            "pending": {"blocked_no_approval"},
+            "rejected": {"rejected"},
+        }[approval.status]
+        if existing is not None and existing.status in reusable_statuses:
+            return existing
+
+        if approval.status != "approved":
+            result = ActionExecutionResult(
+                execution_id=f"exec_{uuid4().hex[:8]}",
+                approval_id=approval.approval_id,
+                trace_id=approval.trace_id,
+                action_type=approval.action.action_type,
+                target_object=approval.action.target_object,
+                status="blocked_no_approval" if approval.status == "pending" else "rejected",
+                message="Action execution was not simulated because approval was not granted.",
+                executed_at=utc_now_iso(),
+                real_execution_performed=False,
+            )
+            event_type = "action_execution_blocked"
+        else:
+            result = ActionExecutionResult(
+                execution_id=f"exec_{uuid4().hex[:8]}",
+                approval_id=approval.approval_id,
+                trace_id=approval.trace_id,
+                action_type=approval.action.action_type,
+                target_object=approval.action.target_object,
+                status="simulated_completed",
+                message=(
+                    "Simulated execution completed. No real-world system was changed. "
+                    f"Action type: {approval.action.action_type}; "
+                    f"Target object: {approval.action.target_object}."
+                ),
+                executed_at=utc_now_iso(),
+                real_execution_performed=False,
+            )
+            event_type = "action_execution_simulated"
 
         append_jsonl(
             {
-                "event_type": "action_execution_blocked",
+                "event_type": event_type,
                 "timestamp": utc_now_iso(),
-                "result": to_jsonable(result)
+                "result": to_jsonable(result),
             },
-            path = path
+            path=path,
         )
-
         return result
-    
-    result = ActionExecutionResult(
-        execution_id=f"exec_{uuid4().hex[:8]}",
-        approval_id=approval.approval_id,
-        trace_id=approval.trace_id,
-        action_type=approval.action.action_type,
-        target_object=approval.action.target_object,
-        status="simulated_completed",
-        message=("Simulated execution completed. No real-world system was changed. "
-                 f"Action type: {approval.action.action_type}; "
-                 f"Target object: {approval.action.target_object}."),
-        executed_at=utc_now_iso(),
-        real_execution_performed=False,
-    )
-
-    append_jsonl(
-        {
-            "event_type": "action_execution_simulated",
-            "timestamp": utc_now_iso(),
-            "result": to_jsonable(result)
-        },
-        path = path
-    )
-
-    return result
 
 def load_latest_approval_by_id(
         approval_id: str,
@@ -140,98 +162,94 @@ def load_latest_approval_by_id(
     Load the latest approval state for an approval_id from the JSONL approval log.
     """
 
-    if not path.exists():
-        raise FileNotFoundError(f"Approval log not found: {path}")
-    
-    latest_approval = None
+    with _APPROVAL_LOCK:
+        if not path.exists():
+            raise ApprovalNotFoundError(f"Approval id not found: {approval_id}")
 
-    with path.open("r", encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if not line:
-                continue
+        latest_approval = None
+        with path.open("r", encoding="utf-8") as f:
+            for line in f:
+                try:
+                    record = json.loads(line)
+                except (json.JSONDecodeError, TypeError):
+                    continue
+                approval_data = record.get("approval") or {}
+                if approval_data.get("approval_id") == approval_id:
+                    latest_approval = approval_data
 
-            record = json.loads(line)
-            approval_data = record.get("approval") or {}
+        if latest_approval is None:
+            raise ApprovalNotFoundError(f"Approval id not found: {approval_id}")
+        try:
+            return ApprovalRequest.model_validate(latest_approval)
+        except ValueError as exc:
+            raise ApprovalNotFoundError(f"Approval id not found: {approval_id}") from exc
 
-            if approval_data.get("approval_id") == approval_id:
-                latest_approval = approval_data
-    
-    if latest_approval is None:
-        raise ValueError(f"Approval id not found: {approval_id}")
-    
-    return ApprovalRequest(**latest_approval)
 
-def create_approval_request_from_parts(
-        trace_id: str,
-        user_input: str,
-        proposed_action: dict,
-        risk_assessment: dict,
-        path: Path = APPROVAL_LOG_PATH
-) -> dict:
-    """
-    MCP-friendly approval creation.
-    Receives plain dictionaries and returns a plain dictionary.
-    """
+def load_latest_action_execution_by_approval_id(
+    approval_id: str,
+    path: Path = EXECUTION_LOG_PATH,
+) -> ActionExecutionResult | None:
+    with _APPROVAL_LOCK:
+        if not path.exists():
+            return None
+        latest_result = None
+        with path.open("r", encoding="utf-8") as f:
+            for line in f:
+                try:
+                    record = json.loads(line)
+                    result = record.get("result") or {}
+                    if result.get("approval_id") == approval_id:
+                        latest_result = ActionExecutionResult.model_validate(result)
+                except (json.JSONDecodeError, TypeError, ValueError):
+                    continue
+        return latest_result
 
-    action = ActionProposal(**proposed_action)
-    risk = RiskAssessment(**risk_assessment)
+def apply_approval_decision_by_id(
+    approval_id: str,
+    decision: Literal["approve", "reject", "skip"],
+    reason: str,
+    *,
+    approval_path: Path = APPROVAL_LOG_PATH,
+    execution_path: Path = EXECUTION_LOG_PATH,
+) -> tuple[
+    ApprovalRequest,
+    ActionExecutionResult | None,
+    Literal["decision_recorded", "simulation_recovered", "replay", "skipped"],
+]:
+    with _APPROVAL_LOCK:
+        approval = load_latest_approval_by_id(approval_id, path=approval_path)
+        if decision == "skip":
+            if approval.status != "pending":
+                raise ApprovalDecisionConflict(
+                    "Approval has already been decided and cannot be skipped."
+                )
+            return approval, None, "skipped"
 
-    approval = ApprovalRequest(
-        approval_id=f"approval_{uuid4().hex[:8]}",
-        trace_id=trace_id,
-        user_input=user_input,
-        action=action,
-        risk_assessment=risk,
-        status="pending",
-        created_at=utc_now_iso(),
-    )
-
-    append_jsonl(
-        {
-            "event_type": "approval_requested",
-            "timestamp": utc_now_iso(),
-            "approval": to_jsonable(approval)
-        },
-        path = path
-    )
-
-    return to_jsonable(approval)
-
-def record_approval_decision_by_id(approval_id: str, approved: bool, reason: str, path: Path = APPROVAL_LOG_PATH) -> dict:
-    """
-    MCP-friendly approval decision.
-    Loads the approval by id, updates status, and appends the decision event.
-    """
-    approval = load_latest_approval_by_id(approval_id=approval_id, path=path)
-
-    updated = record_approval_decision(
-        approval = approval,
-        approved = approved,
-        reason = reason,
-        path = path
-    )
-
-    return to_jsonable(updated)
-
-def simulate_action_execution_by_approval_id(
-        approval_id: str,
-        approval_path: Path = APPROVAL_LOG_PATH,
-        execution_path: Path = EXECUTION_LOG_PATH
-) -> dict:
-    """
-    MCP-friendly simulated execution.
-    Loads approval by id and simulates execution only if approved.
-    """
-
-    approval = load_latest_approval_by_id(
-        approval_id=approval_id,
-        path = approval_path
-    )
-
-    result = simulated_action_executions(
-        approval = approval,
-        path = execution_path
-    )
-
-    return to_jsonable(result)
+        approved = decision == "approve"
+        was_pending = approval.status == "pending"
+        existing_execution = load_latest_action_execution_by_approval_id(
+            approval_id,
+            path=execution_path,
+        )
+        had_approved_execution = existing_execution is not None and existing_execution.status in {
+            "simulated_completed",
+            "failed",
+        }
+        updated = record_approval_decision(
+            approval,
+            approved=approved,
+            reason=reason,
+            path=approval_path,
+        )
+        execution = (
+            simulated_action_executions(updated, path=execution_path)
+            if approved
+            else None
+        )
+        if was_pending:
+            effect = "decision_recorded"
+        elif approved and not had_approved_execution:
+            effect = "simulation_recovered"
+        else:
+            effect = "replay"
+        return updated, execution, effect

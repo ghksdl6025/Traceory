@@ -1,9 +1,14 @@
 import json
+import re
 from pathlib import Path
-from typing import Any, Callable, Awaitable
+from typing import Any, Callable, Awaitable, Literal
 
 from process_app.config import settings
-from process_app.schemas.api_runtime import RuntimeQueryRequest, RuntimeQueryResponse
+from process_app.schemas.api_runtime import (
+    RuntimeQueryOptions,
+    RuntimeQueryRequest,
+    RuntimeQueryResponse,
+)
 from process_app.schemas.api_runs import RunResultResponse
 from process_app.services.conversation_service import ConversationService
 from process_app.services.app_settings_service import AppSettingsService
@@ -12,9 +17,13 @@ from process_app.services.log_profile_service import LogProfileService
 from process_app.services.document_service import DocumentService
 from process_app.services.process_story_service import ProcessStoryError, ProcessStoryService
 from process_app.services.run_service import RunService
+from process_app.services.approval_service import ApprovalService
 
 # The API layer intentionally keeps the core runtime import in this file only.
-from orchestration.process_intelligence_runtime import run_process_intelligence_runtime
+from orchestration.process_intelligence_runtime import (
+    ProcessIntelligenceRuntimeResult,
+    run_process_intelligence_runtime,
+)
 
 
 class RuntimeService:
@@ -23,10 +32,12 @@ class RuntimeService:
         run_service: RunService | None = None,
         log_service: LogService | None = None,
         conversation_service: ConversationService | None = None,
+        approval_service: ApprovalService | None = None,
     ) -> None:
         self.run_service = run_service or RunService()
         self.log_service = log_service or LogService()
         self.conversation_service = conversation_service or ConversationService()
+        self.approval_service = approval_service or ApprovalService(run_service=self.run_service)
 
     async def submit_runtime_query(
         self,
@@ -39,20 +50,11 @@ class RuntimeService:
 
         conversation_id = request.conversation_id or self.conversation_service.create_conversation()
         self.conversation_service.append(conversation_id, role="user", text=request.question)
-        request = request.model_copy(
-            update={
-                "conversation_id": conversation_id,
-                "options": {
-                    **request.options,
-                    "conversation_id": conversation_id,
-                    "filter_context": request.filter_context.model_dump(exclude_none=True),
-                },
-            }
-        )
+        request = request.model_copy(update={"conversation_id": conversation_id})
         run = self.run_service.create_run(
             log_id=request.log_id,
             question=request.question,
-            options=request.options,
+            options=request.options.model_dump(mode="json", exclude_none=True),
         )
         run_id = run.run_id
 
@@ -82,15 +84,17 @@ class RuntimeService:
         self.run_service.mark_run_running(run_id)
         try:
             app_settings = AppSettingsService()
-            use_web_evidence = bool(request.options.get("use_web_evidence", True))
-            force_web_followup = bool(request.options.get("force_web_followup", False))
-            story_selection = _resolve_story_selection(request.options, request.log_id)
-            runtime_question = _question_with_context(
+            options = request.options
+            web_mode = options.web_evidence_mode
+            web_enabled = web_mode != "disabled"
+            force_web_followup = web_mode == "required"
+            story_selection = _resolve_story_selection(options, request.log_id)
+            agent_prompt_context = _question_with_context(
                 question=request.question,
                 conversation_id=request.conversation_id,
                 uploaded_log=uploaded_log,
                 filter_context=request.filter_context,
-                response_language=request.options.get("response_language"),
+                response_language=options.response_language,
                 story_selection=story_selection,
             )
             analysis_context = _analysis_context(
@@ -120,24 +124,20 @@ class RuntimeService:
 
             documentation_path = DocumentService().corpus_path(request.log_id)
             result = await run_process_intelligence_runtime(
-                user_input=runtime_question,
+                user_input=agent_prompt_context,
+                raw_user_question=request.question,
                 proposal_store_path=settings.proposal_store_path,
                 export_trace_dir=settings.artifacts_dir / run_id,
                 event_log_path=event_log_path,
                 documentation_path=documentation_path.resolve() if documentation_path else None,
                 analysis_context=analysis_context,
-                web_evidence_provider=_build_web_evidence_provider(use_web_evidence),
+                web_evidence_provider=_build_web_evidence_provider(web_enabled),
                 force_web_followup=force_web_followup,
-                allow_custom_function_generation=bool(
-                    request.options.get("allow_custom_function_generation", False)
-                ),
-                custom_function_generation_decision=request.options.get(
-                    "custom_function_generation_decision"
-                ),
-                approval_decision=request.options.get("approval_decision"),
                 model=agent_model,
             )
+            result = self._attach_pending_approval(result, request)
             payload = result.model_dump(mode="json")
+            payload = _user_safe_runtime_payload(payload, request)
             self.run_service.complete_run(run_id, payload)
             answer = (payload.get("final_answer") or {}).get("summary")
             if request.conversation_id and answer:
@@ -149,19 +149,254 @@ class RuntimeService:
                     status=payload.get("runtime_status"),
                 )
         except Exception as exc:
+            user_message, inference_status = _deterministic_runtime_fallback(request)
             self.run_service.fail_run(
                 run_id,
                 str(exc),
                 error_type=type(exc).__name__,
+                user_message=user_message,
+                inference_status=inference_status,
             )
             if request.conversation_id:
                 self.conversation_service.append(
                     request.conversation_id,
                     role="assistant",
-                    text=f"Runtime failed: {exc}",
+                    text=user_message,
                     run_id=run_id,
                     status="failed",
                 )
+
+    def _attach_pending_approval(
+        self,
+        result: ProcessIntelligenceRuntimeResult,
+        request: RuntimeQueryRequest,
+    ) -> ProcessIntelligenceRuntimeResult:
+        if not getattr(result, "approval_required", False) or getattr(result, "approval_request", None) is not None:
+            return result
+        approval = self.approval_service.create_request(
+            answer=result.final_answer,
+            raw_user_question=request.question,
+        )
+        context = result.final_answer_context
+        if context is not None:
+            context = context.model_copy(update={"approval_request": approval})
+        return result.model_copy(
+            update={
+                "approval_request": approval,
+                "approval_decision": "skip",
+                "final_answer_context": context,
+            }
+        )
+
+
+def _user_safe_runtime_payload(
+    payload: dict[str, Any],
+    request: RuntimeQueryRequest,
+) -> dict[str, Any]:
+    if payload.get("runtime_status") != "failed":
+        payload["inference_status"] = "generated"
+        return payload
+
+    user_message, inference_status = _deterministic_runtime_fallback(request)
+    payload["final_answer"] = {
+        **(payload.get("final_answer") or {}),
+        "summary": user_message,
+    }
+    payload["inference_status"] = inference_status
+    payload["user_message"] = user_message
+    return payload
+
+
+def _deterministic_runtime_fallback(
+    request: RuntimeQueryRequest,
+) -> tuple[str, str]:
+    intent = _fallback_intent(
+        request.question,
+        active_finding_id=request.options.active_finding_id,
+    )
+    if intent == "unsupported":
+        return _insufficient_evidence_fallback(request)
+
+    try:
+        journey_id = request.options.journey_id
+        story = (
+            ProcessStoryService().get(journey_id)
+            if isinstance(journey_id, str) and journey_id and not journey_id.startswith("log:")
+            else ProcessStoryService().get_for_log(request.log_id)
+        )
+        if intent == "priority":
+            priority_id = getattr(story, "priority_finding_id", None)
+            finding = next(
+                (item for item in story.findings if item.finding_id == priority_id),
+                None,
+            )
+            finding = finding or max(
+                story.findings,
+                key=lambda item: item.rank_score,
+                default=None,
+            )
+            if finding is None:
+                return _insufficient_evidence_fallback(request)
+            return (
+                _runtime_fallback_text(
+                    request,
+                    english=(
+                        "Traceory could not generate an interpretation. "
+                        "The verified Process Story currently ranks this issue highest: "
+                        f"{finding.observed_fact}"
+                    ),
+                    german=(
+                        "Traceory konnte keine Interpretation erstellen. "
+                        "Die überprüfte Process Story stuft derzeit dieses Problem am höchsten ein: "
+                        f"{finding.observed_fact}"
+                    ),
+                ),
+                "deterministic_fallback",
+            )
+
+        if intent == "selected_observation":
+            finding = next(
+                (
+                    item
+                    for item in story.findings
+                    if item.finding_id == request.options.active_finding_id
+                ),
+                None,
+            )
+            if finding is None:
+                return _insufficient_evidence_fallback(request)
+            return (
+                _runtime_fallback_text(
+                    request,
+                    english=(
+                        "Traceory could not generate an interpretation. "
+                        "The selected issue still has this verified observation: "
+                        f"{finding.observed_fact}"
+                    ),
+                    german=(
+                        "Traceory konnte keine Interpretation erstellen. "
+                        "Für das ausgewählte Problem liegt weiterhin diese überprüfte Beobachtung vor: "
+                        f"{finding.observed_fact}"
+                    ),
+                ),
+                "deterministic_fallback",
+            )
+
+        outcomes = story.terminal_outcome_summary
+        if outcomes is not None and outcomes.values:
+            item = story.perspective.case_label.strip().lower() or "item"
+            items = item if item.endswith("s") else f"{item}s"
+            german = request.options.response_language == "German"
+            observed = "; ".join(
+                (
+                    f"{outcome.count} {item if outcome.count == 1 else items} "
+                    f"{'endete' if outcome.count == 1 else 'endeten'} als {outcome.value}"
+                    if german
+                    else f"{outcome.count} {item if outcome.count == 1 else items} ended as {outcome.value}"
+                )
+                for outcome in outcomes.values
+            )
+            return (
+                _runtime_fallback_text(
+                    request,
+                    english=(
+                        "Traceory could not generate an interpretation. "
+                        "For this outcome question, the verified Process Story shows: "
+                        f"{observed}."
+                    ),
+                    german=(
+                        "Traceory konnte keine Interpretation erstellen. "
+                        "Für diese Ergebnisfrage zeigt die überprüfte Process Story: "
+                        f"{observed}."
+                    ),
+                ),
+                "deterministic_fallback",
+            )
+    except Exception:
+        pass
+    return _insufficient_evidence_fallback(request)
+
+
+def _fallback_intent(
+    question: str,
+    *,
+    active_finding_id: str | None,
+) -> Literal["priority", "terminal_outcome", "selected_observation", "unsupported"]:
+    normalized = re.sub(r"[?!.]+$", "", question.strip().casefold())
+    priority_questions = {
+        "what business problem matters most",
+        "which problem matters most",
+        "which problem is most important",
+        "what is the highest-priority issue",
+        "what is the top problem",
+        "which issue should be prioritized",
+        "what is the biggest problem",
+        "welches problem ist am wichtigsten",
+        "was hat die höchste priorität",
+        "was ist das wichtigste problem",
+        "welches problem sollte priorisiert werden",
+        "was ist das grösste problem",
+    }
+    terminal_outcome_questions = {
+        "what were the final outcomes",
+        "show the terminal outcome distribution",
+        "how did the cases end",
+        "what is the final status breakdown",
+        "was waren die endergebnisse",
+        "wie endeten die vorgänge",
+        "wie sieht die endstatusverteilung aus",
+    }
+    selected_observation_questions = {
+        "what happened in this issue",
+        "what does this finding show",
+        "summarize this issue",
+        "what is the verified observation",
+        "what do we know about this problem",
+        "was ist bei diesem problem passiert",
+        "was zeigt dieser hinweis",
+        "fasse dieses problem zusammen",
+        "was ist die überprüfte beobachtung",
+    }
+    if normalized in priority_questions:
+        return "priority"
+    if normalized in terminal_outcome_questions or re.fullmatch(
+        r"(?:how many .+ (?:were|was) .+|how many .+ ended as .+|wie viele .+ wurden .+)",
+        normalized,
+    ):
+        return "terminal_outcome"
+    if active_finding_id and normalized in selected_observation_questions:
+        return "selected_observation"
+    return "unsupported"
+
+
+def _runtime_fallback_text(
+    request: RuntimeQueryRequest,
+    *,
+    english: str,
+    german: str,
+) -> str:
+    return german if request.options.response_language == "German" else english
+
+
+def _insufficient_evidence_fallback(
+    request: RuntimeQueryRequest,
+) -> tuple[str, Literal["insufficient_evidence"]]:
+    return (
+        _runtime_fallback_text(
+            request,
+            english=(
+                "Traceory could not answer this question from verified evidence. "
+                "The Process Story is still available, but its current facts do not directly "
+                "answer the question."
+            ),
+            german=(
+                "Traceory konnte diese Frage nicht mit überprüften Nachweisen beantworten. "
+                "Die Process Story ist weiterhin verfügbar, aber ihre aktuellen Fakten "
+                "beantworten diese Frage nicht direkt."
+            ),
+        ),
+        "insufficient_evidence",
+    )
 
 
 def _build_web_evidence_provider(enabled: bool) -> Any | None:
@@ -173,7 +408,7 @@ def _build_web_evidence_provider(enabled: bool) -> Any | None:
     from web_evidence.cached_provider import CachedWebEvidenceProvider
 
     return CachedWebEvidenceProvider(
-        OpenAIWebEvidenceProvider(model=app_settings.get_openai_model()),
+        OpenAIWebEvidenceProvider(model=settings.openai_web_model),
         settings.web_evidence_cache_dir,
         settings.web_evidence_cache_ttl_seconds,
     )
@@ -254,13 +489,17 @@ def _analysis_context(
     return context
 
 
-def _resolve_story_selection(options: dict[str, Any], log_id: str) -> dict[str, Any]:
+def _resolve_story_selection(options: RuntimeQueryOptions, log_id: str) -> dict[str, Any]:
     """Resolve contextual Ask IDs against the Journey-owned Process Story."""
-    journey_id = options.get("journey_id")
+    journey_id = options.journey_id
     selection_ids = {
-        key: options.get(key)
-        for key in ("active_stage_id", "active_finding_id", "active_case_id")
-        if options.get(key) is not None
+        key: value
+        for key, value in (
+            ("active_stage_id", options.active_stage_id),
+            ("active_finding_id", options.active_finding_id),
+            ("active_case_id", options.active_case_id),
+        )
+        if value is not None
     }
     if journey_id is None and not selection_ids:
         return {}
@@ -286,7 +525,31 @@ def _resolve_story_selection(options: dict[str, Any], log_id: str) -> dict[str, 
             "journey_id": story.journey_id,
             "title": story.title,
             "summary": story.summary,
-        }
+        },
+        "investigation": {
+            "business_context": _story_value(getattr(story, "business_context", None)),
+            "lead_inference": _story_value(getattr(story, "inference", None)),
+            "priority_finding_id": getattr(story, "priority_finding_id", None),
+            # ponytail: cap prompt context; add retrieval only if real Stories exceed this usefully.
+            "observations": [
+                {
+                    "finding_id": finding.finding_id,
+                    "finding_type": finding.finding_type,
+                    "title": finding.title,
+                    "observed_fact": finding.observed_fact,
+                    "affected_case_count": finding.affected_case_count,
+                    "evidence_refs": [
+                        reference.evidence_id
+                        for reference in getattr(finding, "evidence_refs", [])
+                    ],
+                    "segment_concentration": _story_value(
+                        getattr(finding, "segment_concentration", None)
+                    ),
+                    "limitations": list(getattr(finding, "limitations", [])),
+                }
+                for finding in story.findings[:8]
+            ],
+        },
     }
     if stage_id := selection_ids.get("active_stage_id"):
         stage = next((item for item in story.stages if item.stage_id == stage_id), None)
@@ -324,6 +587,12 @@ def _resolve_story_selection(options: dict[str, Any], log_id: str) -> dict[str, 
     return selection
 
 
+def _story_value(value: Any) -> Any:
+    if value is None or isinstance(value, (dict, list, str, int, float, bool)):
+        return value
+    return value.model_dump(mode="json")
+
+
 def _response(
     result: RunResultResponse,
     runtime_status: str | None = None,
@@ -339,6 +608,8 @@ def _response(
         lifecycle_status=result.lifecycle_status,
         answer=result.answer,
         runtime_status=runtime_status or result.runtime_status,
+        inference_status=result.inference_status,
+        user_message=result.user_message,
         created_at=result.created_at,
         started_at=result.started_at,
         completed_at=result.completed_at,

@@ -7,7 +7,7 @@ from process_app.schemas.api_process_story import EvidenceRef
 
 
 class JourneyCreateRequest(BaseModel):
-    log_ids: list[str] = Field(min_length=2, max_length=10)
+    log_ids: list[str] = Field(min_length=1, max_length=10)
     goal: str = "Understand orders and deliveries"
     case_label: str = "Order"
 
@@ -137,6 +137,8 @@ class FindingReviewRequest(BaseModel):
     review_after: date
     expected_direction: Literal["increase", "decrease", "maintain", "unknown"] = "unknown"
     user_confirmed_target: FindingReviewTarget | None = None
+    verdict: Literal["plausible", "confirmed", "rejected", "corrected"] | None = None
+    correction: str | None = Field(default=None, max_length=1000)
     priority_source_hint: Literal["ai", "deterministic_fallback"] = Field(
         default="deterministic_fallback",
         exclude=True,

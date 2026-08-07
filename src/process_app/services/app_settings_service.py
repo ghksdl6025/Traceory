@@ -6,6 +6,7 @@ from ctypes import wintypes
 from typing import Any
 
 from openai import OpenAI
+from pydantic import BaseModel
 
 from process_app.config import settings
 from process_app.schemas.api_settings import AppSettingsResponse, AppSettingsUpdateRequest
@@ -82,10 +83,31 @@ class AppSettingsService:
         key = self.get_openai_api_key()
         if not key:
             return ""
+        model = self.get_openai_model()
         return OpenAI(api_key=key, timeout=timeout, max_retries=0).responses.create(
-            model=self.get_openai_model(),
+            model=model,
             input=prompt,
+            **({"reasoning": {"effort": "minimal"}} if model.startswith("gpt-5") else {}),
         ).output_text.strip()
+
+    def generate_structured(
+        self,
+        prompt: str,
+        schema: type[BaseModel],
+        *,
+        timeout: float = 30.0,
+    ) -> str:
+        key = self.get_openai_api_key()
+        if not key:
+            return ""
+        model = self.get_openai_model()
+        parsed = OpenAI(api_key=key, timeout=timeout, max_retries=0).responses.parse(
+            model=model,
+            input=prompt,
+            text_format=schema,
+            **({"reasoning": {"effort": "minimal"}} if model.startswith("gpt-5") else {}),
+        ).output_parsed
+        return parsed.model_dump_json() if parsed else ""
 
     def get_openai_model(self) -> str:
         return self._read().get("openai_model") or settings.openai_model

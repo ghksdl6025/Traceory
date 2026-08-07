@@ -16,7 +16,7 @@ export function OnboardingGuide({
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [provider, setProvider] = useState<AiProvider | null>(null);
   const [apiKey, setApiKey] = useState("");
-  const [model, setModel] = useState("gpt-5.5");
+  const [model, setModel] = useState("gpt-5-nano");
   const [status, setStatus] = useState("");
   const [saving, setSaving] = useState(false);
 

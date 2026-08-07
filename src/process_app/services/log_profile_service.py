@@ -33,13 +33,11 @@ from process_app.schemas.api_cases import (
 )
 from process_app.schemas.api_logs import SuggestedCaseFilter, SuggestedKpiDefinition
 from process_app.services.analysis_cache import AnalysisCache
-from process_app.services.log_service import LogService
+from process_app.services.log_service import LogService, detect_case_column, detect_resource_column
 
 
-CASE_CANDIDATES = ["case_id", "case:concept:name", "Case ID", "case", "id"]
 ACTIVITY_CANDIDATES = ["activity", "activity_name", "concept:name", "Activity", "task"]
 TIMESTAMP_CANDIDATES = ["timestamp", "time:timestamp", "Timestamp", "Complete Timestamp", "completeTime"]
-RESOURCE_CANDIDATES = ["resource", "org:resource", "Resource", "user", "assignee", "owner"]
 
 
 class LogProfileService:
@@ -66,7 +64,7 @@ class LogProfileService:
         if log is None:
             return None
 
-        cache_parameters = {"validation_version": "2"}
+        cache_parameters = {"validation_version": "4"}
         cached = self.cache.get(log, "profile", cache_parameters, LogProfileResponse)
         if cached is not None:
             return cached
@@ -475,10 +473,10 @@ class LogProfileService:
 
 def _detect_mapping(columns: list[str]) -> LogColumnMapping:
     return LogColumnMapping(
-        case_id_column=_first(columns, CASE_CANDIDATES),
+        case_id_column=detect_case_column(columns),
         activity_column=_first(columns, ACTIVITY_CANDIDATES),
         timestamp_column=_first(columns, TIMESTAMP_CANDIDATES),
-        resource_column=_first(columns, RESOURCE_CANDIDATES),
+        resource_column=detect_resource_column(columns),
     )
 
 
@@ -504,7 +502,11 @@ def _validate(df: pd.DataFrame, mapping: LogColumnMapping, source_row_offset: in
     }
     for code, column in required.items():
         if not column or column not in df.columns:
-            role = code.removeprefix("missing_").removesuffix("_column").replace("_", " ")
+            role = {
+                "missing_case_column": "work item identifier",
+                "missing_activity_column": "what happened",
+                "missing_timestamp_column": "when it happened",
+            }[code]
             issues.append(LogValidationIssue(
                 severity="error",
                 code=code,

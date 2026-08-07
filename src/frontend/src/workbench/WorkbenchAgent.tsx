@@ -9,13 +9,18 @@ import {
   LoaderCircle,
   ShieldCheck,
   Sparkles,
+  TriangleAlert,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { formatBytes } from "../adapters/artifactAdapter";
-import { runStatusLabel } from "../adapters/runAdapter";
+import {
+  presentRunOutcome,
+  type RunOutcomeSnapshot,
+} from "../adapters/runAdapter";
 import { artifactUrl } from "../api/artifacts";
 import { deleteDocument, listDocuments, uploadDocument, type DocumentRecord } from "../api/documents";
 import { getAppLocale, localeTag, tr } from "../locale";
+import { ApprovalPanel } from "../features/approval/ApprovalPanel";
 import { useWorkbench } from "./WorkbenchProvider";
 
 import { ActiveFilterSummary } from "./WorkbenchAnalysis";
@@ -80,9 +85,7 @@ export function AgentScreen() {
               <article className="agent-message">
                 <span className="message-author">{message.role === "user" ? tr("You", "Sie") : tr("Process Analyst", "Prozessanalyst")}</span>
                 <p>{message.text}</p>
-                {message.role === "assistant" && message.runId && (
-                  <span className="message-result-status"><CheckCircle2 size={14} /> {tr("Analysis complete", "Analyse abgeschlossen")}</span>
-                )}
+                {message.role === "assistant" && message.runOutcome && <RunOutcomeBadge run={message.runOutcome} />}
               </article>
             </div>
           ))}
@@ -220,6 +223,7 @@ function DocumentPanel() {
 
 export function ArtifactsScreen() {
   const { activeLog, activeRun, artifacts, artifactsStatus, artifactsError, retryArtifacts } = useWorkbench();
+  const outcome = presentRunOutcome(activeRun);
 
   return (
     <div className="screen-grid">
@@ -229,7 +233,7 @@ export function ArtifactsScreen() {
           <div className="evidence-summary">
             <div><span>{tr("Question", "Frage")}</span><strong>{activeRun.question}</strong></div>
             <div><span>{tr("Event log", "Event Log")}</span><strong>{activeLog?.original_filename ?? activeRun.log_id}</strong></div>
-            <div><span>{tr("Result", "Ergebnis")}</span><strong>{runStatusLabel(activeRun)}</strong></div>
+            <div><span>{tr("Result", "Ergebnis")}</span><strong>{outcome.label}</strong></div>
           </div>
         ) : <p className="muted">{tr("Ask the agent a question to create evidence files.", "Stellen Sie dem Agenten eine Frage, um Nachweisdateien zu erstellen.")}</p>}
       </section>
@@ -271,7 +275,6 @@ function RightAgentPanel() {
   const {
     activeLog,
     activeRun,
-    phase,
     cases,
     caseFilterContext,
     approval,
@@ -284,6 +287,7 @@ function RightAgentPanel() {
     submitToolProposalDecision,
     setScreen,
   } = useWorkbench();
+  const outcome = presentRunOutcome(activeRun);
 
   return (
     <aside className="agent-context-panel">
@@ -309,9 +313,9 @@ function RightAgentPanel() {
       {activeRun && (
         <section className="agent-side-section">
           <div className="agent-side-heading">
-            <div>{phase === "queued" || phase === "running" ? <LoaderCircle className="spin" size={17} /> : <CheckCircle2 size={17} />}<h3>{tr("Latest analysis", "Letzte Analyse")}</h3></div>
+            <div>{outcome.tone === "progress" ? <LoaderCircle className="spin" size={17} /> : <OutcomeIcon outcome={outcome} />}<h3>{tr("Latest analysis", "Letzte Analyse")}</h3></div>
           </div>
-          <p className="agent-side-copy">{runStatusLabel(activeRun)}</p>
+          <p className="agent-side-copy">{outcome.label}</p>
           <button className="side-link-button" onClick={() => setScreen("artifacts")} type="button">
             <FolderOpen size={16} /> {tr("View evidence", "Nachweise ansehen")}
           </button>
@@ -319,17 +323,13 @@ function RightAgentPanel() {
       )}
 
       {activeRun?.approval_id && (
-        <section className="agent-side-section decision-section">
-          <h3>{tr("Approval needed", "Freigabe erforderlich")}</h3>
-          <p className="agent-side-copy">{tr("Approve a simulation only. No production action will run.", "Es wird nur eine Simulation freigegeben. Es erfolgt keine Produktivaktion.")}</p>
-          <p>{tr("Status", "Status")}: <strong>{approval?.status ?? tr("pending", "ausstehend")}</strong></p>
-          {approvalError && <ErrorMessage message={approvalError} />}
-          <div className="stacked-actions">
-            <button disabled={approvalStatus === "loading"} onClick={() => submitApprovalDecision("approve")} type="button">{tr("Approve simulation", "Simulation freigeben")}</button>
-            <button className="ghost" disabled={approvalStatus === "loading"} onClick={() => submitApprovalDecision("reject")} type="button">{tr("Reject", "Ablehnen")}</button>
-            <button className="text-button" disabled={approvalStatus === "loading"} onClick={() => submitApprovalDecision("skip")} type="button">{tr("Skip for now", "Vorerst überspringen")}</button>
-          </div>
-        </section>
+        <ApprovalPanel
+          approval={approval}
+          compact
+          error={approvalError || null}
+          onDecision={submitApprovalDecision}
+          status={approvalStatus}
+        />
       )}
 
       {activeRun?.tool_proposal_id && (
@@ -354,4 +354,24 @@ function RightAgentPanel() {
       </section>
     </aside>
   );
+}
+
+function RunOutcomeBadge({ run }: { run: RunOutcomeSnapshot }) {
+  const outcome = presentRunOutcome(run);
+  return (
+    <span
+      aria-label={outcome.label}
+      className={`message-result-status ${outcome.tone}`}
+      title={outcome.description || outcome.label}
+    >
+      <OutcomeIcon outcome={outcome} /> {outcome.label}
+    </span>
+  );
+}
+
+function OutcomeIcon({ outcome }: { outcome: ReturnType<typeof presentRunOutcome> }) {
+  if (outcome.kind === "blocked") return <ShieldCheck size={14} />;
+  if (outcome.tone === "success") return <CheckCircle2 size={14} />;
+  if (outcome.tone === "warning" || outcome.tone === "danger") return <TriangleAlert size={14} />;
+  return <LoaderCircle className={outcome.tone === "progress" ? "spin" : undefined} size={14} />;
 }

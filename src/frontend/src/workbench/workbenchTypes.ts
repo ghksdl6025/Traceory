@@ -6,7 +6,7 @@ export type StoryDestinationContext = {
   backHref: string;
   clearHref: string;
   findingId?: string;
-  findingType?: "long_wait" | "rework";
+  findingType?: "long_wait" | "rework" | "negative_outcome" | "unresolved";
   findingTitle?: string;
   affectedCount?: number;
   populationCount?: number;

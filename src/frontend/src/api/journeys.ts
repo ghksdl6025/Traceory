@@ -1,6 +1,6 @@
 import { apiFetch } from "./client";
 import type { ProcessStory } from "../features/process-story/types";
-import { getAppLocale } from "../locale";
+import { getAppLocale, type AppLocale } from "../locale";
 import type {
   JourneyStep,
   JourneyStepPreviewResponse,
@@ -81,6 +81,10 @@ export function buildJourney(
 
 export function getJourney(journeyId: string): Promise<JourneyRecord> {
   return apiFetch<JourneyRecord>(`/api/journeys/${journeyId}`);
+}
+
+export function getJourneyByGeneratedLog(logId: string): Promise<JourneyRecord> {
+  return apiFetch<JourneyRecord>(`/api/journeys/by-generated-log/${logId}`);
 }
 
 export function saveFindingReview(
@@ -167,13 +171,13 @@ export function getProcessAssistance(
   );
 }
 
-export function getProcessStory(journeyId: string, aiPriority = false): Promise<ProcessStory> {
-  const query = aiPriority ? `?ai_priority=true&language=${getAppLocale() === "de" ? "German" : "English"}` : "";
+export function getProcessStory(journeyId: string, aiPriority = false, locale: AppLocale = getAppLocale()): Promise<ProcessStory> {
+  const query = aiPriority ? `?ai_priority=true&language=${locale === "de" ? "German" : "English"}` : "";
   return apiFetch<ProcessStory>(`/api/journeys/${journeyId}/process-story${query}`);
 }
 
-export function getLogProcessStory(logId: string, aiPriority = false): Promise<ProcessStory> {
-  const query = aiPriority ? `?ai_priority=true&language=${getAppLocale() === "de" ? "German" : "English"}` : "";
+export function getLogProcessStory(logId: string, aiPriority = false, locale: AppLocale = getAppLocale()): Promise<ProcessStory> {
+  const query = aiPriority ? `?ai_priority=true&language=${locale === "de" ? "German" : "English"}` : "";
   return apiFetch<ProcessStory>(`/api/logs/${logId}/process-story${query}`);
 }
 

@@ -12,13 +12,10 @@ from orchestration.final_answer_context import (
 from orchestration.followup_routes import FollowUpRouteResult, handle_multi_agent_follow_up_route
 from orchestration.process_improvement_flow import run_full_process_improvement_flow
 from orchestration.runtime_event_log import RuntimeEventLogger, RuntimeTraceEvent
-from orchestration.action_approval import (
-    APPROVAL_LOG_PATH,
-    EXECUTION_LOG_PATH,
-    answer_requires_human_approval,
-    create_approval_request,
-    record_approval_decision,
-    simulated_action_executions,
+from orchestration.action_approval import answer_requires_human_approval
+from orchestration.action_governance import (
+    enforce_governance_and_consistency,
+    suppress_unrequested_action,
 )
 from pi_agents.multi_agent_agents import agent_for_model, custom_function_implementation_agent
 from pi_schemas.multi_agent import (
@@ -62,14 +59,6 @@ RuntimeStatus = Literal[
 RuntimeDecision = Literal["approve", "reject", "skip"]
 
 
-class ApprovalDecisionPrompt(BaseModel):
-    user_input: str
-    summary: str
-    proposed_action: dict[str, Any] | None = None
-    risk_assessment: dict[str, Any] | None = None
-    approval_id: str | None = None
-
-
 class CustomFunctionGenerationDecisionPrompt(BaseModel):
     proposal_id: str | None = None
     proposed_tool_name: str | None = None
@@ -102,6 +91,7 @@ class ProcessIntelligenceRuntimeResult(BaseModel):
 async def run_process_intelligence_runtime(
     *,
     user_input: str,
+    raw_user_question: str | None = None,
     proposal_store_path: Path,
     web_evidence_provider: WebEvidenceProvider | None = None,
     runtime_logger: RuntimeEventLogger | None = None,
@@ -109,33 +99,38 @@ async def run_process_intelligence_runtime(
     force_web_followup: bool = False,
     allow_custom_function_generation: bool = False,
     custom_function_generation_decision: RuntimeDecision | None = None,
-    approval_decision: RuntimeDecision | None = None,
-    approval_decision_provider: Callable[[ApprovalDecisionPrompt], RuntimeDecision] | None = None,
     custom_function_generation_decision_provider: Callable[
         [CustomFunctionGenerationDecisionPrompt], RuntimeDecision
     ] | None = None,
-    interactive_approval: bool = False,
     auto_register_readonly_custom_function: bool = True,
     execute_registered_custom_function_once: bool = True,
     custom_function_artifact_root: Path = Path("logs/custom_functions"),
-    approval_log_path: Path = APPROVAL_LOG_PATH,
-    action_execution_log_path: Path = EXECUTION_LOG_PATH,
     event_log_path: str | Path | None = None,
     documentation_path: str | Path | None = None,
     analysis_context: dict[str, Any] | None = None,
     model: str | None = None,
 ) -> ProcessIntelligenceRuntimeResult:
-    _ = interactive_approval
+    agent_prompt_context = user_input
+    effective_raw_user_question = (
+        raw_user_question if raw_user_question is not None else user_input
+    )
     notes: list[str] = []
     logger = runtime_logger or RuntimeEventLogger()
-    runtime_started = logger.started("Runtime started", user_input=user_input)
-    logger.completed("User question received", parent_event_id=runtime_started.event_id, user_input=user_input)
+    runtime_started = logger.started(
+        "Runtime started",
+        user_input=effective_raw_user_question,
+    )
+    logger.completed(
+        "User question received",
+        parent_event_id=runtime_started.event_id,
+        user_input=effective_raw_user_question,
+    )
 
     try:
         flow_started = logger.started("Full MCP-backed flow started", parent_event_id=runtime_started.event_id)
         flow_kwargs: dict[str, Any] = {
-            "question": user_input,
-            "interactive_approval": False,
+            "question": agent_prompt_context,
+            "raw_user_question": effective_raw_user_question,
             "model": model,
         }
         if event_log_path is not None:
@@ -153,9 +148,11 @@ async def run_process_intelligence_runtime(
         )
         _log_mcp_evidence(logger, initial_flow_result, flow_started.event_id)
         initial_answer = _enforce_followup_contract(
-            _suppress_unrequested_action(
-                _extract_initial_answer(initial_flow_result),
-                user_input=user_input,
+            enforce_governance_and_consistency(
+                suppress_unrequested_action(
+                    _extract_initial_answer(initial_flow_result),
+                    raw_user_question=effective_raw_user_question,
+                )
             )
         )
         logger.completed(
@@ -165,17 +162,44 @@ async def run_process_intelligence_runtime(
             output_summary=f"status={initial_answer.status}; next_step={_next_step(initial_answer).value}",
         )
     except Exception as exc:
-        answer = _failure_answer(user_input, f"Runtime failed before follow-up: {exc}")
+        answer = _failure_answer(
+            effective_raw_user_question,
+            f"Runtime failed before follow-up: {exc}",
+        )
         logger.failed("Runtime failed", str(exc), parent_event_id=runtime_started.event_id)
         return _result(
             logger=logger,
             export_trace_dir=export_trace_dir,
-            user_input=user_input,
+            user_input=effective_raw_user_question,
             initial_flow_result={},
             initial_answer=answer,
             final_answer=answer,
             runtime_status="failed",
             notes=[f"{type(exc).__name__}: {exc}"],
+        )
+
+    if initial_answer.status == "blocked_by_risk":
+        logger.completed(
+            "Action governance blocked",
+            parent_event_id=runtime_started.event_id,
+            route="blocked_by_risk",
+            output_summary="Missing risk assessment; approval and simulation skipped.",
+        )
+        logger.skipped(
+            "Follow-up route skipped",
+            parent_event_id=runtime_started.event_id,
+            route="blocked_by_risk",
+        )
+        logger.completed("Runtime completed", parent_event_id=runtime_started.event_id)
+        return _result(
+            logger=logger,
+            export_trace_dir=export_trace_dir,
+            user_input=effective_raw_user_question,
+            initial_flow_result=initial_flow_result,
+            initial_answer=initial_answer,
+            final_answer=initial_answer,
+            runtime_status="blocked",
+            notes=notes,
         )
 
     if force_web_followup:
@@ -190,17 +214,13 @@ async def run_process_intelligence_runtime(
     next_step = _next_step(initial_answer)
 
     if next_step == SupervisorNextStep.REQUEST_HUMAN_APPROVAL:
-        return _handle_approval_route(
+        return _build_approval_pending_result(
             logger=logger,
             export_trace_dir=export_trace_dir,
             runtime_started_event_id=runtime_started.event_id,
-            user_input=user_input,
+            raw_user_question=effective_raw_user_question,
             initial_flow_result=initial_flow_result,
             initial_answer=initial_answer,
-            approval_decision=approval_decision or "skip",
-            approval_decision_provider=approval_decision_provider,
-            approval_log_path=approval_log_path,
-            action_execution_log_path=action_execution_log_path,
             notes=notes,
         )
 
@@ -215,7 +235,7 @@ async def run_process_intelligence_runtime(
         return _result(
             logger=logger,
             export_trace_dir=export_trace_dir,
-            user_input=user_input,
+            user_input=effective_raw_user_question,
             initial_flow_result=initial_flow_result,
             initial_answer=initial_answer,
             final_answer=initial_answer,
@@ -233,7 +253,7 @@ async def run_process_intelligence_runtime(
         return _result(
             logger=logger,
             export_trace_dir=export_trace_dir,
-            user_input=user_input,
+            user_input=effective_raw_user_question,
             initial_flow_result=initial_flow_result,
             initial_answer=initial_answer,
             final_answer=initial_answer,
@@ -272,7 +292,7 @@ async def run_process_intelligence_runtime(
         return _result(
             logger=logger,
             export_trace_dir=export_trace_dir,
-            user_input=user_input,
+            user_input=effective_raw_user_question,
             initial_flow_result=initial_flow_result,
             initial_answer=initial_answer,
             followup_result=followup_result,
@@ -286,7 +306,7 @@ async def run_process_intelligence_runtime(
         return _result(
             logger=logger,
             export_trace_dir=export_trace_dir,
-            user_input=user_input,
+            user_input=effective_raw_user_question,
             initial_flow_result=initial_flow_result,
             initial_answer=initial_answer,
             followup_result=followup_result,
@@ -322,7 +342,7 @@ async def run_process_intelligence_runtime(
             return _result(
                 logger=logger,
                 export_trace_dir=export_trace_dir,
-                user_input=user_input,
+                user_input=effective_raw_user_question,
                 initial_flow_result=initial_flow_result,
                 initial_answer=initial_answer,
                 followup_result=followup_result,
@@ -378,35 +398,40 @@ async def run_process_intelligence_runtime(
             else:
                 notes.append("Custom function generation was skipped or failed; proposal remained stored only.")
 
+    runtime_status = "answered_after_followup"
+    if final_answer.status == "blocked_by_risk":
+        runtime_status = "blocked"
+        logger.completed(
+            "Action governance blocked",
+            parent_event_id=runtime_started.event_id,
+            route="blocked_by_risk",
+            output_summary="Final answer action lacked a risk assessment.",
+        )
     logger.completed("Runtime completed", parent_event_id=runtime_started.event_id)
     return _result(
         logger=logger,
         export_trace_dir=export_trace_dir,
-        user_input=user_input,
+        user_input=effective_raw_user_question,
         initial_flow_result=initial_flow_result,
         initial_answer=initial_answer,
         followup_result=followup_result,
         final_answer_context=final_answer_context,
         final_answer=final_answer,
-        runtime_status="answered_after_followup",
+        runtime_status=runtime_status,
         notes=notes,
         custom_function_artifact=custom_artifact if next_step == SupervisorNextStep.STORE_TOOL_PROPOSAL else None,
         custom_execution_result=custom_execution_result if next_step == SupervisorNextStep.STORE_TOOL_PROPOSAL else None,
     )
 
 
-def _handle_approval_route(
+def _build_approval_pending_result(
     *,
     logger: RuntimeEventLogger,
     export_trace_dir: Path | None,
     runtime_started_event_id: str,
-    user_input: str,
+    raw_user_question: str,
     initial_flow_result: dict[str, Any],
     initial_answer: MultiAgentDiagnosisAnswer,
-    approval_decision: RuntimeDecision,
-    approval_decision_provider: Callable[[ApprovalDecisionPrompt], RuntimeDecision] | None,
-    approval_log_path: Path,
-    action_execution_log_path: Path,
     notes: list[str],
 ) -> ProcessIntelligenceRuntimeResult:
     logger.completed(
@@ -422,205 +447,38 @@ def _handle_approval_route(
         output_summary=_risk_summary(initial_answer),
     )
 
-    approval_request = _approval_request_from_flow(initial_flow_result)
-    if approval_request is None:
-        approval_request = create_approval_request(
-            answer=initial_answer,
-            user_input=user_input,
-            path=approval_log_path,
-        )
-
-    logger.completed(
-        "Approval requested",
+    logger.pending(
+        "Approval required",
         parent_event_id=runtime_started_event_id,
-        approval_id=approval_request.approval_id,
         route=SupervisorNextStep.REQUEST_HUMAN_APPROVAL.value,
-        output_summary=f"status={approval_request.status}",
-    )
-
-    if approval_decision == "skip" and approval_decision_provider is not None:
-        approval_decision = approval_decision_provider(
-            ApprovalDecisionPrompt(
-                user_input=user_input,
-                summary=initial_answer.summary,
-                proposed_action=_model_dump(initial_answer.proposed_action),
-                risk_assessment=_model_dump(initial_answer.risk_assessment),
-                approval_id=approval_request.approval_id,
-            )
-        )
-
-    if approval_decision == "skip":
-        final_answer = _answer_with_action_note(
-            initial_answer,
-            "Human approval is pending. No simulation ran and no real business action was executed.",
-            status="approval_pending",
-            next_step=SupervisorNextStep.REQUEST_HUMAN_APPROVAL,
-            final_answer_ready=False,
-        )
-        notes.append("Approval decision skipped; approval remains pending.")
-        logger.pending(
-            "Approval pending",
-            parent_event_id=runtime_started_event_id,
-            approval_id=approval_request.approval_id,
-            route=SupervisorNextStep.REQUEST_HUMAN_APPROVAL.value,
-        )
-        logger.pending("Runtime completed", parent_event_id=runtime_started_event_id)
-        return _result(
-            logger=logger,
-            export_trace_dir=export_trace_dir,
-            user_input=user_input,
-            initial_flow_result=initial_flow_result,
-            initial_answer=initial_answer,
-            final_answer_context=_approval_context(
-                initial_answer=initial_answer,
-                approval_request=approval_request,
-                action_execution_result=None,
-                ready_for_final_answer=False,
-            ),
-            final_answer=final_answer,
-            runtime_status="approval_pending",
-            notes=notes,
-            approval_required=True,
-            approval_request=approval_request,
-            approval_decision="skip",
-        )
-
-    approved = approval_decision == "approve"
-    decided = record_approval_decision(
-        approval=approval_request,
-        approved=approved,
-        reason=_approval_reason(approval_decision),
-        path=approval_log_path,
-    )
-    logger.completed(
-        "Approval decision recorded",
-        parent_event_id=runtime_started_event_id,
-        approval_id=decided.approval_id,
-        route=SupervisorNextStep.REQUEST_HUMAN_APPROVAL.value,
-        output_summary=f"decision={decided.status}",
-    )
-
-    if not approved:
-        final_answer = _answer_with_action_note(
-            initial_answer,
-            "Human approval was rejected. No simulation ran and no real business action was executed.",
-            status="approval_rejected",
-            next_step=SupervisorNextStep.ANSWER_NOW,
-            final_answer_ready=True,
-        )
-        notes.append("Approval was rejected; no simulation execution was run.")
-        logger.skipped(
-            "Approval rejected",
-            parent_event_id=runtime_started_event_id,
-            approval_id=decided.approval_id,
-            route=SupervisorNextStep.REQUEST_HUMAN_APPROVAL.value,
-        )
-        logger.completed("Runtime completed", parent_event_id=runtime_started_event_id)
-        return _result(
-            logger=logger,
-            export_trace_dir=export_trace_dir,
-            user_input=user_input,
-            initial_flow_result=initial_flow_result,
-            initial_answer=initial_answer,
-            final_answer_context=_approval_context(
-                initial_answer=initial_answer,
-                approval_request=decided,
-                action_execution_result=None,
-                ready_for_final_answer=True,
-            ),
-            final_answer=final_answer,
-            runtime_status="approval_rejected",
-            notes=notes,
-            approval_required=True,
-            approval_request=decided,
-            approval_decision="reject",
-        )
-
-    execution_started = logger.started(
-        "Simulation action execution started",
-        parent_event_id=runtime_started_event_id,
-        approval_id=decided.approval_id,
-        tool_name="simulate_action_execution",
-    )
-    try:
-        execution_result = simulated_action_executions(
-            approval=decided,
-            path=action_execution_log_path,
-        )
-    except Exception as exc:
-        logger.failed(
-            "Simulation action execution failed",
-            str(exc),
-            parent_event_id=execution_started.event_id,
-            approval_id=decided.approval_id,
-        )
-        logger.failed("Runtime failed", str(exc), parent_event_id=runtime_started_event_id)
-        return _result(
-            logger=logger,
-            export_trace_dir=export_trace_dir,
-            user_input=user_input,
-            initial_flow_result=initial_flow_result,
-            initial_answer=initial_answer,
-            final_answer_context=_approval_context(
-                initial_answer=initial_answer,
-                approval_request=decided,
-                action_execution_result=execution_result,
-                ready_for_final_answer=True,
-            ),
-            final_answer=initial_answer,
-            runtime_status="failed",
-            notes=[*notes, f"{type(exc).__name__}: {exc}"],
-            approval_required=True,
-            approval_request=decided,
-            approval_decision="approve",
-            business_action_executed=False,
-        )
-
-    logger.completed(
-        "Simulation action execution completed",
-        parent_event_id=execution_started.event_id,
-        approval_id=decided.approval_id,
-        tool_name="simulate_action_execution",
-        output_summary=f"status={execution_result.status}",
-        metadata={
-            "simulation_only": execution_result.simulation_only,
-            "business_action_executed": execution_result.business_action_executed,
-            "real_execution_performed": execution_result.real_execution_performed,
-        },
+        output_summary="Application-layer approval handoff required.",
     )
     final_answer = _answer_with_action_note(
         initial_answer,
-        (
-            "Human approval was granted and the action was simulated only. "
-            "No real business action was executed."
-        ),
-        status="answered_after_approval",
-        next_step=SupervisorNextStep.ANSWER_NOW,
-        final_answer_ready=True,
+        "Human approval is required before the proposed simulation. No simulation or real business action has been executed.",
+        status="approval_pending",
+        next_step=SupervisorNextStep.REQUEST_HUMAN_APPROVAL,
+        final_answer_ready=False,
     )
-    notes.append("Approved action was simulated only; no real business action was executed.")
-    logger.completed("Runtime completed", parent_event_id=runtime_started_event_id)
+    notes.append("Approval handoff required; no approval request has been stored by the core runtime.")
+    logger.pending("Runtime completed", parent_event_id=runtime_started_event_id)
     return _result(
         logger=logger,
         export_trace_dir=export_trace_dir,
-        user_input=user_input,
+        user_input=raw_user_question,
         initial_flow_result=initial_flow_result,
         initial_answer=initial_answer,
-        final_answer_context=_approval_context(
+        final_answer_context=FinalAnswerEvidenceContext(
             initial_answer=initial_answer,
-            approval_request=decided,
-            action_execution_result=execution_result,
-            ready_for_final_answer=True,
+            ready_for_final_answer=False,
+            missing_items=["human approval request"],
         ),
         final_answer=final_answer,
-        runtime_status="answered_after_approval",
+        runtime_status="approval_pending",
         notes=notes,
         approval_required=True,
-        approval_request=decided,
-        approval_decision="approve",
-        action_execution_result=execution_result,
-        simulation_executed=execution_result.status == "simulated_completed",
-        business_action_executed=execution_result.business_action_executed,
+        approval_request=None,
+        approval_decision="skip",
     )
 
 
@@ -967,56 +825,6 @@ def _enforce_followup_contract(answer: MultiAgentDiagnosisAnswer) -> MultiAgentD
     return answer
 
 
-def _suppress_unrequested_action(
-    answer: MultiAgentDiagnosisAnswer,
-    *,
-    user_input: str,
-) -> MultiAgentDiagnosisAnswer:
-    if answer.proposed_action is None:
-        return answer
-
-    if _user_requested_action(user_input):
-        return answer
-
-    return answer.model_copy(
-        update={
-            "status": "answered",
-            "proposed_action": None,
-            "risk_assessment": None,
-            "next_step": SupervisorNextStep.ANSWER_NOW,
-            "final_answer_ready": True,
-        }
-    )
-
-
-def _user_requested_action(user_input: str) -> bool:
-    text = user_input.lower()
-    return any(
-        phrase in text
-        for phrase in [
-            "action",
-            "apply",
-            "approve",
-            "trigger",
-            "execute",
-            "notify",
-            "task",
-            "ticket",
-            "remediation",
-            "before applying",
-        ]
-    )
-
-
-def _approval_request_from_flow(flow_result: dict[str, Any]) -> ApprovalRequest | None:
-    raw = flow_result.get("approval_request")
-    if raw is None:
-        return None
-    if isinstance(raw, ApprovalRequest):
-        return raw
-    return ApprovalRequest.model_validate(raw)
-
-
 def _custom_generation_decision(
     *,
     followup_result: FollowUpRouteResult,
@@ -1045,44 +853,6 @@ def _custom_generation_decision(
             ],
         )
     )
-
-
-def _model_dump(value: Any) -> dict[str, Any] | None:
-    if value is None:
-        return None
-    if hasattr(value, "model_dump"):
-        return value.model_dump(mode="json")
-    if isinstance(value, dict):
-        return value
-    return None
-
-
-def _approval_context(
-    *,
-    initial_answer: MultiAgentDiagnosisAnswer,
-    approval_request: ApprovalRequest,
-    action_execution_result: ActionExecutionResult | None,
-    ready_for_final_answer: bool,
-) -> FinalAnswerEvidenceContext:
-    evidence_types = ["approval"]
-    if action_execution_result is not None:
-        evidence_types.append("simulated_action")
-    return FinalAnswerEvidenceContext(
-        initial_answer=initial_answer,
-        approval_request=approval_request,
-        action_execution_result=action_execution_result,
-        evidence_types_available=evidence_types,
-        ready_for_final_answer=ready_for_final_answer,
-        missing_items=[] if ready_for_final_answer else ["human approval decision"],
-    )
-
-
-def _approval_reason(decision: Literal["approve", "reject", "skip"]) -> str:
-    if decision == "approve":
-        return "User approved simulation-only action execution."
-    if decision == "reject":
-        return "User rejected the proposed action."
-    return "User skipped approval; request remains pending."
 
 
 def _answer_with_action_note(
@@ -1120,11 +890,11 @@ def _risk_summary(answer: MultiAgentDiagnosisAnswer) -> str:
     return f"risk={risk.risk_level}; approval={risk.human_approval_required}"
 
 
-def _failure_answer(user_input: str, reason: str) -> MultiAgentDiagnosisAnswer:
+def _failure_answer(raw_user_question: str, reason: str) -> MultiAgentDiagnosisAnswer:
     return MultiAgentDiagnosisAnswer(
         status="needs_clarification",
         summary=reason,
-        recommended_next_check=user_input,
+        recommended_next_check=raw_user_question,
         confidence="low",
         execution_trace_id="runtime_failed",
         next_step=SupervisorNextStep.ANSWER_NOW,

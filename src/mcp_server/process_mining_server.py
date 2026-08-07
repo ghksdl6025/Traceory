@@ -1,4 +1,4 @@
-"""Stable MCP tool surface for process mining, policy, approval, and simulation."""
+"""Stable read-only MCP tool surface for process mining and policy evidence."""
 
 from __future__ import annotations
 
@@ -12,11 +12,6 @@ from tools.business_file_tools import (
     validate_business_relationship as validate_business_relationship_core,
 )
 
-from orchestration.action_approval import (
-    create_approval_request_from_parts,
-    record_approval_decision_by_id,
-    simulate_action_execution_by_approval_id
-)
 from tool_registry.process_analysis_registry import build_process_analysis_tool_registry
 
 PROCESS_ANALYSIS_TOOL_REGISTRY = build_process_analysis_tool_registry()
@@ -201,48 +196,6 @@ def retrieve_process_policy(
     Retrieve relevant process documentation, SLA, or policy evidence.
     """
     return {"result": retrieve_process_policy_core(query, top_k, documentation_path)}
-
-@mcp.tool()
-def create_approval_request(
-    trace_id: str, user_input: str, proposed_action: dict, risk_assessment: dict
-) -> dict:
-    """
-    Create a pending approval request for a proposed process action.
-    This tool does not execute the action.
-    """
-
-    return create_approval_request_from_parts(
-        trace_id=trace_id,
-        user_input=user_input,
-        proposed_action=proposed_action,
-        risk_assessment=risk_assessment,
-    )
-
-@mcp.tool()
-def record_approval_decision(
-    approval_id: str, approved: bool, reason: str
-) -> dict:
-    """
-    Record a human approval or rejection decision for a pending approval request.
-    """
-
-    return record_approval_decision_by_id(
-        approval_id=approval_id,
-        approved=approved,
-        reason=reason,
-    )
-
-@mcp.tool()
-def simulate_action_execution(
-    approval_id: str
-) -> dict:
-    """
-    Simulate execution of an approved action. No real-world system is changed.
-    """
-
-    return simulate_action_execution_by_approval_id(
-        approval_id=approval_id,
-    )
 
 if __name__ == "__main__":
     mcp.run(transport="streamable-http")

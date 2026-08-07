@@ -49,10 +49,10 @@ export function adaptProfile(
 
 function columnRole(column: string, profile: LogProfileResponse): string {
   const mapping = profile.detected_mapping;
-  if (column === mapping.case_id_column) return tr("Case ID", "Fall-ID");
-  if (column === mapping.activity_column) return tr("Activity", "Aktivität");
-  if (column === mapping.timestamp_column) return tr("Timestamp", "Zeitstempel");
-  if (column === mapping.resource_column) return tr("Resource", "Ressource");
+  if (column === mapping.case_id_column) return tr("Work item", "Arbeitsobjekt");
+  if (column === mapping.activity_column) return tr("What happened", "Was passiert ist");
+  if (column === mapping.timestamp_column) return tr("When it happened", "Wann es passiert ist");
+  if (column === mapping.resource_column) return tr("Who handled it", "Wer es bearbeitet hat");
   return tr("Attribute", "Attribut");
 }
 

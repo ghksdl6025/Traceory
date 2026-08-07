@@ -1,9 +1,20 @@
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from process_app.schemas.api_runs import RunArtifact
 from process_app.schemas.api_cases import CaseFilterContext
+
+
+class RuntimeQueryOptions(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    web_evidence_mode: Literal["disabled", "auto", "required"] = "auto"
+    response_language: Literal["English", "German"] | None = None
+    journey_id: str | None = None
+    active_stage_id: str | None = None
+    active_finding_id: str | None = None
+    active_case_id: str | None = None
 
 
 class RuntimeQueryRequest(BaseModel):
@@ -12,7 +23,7 @@ class RuntimeQueryRequest(BaseModel):
     execution_mode: Literal["sync", "background"] = "sync"
     conversation_id: str | None = None
     filter_context: CaseFilterContext = Field(default_factory=CaseFilterContext)
-    options: dict[str, Any] = Field(default_factory=dict)
+    options: RuntimeQueryOptions = Field(default_factory=RuntimeQueryOptions)
 
 
 class RuntimeQueryResponse(BaseModel):
@@ -23,6 +34,12 @@ class RuntimeQueryResponse(BaseModel):
     lifecycle_status: str | None = None
     answer: str | None = None
     runtime_status: str | None = None
+    inference_status: Literal[
+        "generated",
+        "deterministic_fallback",
+        "insufficient_evidence",
+    ] | None = None
+    user_message: str | None = None
     created_at: str | None = None
     started_at: str | None = None
     completed_at: str | None = None

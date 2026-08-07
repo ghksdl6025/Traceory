@@ -81,6 +81,24 @@ class JourneyService:
             raise ValueError("Choose different files.")
         if any(self.logs.get_log(log_id) is None for log_id in request.log_ids):
             raise LookupError("One or more uploaded files were not found.")
+        if len(request.log_ids) == 1:
+            log_id = request.log_ids[0]
+            existing = self.get_by_generated_log(log_id)
+            if existing:
+                return existing
+            log = self.logs.get_log(log_id)
+            record = JourneyRecord(
+                journey_id=uuid4().hex,
+                log_ids=[log_id],
+                goal=request.goal,
+                case_label=(log.process_context.case_label if log and log.process_context else None) or request.case_label,
+                anchor_log_id=log_id,
+                created_at=datetime.now(UTC),
+                status="built",
+                generated_log_id=log_id,
+            )
+            self.store.set(record.journey_id, record.model_dump(mode="json"))
+            return record
         record = JourneyRecord(
             journey_id=uuid4().hex,
             log_ids=request.log_ids,

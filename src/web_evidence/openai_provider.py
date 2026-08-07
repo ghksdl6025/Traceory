@@ -18,7 +18,7 @@ class OpenAIWebEvidenceProvider:
     def __init__(
         self,
         *,
-        model: str = "gpt-5.5",
+        model: str = "gpt-5.4-nano",
         max_results: int = 5,
         force_search: bool = True,
     ) -> None:
