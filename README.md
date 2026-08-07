@@ -95,6 +95,15 @@ included. No live ERP, email, database, or RPA actions are performed.
 
 Available for Windows x64. The unsigned preview may trigger a Windows SmartScreen warning. Each download includes a matching SHA-256 checksum.
 
+## 💬 Feedback & contact
+
+Trying Traceory with your own data is especially helpful.
+
+- Bugs and feature requests: [GitHub Issues](https://github.com/ghksdl6025/Traceory/issues)
+- Questions, feedback, or private contact: [ghksdl6025@gmail.com](mailto:ghksdl6025@gmail.com)
+
+Even a short message about what worked, what was confusing, or where you stopped using Traceory helps.
+
 ## 💚 Support Traceory
 
 Built independently for people who work with spreadsheets, not enterprise systems. Found a delay, explained a process, or saved an afternoon? Sponsor the next improvement.
