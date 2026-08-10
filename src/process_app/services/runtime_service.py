@@ -1,5 +1,6 @@
 import json
 import re
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Awaitable, Literal
 
@@ -16,14 +17,29 @@ from process_app.services.log_service import LogService
 from process_app.services.log_profile_service import LogProfileService
 from process_app.services.document_service import DocumentService
 from process_app.services.process_story_service import ProcessStoryError, ProcessStoryService
+from process_app.services.runtime_story_evidence import (
+    build_selected_story_evidence_catalog,
+)
 from process_app.services.run_service import RunService
 from process_app.services.approval_service import ApprovalService
+from process_app.services.artifact_service import ArtifactService
 
 # The API layer intentionally keeps the core runtime import in this file only.
 from orchestration.process_intelligence_runtime import (
     ProcessIntelligenceRuntimeResult,
     run_process_intelligence_runtime,
 )
+from pi_schemas.runtime_evidence import RuntimeEvidenceCatalog
+from pi_schemas.grounded_claims import grounding_outcome_from_notes
+
+
+@dataclass(frozen=True)
+class ResolvedStoryRuntimeContext:
+    prompt_context: dict[str, Any]
+    evidence_catalog: RuntimeEvidenceCatalog
+
+    def __getitem__(self, key: str) -> Any:
+        return self.prompt_context[key]
 
 
 class RuntimeService:
@@ -33,8 +49,15 @@ class RuntimeService:
         log_service: LogService | None = None,
         conversation_service: ConversationService | None = None,
         approval_service: ApprovalService | None = None,
+        artifact_service: ArtifactService | None = None,
     ) -> None:
-        self.run_service = run_service or RunService()
+        self.artifact_service = (
+            artifact_service
+            or getattr(run_service, "artifact_service", None)
+            or ArtifactService()
+        )
+        self.run_service = run_service or RunService(artifact_service=self.artifact_service)
+        self.run_service.artifact_service = self.artifact_service
         self.log_service = log_service or LogService()
         self.conversation_service = conversation_service or ConversationService()
         self.approval_service = approval_service or ApprovalService(run_service=self.run_service)
@@ -88,7 +111,13 @@ class RuntimeService:
             web_mode = options.web_evidence_mode
             web_enabled = web_mode != "disabled"
             force_web_followup = web_mode == "required"
-            story_selection = _resolve_story_selection(options, request.log_id)
+            resolved_story = _resolve_story_selection(options, request.log_id)
+            if isinstance(resolved_story, ResolvedStoryRuntimeContext):
+                story_selection = resolved_story.prompt_context
+                story_evidence_catalog = resolved_story.evidence_catalog
+            else:  # Compatibility for injected resolvers.
+                story_selection = resolved_story
+                story_evidence_catalog = None
             agent_prompt_context = _question_with_context(
                 question=request.question,
                 conversation_id=request.conversation_id,
@@ -127,12 +156,14 @@ class RuntimeService:
                 user_input=agent_prompt_context,
                 raw_user_question=request.question,
                 proposal_store_path=settings.proposal_store_path,
-                export_trace_dir=settings.artifacts_dir / run_id,
+                export_trace_dir=self.artifact_service.artifact_root(run_id),
                 event_log_path=event_log_path,
                 documentation_path=documentation_path.resolve() if documentation_path else None,
                 analysis_context=analysis_context,
+                process_story_evidence_catalog=story_evidence_catalog,
                 web_evidence_provider=_build_web_evidence_provider(web_enabled),
                 force_web_followup=force_web_followup,
+                response_language=options.response_language or "English",
                 model=agent_model,
             )
             result = self._attach_pending_approval(result, request)
@@ -194,7 +225,13 @@ def _user_safe_runtime_payload(
     request: RuntimeQueryRequest,
 ) -> dict[str, Any]:
     if payload.get("runtime_status") != "failed":
-        payload["inference_status"] = "generated"
+        grounding_outcome = grounding_outcome_from_notes(payload.get("notes") or [])
+        payload["inference_status"] = {
+            "degraded": "deterministic_fallback",
+            "insufficient_evidence": "insufficient_evidence",
+            "grounded": "generated",
+            None: "generated",
+        }[grounding_outcome]
         return payload
 
     user_message, inference_status = _deterministic_runtime_fallback(request)
@@ -489,7 +526,10 @@ def _analysis_context(
     return context
 
 
-def _resolve_story_selection(options: RuntimeQueryOptions, log_id: str) -> dict[str, Any]:
+def _resolve_story_selection(
+    options: RuntimeQueryOptions,
+    log_id: str,
+) -> ResolvedStoryRuntimeContext | dict[str, Any]:
     """Resolve contextual Ask IDs against the Journey-owned Process Story."""
     journey_id = options.journey_id
     selection_ids = {
@@ -584,7 +624,15 @@ def _resolve_story_selection(options: RuntimeQueryOptions, log_id: str) -> dict[
             "duration_seconds": case.duration_seconds,
             "variant": case.variant,
         }
-    return selection
+    return ResolvedStoryRuntimeContext(
+        prompt_context=selection,
+        evidence_catalog=build_selected_story_evidence_catalog(
+            story=story,
+            active_stage_id=options.active_stage_id,
+            active_finding_id=options.active_finding_id,
+            active_case_id=options.active_case_id,
+        ),
+    )
 
 
 def _story_value(value: Any) -> Any:
