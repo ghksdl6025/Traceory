@@ -40,6 +40,12 @@
 
 Import a CSV or Excel log. Review the process, check unusual waits or repeated steps, and trace each finding to its source rows. No ERP or process-mining training required.
 
+Traceory plans a read-only analysis, collects deterministic evidence, and then
+checks the answer against that evidence. Answers are marked as grounded,
+degraded, or insufficient when the available evidence cannot support a useful
+conclusion. Event-log facts, internal documents, selected Process Story
+evidence, safe custom analysis, and external web context remain separate.
+
 | View | Use it to |
 | --- | --- |
 | 🗺️ Process Story | See the main flow and the signals worth checking |
@@ -87,6 +93,29 @@ Choose English or German from the app header. AI answers use the selected langua
 Updates can be checked, verified, and installed in the app.
 
 > 💡 **No API key?** Import, maps, findings, variants, and cases still work.
+
+## Safety and review controls
+
+- Operational actions require human approval and remain simulation-only.
+- Approval is stored and decided once; replaying the same decision does not run
+  another simulation.
+- Tool Proposals are saved for review only. Approval does not generate or
+  register code.
+- Optional internal custom analysis is read-only, statically validated,
+  sandboxed, and admitted as evidence only after all safety checks pass.
+- Run artifacts use a canonical index and can be downloaded only by run ID and
+  artifact ID. Control files and arbitrary local paths are never exposed.
+- Reload a completed run from its run ID in the URL. Approval and proposal IDs
+  are not placed in the URL.
+
+The initial analysis calls the planner, evidence collector, and supervisor
+directly. One runtime route is then selected, and the final response is either
+evidence-grounded or a deterministic approval/proposal control message.
+
+Known limitations: Traceory does not execute production business actions,
+persist generated custom tools for later runs, retry unavailable providers, or
+provide durable crash recovery. The Windows preview is local-first and may be
+unsigned.
 
 ## 🔒 Local by default
 
