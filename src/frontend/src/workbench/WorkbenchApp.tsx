@@ -35,7 +35,7 @@ function screenName(screen: ScreenId): string {
     cases: ["Cases", "Fälle"],
     logs: ["History", "Verlauf"],
     settings: ["Settings", "Einstellungen"],
-    artifacts: ["Run files", "Analysedateien"],
+    artifacts: ["Run audit files", "Prüfdateien der Analyse"],
   };
   const [english, german] = labels[screen] ?? ["Traceory", "Traceory"];
   return tr(english, german);
@@ -316,7 +316,7 @@ export function WorkbenchApp() {
               {storyHref("files") && <a href={storyHref("files")!}>{tr("Files and data trust", "Dateien und Datenstatus")}</a>}
               <button disabled={!imported} onClick={() => setScreen("map")} type="button">{tr("Advanced analysis", "Erweiterte Analyse")}</button>
               <button disabled={!imported} onClick={() => setScreen("cases")} type="button">{tr("Find an item", "Vorgang suchen")}</button>
-              <button disabled={!imported} onClick={() => setScreen("artifacts")} type="button">{tr("Export", "Export")}</button>
+              <button disabled={!imported} onClick={() => setScreen("artifacts")} title={tr("Open run audit files", "Prüfdateien der Analyse öffnen")} type="button">{tr("Export", "Export")}</button>
               <button onClick={() => setScreen("settings")} type="button">{tr("Settings", "Einstellungen")}</button>
             </>
           )}

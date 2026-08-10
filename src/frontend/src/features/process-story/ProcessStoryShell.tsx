@@ -4,6 +4,7 @@ import { buildJourney, getLogProcessStory, getProcessStory } from "../../api/jou
 import { getLog, getLogProfile } from "../../api/logs";
 import { getHealth, type HealthResponse } from "../../api/health";
 import { getAppLocale, setAppLocale, tr, type AppLocale } from "../../locale";
+import { readRunIdFromUrl } from "../../navigation/runUrl";
 import type { LogProfileResponse, LogUploadResponse } from "../../types/api";
 import { HeaderLanguageMenu, MoreNavigation, StatusPill } from "../../workbench/WorkbenchUi";
 import { GuidedTour, startInteractiveWalkthrough, type GuidedTourStep } from "../../workbench/GuidedTour";
@@ -232,6 +233,8 @@ export function ProcessStoryShell() {
     const params = new URLSearchParams({ experience: "workbench", screen: nextScreen });
     const storyParams = new URLSearchParams(window.location.search);
     if (story?.generatedLogId) params.set("log_id", story.generatedLogId);
+    const currentRunId = readRunIdFromUrl();
+    if (currentRunId) params.set("run_id", currentRunId);
     if (journeyId) params.set("journey", journeyId);
     for (const key of ["stage", "finding", "case", "source", "context_finding"]) {
       const value = storyParams.get(key);
@@ -288,7 +291,11 @@ export function ProcessStoryShell() {
               <button onClick={() => navigate("files")} type="button">{tr("Files and data trust", "Dateien und Datenstatus")}</button>
               <a href={workbenchHref("map")}>{tr("Advanced analysis", "Erweiterte Analyse")}</a>
               <a href={workbenchHref("cases")}>{tr("Find an item", "Vorgang suchen")}</a>
-              <a href={workbenchHref("artifacts")}>{tr("Export", "Export")}</a>
+              <a
+                aria-label={tr("Open run audit files", "Prüfdateien der Analyse öffnen")}
+                href={workbenchHref("artifacts")}
+                title={tr("Open run audit files", "Prüfdateien der Analyse öffnen")}
+              >{tr("Export", "Export")}</a>
               <a href={workbenchHref("settings")}>{tr("Settings", "Einstellungen")}</a>
             </>
           )}

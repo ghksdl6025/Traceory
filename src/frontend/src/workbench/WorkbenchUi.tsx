@@ -211,9 +211,9 @@ export function CaseFilterGroups({
 }
 
 export function AgentQuestionBox() {
-  const { askAgent, phase, activeLog } = useWorkbench();
+  const { askAgent, phase, activeLog, runRestoreStatus } = useWorkbench();
   const [text, setText] = useState("");
-  const running = phase === "queued" || phase === "running";
+  const running = phase === "queued" || phase === "running" || runRestoreStatus === "loading";
 
   function submit() {
     const question = text.trim();

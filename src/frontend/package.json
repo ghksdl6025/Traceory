@@ -8,7 +8,10 @@
     "build": "tsc -b && vite build --configLoader runner",
     "build:desktop": "tsc -b && vite build --mode desktop --configLoader runner",
     "test:process-story": "node scripts/check-process-story-regressions.mjs",
-    "test:approval": "node scripts/check-approval-regressions.mjs"
+    "test:approval": "node scripts/check-approval-regressions.mjs",
+    "test:tool-proposal": "node scripts/check-tool-proposal-regressions.mjs",
+    "test:run-rehydration": "node scripts/check-run-rehydration-regressions.mjs",
+    "test:artifacts": "node scripts/check-artifact-regressions.mjs"
   },
   "dependencies": {
     "@xyflow/react": "^12.11.2",

@@ -40,6 +40,10 @@ export function snapshotRunOutcome(run: RunResultResponse): RunOutcomeSnapshot {
   };
 }
 
+export function runAssistantText(run: RunResultResponse, fallback: string): string {
+  return run.user_message?.trim() || run.answer?.trim() || fallback;
+}
+
 export function presentRunOutcome(run: RunOutcomeSnapshot | null): RunOutcomePresentation {
   const answerAvailable = Boolean(run?.answer?.trim());
   if (!run) return outcome("idle", "neutral", tr("No analysis yet", "Noch keine Analyse"), "", false);

@@ -1,11 +1,13 @@
 import { Background, Controls, ReactFlow } from "@xyflow/react";
-import { useEffect, useMemo, useState } from "react";
-import { CircleHelp, ListChecks, RotateCcw, Route, TriangleAlert } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { CircleHelp, ListChecks, LoaderCircle, RotateCcw, Route, TriangleAlert } from "lucide-react";
 import { adaptProcessMap } from "../../adapters/processMapAdapter";
 import { formatSeconds } from "../../adapters/profileAdapter";
 import { presentApproval, type ApprovalPresentationKind } from "../../adapters/approvalAdapter";
+import { presentToolProposal, type ToolProposalPresentationKind } from "../../adapters/toolProposalAdapter";
 import {
   presentRunOutcome,
+  runAssistantText,
   snapshotRunOutcome,
   type RunOutcomeSnapshot,
 } from "../../adapters/runAdapter";
@@ -13,13 +15,17 @@ import { getCaseDetail } from "../../api/cases";
 import { clearFindingReview, createJourney, getJourney, getJourneyByGeneratedLog, remeasureFinding, saveFindingReview } from "../../api/journeys";
 import { getProcessMap, getSourceRow, listLogs } from "../../api/logs";
 import { submitRuntimeQuery } from "../../api/runtime";
-import { getRunEvents } from "../../api/runs";
+import { getRun, getRunEvents } from "../../api/runs";
+import { ApiError } from "../../api/client";
 import { getVariants } from "../../api/variants";
 import { useRunPolling } from "../../hooks/useRunPolling";
 import { ApprovalPanel } from "../approval/ApprovalPanel";
 import { useApprovalResource } from "../approval/useApprovalResource";
+import { ToolProposalPanel } from "../tool-proposal/ToolProposalPanel";
+import { useToolProposalResource } from "../tool-proposal/useToolProposalResource";
+import { readRunIdFromUrl, replaceCurrentRunUrl } from "../../navigation/runUrl";
 import { localeTag, tr } from "../../locale";
-import type { CaseDetailResponse, FindingRemeasureResponse, FindingReviewRecord, FindingReviewRequest, LogUploadResponse, ProcessMapMetric, ProcessMapResponse, RunEvent, SourceRowResponse, VariantListResponse } from "../../types/api";
+import type { CaseDetailResponse, FindingRemeasureResponse, FindingReviewRecord, FindingReviewRequest, LogUploadResponse, ProcessMapMetric, ProcessMapResponse, RunEvent, RunResultResponse, SourceRowResponse, VariantListResponse } from "../../types/api";
 import { edgeTypes, nodeTypes } from "../../workbench/WorkbenchUi";
 import type { ProcessStoryViewModel } from "./adapter";
 
@@ -93,6 +99,7 @@ type ConversationMessage = {
   runId?: string;
   runOutcome?: RunOutcomeSnapshot;
   approvalId?: string;
+  toolProposalId?: string;
 };
 
 function approvalReviewLabel(kind: ApprovalPresentationKind | null): string {
@@ -101,6 +108,15 @@ function approvalReviewLabel(kind: ApprovalPresentationKind | null): string {
   if (kind === "rejected") return tr("View rejected simulation", "Abgelehnte Simulation anzeigen");
   if (kind === "approved_missing_execution") return tr("Complete simulation", "Simulation abschließen");
   return tr("Review approval", "Freigabe prüfen");
+}
+
+function toolProposalReviewLabel(kind: ToolProposalPresentationKind | null): string {
+  if (kind === "loading") return tr("Loading capability proposal", "Vorschlag für Analysefunktion wird geladen");
+  if (kind === "not_reviewable" || kind === "needs_revision") return tr("Review validation issues", "Validierungsprobleme prüfen");
+  if (kind === "approved") return tr("View saved proposal", "Gespeicherten Vorschlag anzeigen");
+  if (kind === "rejected") return tr("View rejected proposal", "Abgelehnten Vorschlag anzeigen");
+  if (kind === "registered") return tr("View registered capability", "Registrierte Analysefunktion anzeigen");
+  return tr("Review capability proposal", "Vorschlag für Analysefunktion prüfen");
 }
 
 type AskPhase = "Plan" | "Evidence" | "Answer";
@@ -157,7 +173,9 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [conversation, setConversation] = useState<ConversationMessage[]>([]);
   const [runtimeRunId, setRuntimeRunId] = useState<string | null>(null);
+  const [runRestoreStatus, setRunRestoreStatus] = useState<"idle" | "loading" | "restored">("idle");
   const [selectedApprovalId, setSelectedApprovalId] = useState<string | null>(null);
+  const [selectedToolProposalId, setSelectedToolProposalId] = useState<string | null>(null);
   const [runtimeEvents, setRuntimeEvents] = useState<RunEvent[]>([]);
   const [runtimeError, setRuntimeError] = useState("");
   const [processMap, setProcessMap] = useState<ProcessMapResponse | null>(null);
@@ -178,8 +196,12 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
   const [remeasurement, setRemeasurement] = useState<FindingRemeasureResponse | null>(null);
   const [remeasureState, setRemeasureState] = useState<"idle" | "loading" | "error">("idle");
   const [remeasureError, setRemeasureError] = useState("");
+  const restoredRunKeyRef = useRef<string | null>(null);
+  const runRestoreRequestRef = useRef<{ key: string; promise: Promise<RunResultResponse> } | null>(null);
+  const requestedUrlRunId = readRunIdFromUrl();
   const polledRun = useRunPolling(runtimeRunId);
   const approvalResource = useApprovalResource(selectedApprovalId);
+  const toolProposalResource = useToolProposalResource(selectedToolProposalId);
 
   useEffect(() => {
     if (!story) {
@@ -340,6 +362,90 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
   }, [story?.generatedLogId]);
 
   useEffect(() => {
+    if (!story || !requestedUrlRunId) {
+      setRunRestoreStatus("idle");
+      return;
+    }
+    const expectedLogId = story.generatedLogId;
+    const key = `${expectedLogId}:${requestedUrlRunId}`;
+    if (restoredRunKeyRef.current === key) return;
+    if (runRestoreRequestRef.current?.key !== key) {
+      runRestoreRequestRef.current = { key, promise: getRun(requestedUrlRunId) };
+    }
+
+    let current = true;
+    setRunRestoreStatus("loading");
+    setRuntimeError("");
+    setRuntimeRunId(null);
+    setRuntimeEvents([]);
+    setConversation([]);
+    setConversationId(null);
+    setSelectedApprovalId(null);
+    approvalResource.reset();
+    setSelectedToolProposalId(null);
+    toolProposalResource.reset();
+    runRestoreRequestRef.current.promise
+      .then((run) => {
+        if (!current) return;
+        if (run.log_id !== expectedLogId) {
+          restoredRunKeyRef.current = key;
+          replaceCurrentRunUrl({ runId: null });
+          setRunRestoreStatus("idle");
+          setRuntimeError(tr(
+            "This saved analysis belongs to a different process log.",
+            "Diese gespeicherte Analyse gehört zu einem anderen Prozessprotokoll.",
+          ));
+          return;
+        }
+
+        const terminal = run.lifecycle_status === "completed" || run.lifecycle_status === "failed";
+        const assistantText = runAssistantText(run, tr(
+          "Traceory could not generate an interpretation. The verified Story is still available above.",
+          "Traceory konnte keine Interpretation erstellen. Die überprüfte Story ist oben weiterhin verfügbar.",
+        ));
+        restoredRunKeyRef.current = key;
+        setRuntimeRunId(run.run_id);
+        setConversation((messages) => {
+          const withQuestion = messages.some((message) => message.role === "user" && message.runId === run.run_id)
+            ? messages
+            : [...messages, { role: "user" as const, text: run.question, runId: run.run_id }];
+          return !terminal || withQuestion.some((message) => message.role === "assistant" && message.runId === run.run_id)
+            ? withQuestion
+            : [...withQuestion, {
+                role: "assistant",
+                text: assistantText,
+                runId: run.run_id,
+                runOutcome: snapshotRunOutcome(run),
+                ...(run.approval_id ? { approvalId: run.approval_id } : {}),
+                ...(run.tool_proposal_id ? { toolProposalId: run.tool_proposal_id } : {}),
+              }];
+        });
+        setSelectedApprovalId(run.approval_id ?? null);
+        setSelectedToolProposalId(run.tool_proposal_id ?? null);
+        setRunRestoreStatus("restored");
+      })
+      .catch((error: unknown) => {
+        if (!current) return;
+        setRunRestoreStatus("idle");
+        if (error instanceof ApiError && error.status === 404) {
+          restoredRunKeyRef.current = key;
+          replaceCurrentRunUrl({ runId: null });
+          setRuntimeError(tr(
+            "The saved analysis could not be found. The Process Story is still available.",
+            "Die gespeicherte Analyse wurde nicht gefunden. Die Process Story ist weiterhin verfügbar.",
+          ));
+        } else {
+          runRestoreRequestRef.current = null;
+          setRuntimeError(tr(
+            "The saved analysis could not be loaded. The Process Story is still available.",
+            "Die gespeicherte Analyse konnte nicht geladen werden. Die Process Story ist weiterhin verfügbar.",
+          ));
+        }
+      });
+    return () => { current = false; };
+  }, [requestedUrlRunId, story?.generatedLogId]);
+
+  useEffect(() => {
     if (!runtimeRunId) {
       setRuntimeEvents([]);
       return;
@@ -357,11 +463,12 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
   useEffect(() => {
     const run = polledRun.run;
     if (!run || run.run_id !== runtimeRunId || (run.lifecycle_status !== "completed" && run.lifecycle_status !== "failed")) return;
-    const text = run.user_message ?? run.answer ?? tr(
+    const text = runAssistantText(run, tr(
       "Traceory could not generate an interpretation. The verified Story is still available above.",
       "Traceory konnte keine Interpretation erstellen. Die überprüfte Story ist oben weiterhin verfügbar.",
-    );
+    ));
     setSelectedApprovalId(run.approval_id ?? null);
+    setSelectedToolProposalId(run.tool_proposal_id ?? null);
     setConversation((messages) => messages.some((message) => message.role === "assistant" && message.runId === run.run_id)
       ? messages
       : [...messages, {
@@ -370,6 +477,7 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
           runId: run.run_id,
           runOutcome: snapshotRunOutcome(run),
           ...(run.approval_id ? { approvalId: run.approval_id } : {}),
+          ...(run.tool_proposal_id ? { toolProposalId: run.tool_proposal_id } : {}),
         }]);
   }, [polledRun.run, runtimeRunId]);
 
@@ -772,9 +880,16 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
 
   async function askAboutSelection() {
     const trimmedQuestion = question.trim();
-    if (!story || !trimmedQuestion || isRunning) return;
+    if (!story || !trimmedQuestion || isRunning || runRestoreStatus === "loading") return;
+    replaceCurrentRunUrl({ runId: null });
+    restoredRunKeyRef.current = null;
+    runRestoreRequestRef.current = null;
+    setRunRestoreStatus("idle");
+    setRuntimeRunId(null);
     setSelectedApprovalId(null);
     approvalResource.reset();
+    setSelectedToolProposalId(null);
+    toolProposalResource.reset();
     setRuntimeError("");
     setRuntimeEvents([]);
     setConversation((messages) => [...messages, { role: "user", text: trimmedQuestion }]);
@@ -797,6 +912,12 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
       );
       setConversationId(submitted.conversation_id ?? conversationId);
       setRuntimeRunId(submitted.run_id);
+      restoredRunKeyRef.current = `${story.generatedLogId}:${submitted.run_id}`;
+      replaceCurrentRunUrl({
+        runId: submitted.run_id,
+        logId: story.generatedLogId,
+        experience: "story",
+      });
     } catch (error) {
       setRuntimeError(error instanceof Error ? error.message : "Traceory could not start this question.");
     }
@@ -846,6 +967,21 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
         <p className="eyebrow">{tr("Ask Traceory", "Traceory fragen")} <kbd className="process-story-shortcut" title={tr("Keyboard shortcut", "Tastenkürzel")}>/</kbd></p>
         <h2 id="process-story-ask-title">{selectedFinding ? tr("Ask about this issue", "Zu diesem Problem fragen") : tr("Ask about your work", "Zu Ihren Abläufen fragen")}</h2>
       </div>
+      {runRestoreStatus === "loading" && (
+        <p aria-label={tr("Loading saved analysis", "Gespeicherte Analyse wird geladen")} className="run-restore-loading" role="status">
+          <LoaderCircle className="spin" size={16} />
+          {tr("Loading saved analysis…", "Gespeicherte Analyse wird geladen…")}
+        </p>
+      )}
+      {runRestoreStatus === "restored" && (
+        <p className="recovered-run-notice" role="status">
+          <strong>{tr("Recovered saved analysis", "Gespeicherte Analyse wiederhergestellt")}</strong>
+          <span>{tr(
+            "Recovered one saved analysis from this link. Earlier chat messages were not restored.",
+            "Eine gespeicherte Analyse wurde über diesen Link wiederhergestellt. Frühere Chatnachrichten wurden nicht wiederhergestellt.",
+          )}</span>
+        </p>
+      )}
       <div className="process-story-suggested-questions" aria-label={tr("Suggested questions", "Vorgeschlagene Fragen")}>
         {suggestedQuestions.map((suggestion) => <button className="ghost" key={suggestion} onClick={() => setQuestion(suggestion)} type="button">{suggestion}</button>)}
       </div>
@@ -857,6 +993,11 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
             const approvalPresentation = approvalSelected
               ? presentApproval(approvalResource.approval, approvalResource.status)
               : null;
+            const toolProposalSelected = Boolean(message.toolProposalId && message.toolProposalId === selectedToolProposalId);
+            const toolProposalPresentation = toolProposalSelected
+              ? presentToolProposal(toolProposalResource.proposal, toolProposalResource.status)
+              : null;
+            const toolProposalPanelId = `process-story-tool-proposal-${message.runId ?? index}`;
             return (
               <article className={`process-story-message-bubble ${message.role}`} key={`${message.role}-${message.runId ?? index}`}>
                 <strong>{message.role === "user" ? tr("You", "Sie") : "Traceory"}</strong>
@@ -888,6 +1029,41 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
                     status={approvalResource.status}
                   />
                 )}
+                {message.toolProposalId && (
+                  <button
+                    aria-controls={toolProposalSelected ? toolProposalPanelId : undefined}
+                    aria-expanded={toolProposalSelected}
+                    className="process-story-tool-proposal-toggle ghost"
+                    onClick={() => setSelectedToolProposalId(toolProposalSelected ? null : message.toolProposalId ?? null)}
+                    title={toolProposalReviewLabel(toolProposalPresentation?.kind ?? null)}
+                    type="button"
+                  >
+                    {toolProposalSelected
+                      ? tr("Close proposal details", "Vorschlagsdetails schließen")
+                      : tr("Review capability proposal", "Vorschlag für Analysefunktion prüfen")}
+                  </button>
+                )}
+                {toolProposalSelected && (
+                  <div className="process-story-tool-proposal-panel" id={toolProposalPanelId}>
+                    <ToolProposalPanel
+                      compact
+                      error={toolProposalResource.error}
+                      notice={toolProposalResource.notice}
+                      onDecision={toolProposalResource.submitDecision}
+                      proposal={toolProposalResource.proposal}
+                      status={toolProposalResource.status}
+                    />
+                    {toolProposalResource.error && (
+                      <button
+                        className="process-story-tool-proposal-retry text-button"
+                        onClick={toolProposalResource.reload}
+                        type="button"
+                      >
+                        {tr("Try loading proposal again", "Vorschlag erneut laden")}
+                      </button>
+                    )}
+                  </div>
+                )}
               </article>
             );
           })}
@@ -912,7 +1088,7 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
           placeholder={tr("What is going wrong? What should I try first?", "Was läuft schief? Was sollte ich zuerst versuchen?")}
           value={question}
         />
-        <button disabled={!question.trim() || isRunning} onClick={() => void askAboutSelection()} type="button">
+        <button disabled={!question.trim() || isRunning || runRestoreStatus === "loading"} onClick={() => void askAboutSelection()} type="button">
           {isRunning ? tr("Analyzing…", "Analyse läuft…") : tr("Ask Traceory", "Traceory fragen")}
         </button>
       </div>

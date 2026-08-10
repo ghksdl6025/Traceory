@@ -3,6 +3,7 @@ import {
   Bot,
   CheckCircle2,
   Database,
+  Download,
   FilePlus2,
   FileText,
   FolderOpen,
@@ -12,7 +13,12 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { formatBytes } from "../adapters/artifactAdapter";
+import {
+  formatArtifactDate,
+  formatBytes,
+  groupArtifacts,
+  summarizeArtifacts,
+} from "../adapters/artifactAdapter";
 import {
   presentRunOutcome,
   type RunOutcomeSnapshot,
@@ -21,6 +27,7 @@ import { artifactUrl } from "../api/artifacts";
 import { deleteDocument, listDocuments, uploadDocument, type DocumentRecord } from "../api/documents";
 import { getAppLocale, localeTag, tr } from "../locale";
 import { ApprovalPanel } from "../features/approval/ApprovalPanel";
+import { ToolProposalPanel } from "../features/tool-proposal/ToolProposalPanel";
 import { useWorkbench } from "./WorkbenchProvider";
 
 import { ActiveFilterSummary } from "./WorkbenchAnalysis";
@@ -32,6 +39,7 @@ export function AgentScreen() {
     activeLog,
     activeRun,
     runtimeError,
+    runRestoreStatus,
     pollingError,
     conversation,
     cases,
@@ -41,7 +49,7 @@ export function AgentScreen() {
   const feedRef = useRef<HTMLDivElement | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
   const running = phase === "queued" || phase === "running";
-  const error = runtimeError || pollingError || activeRun?.error?.message;
+  const error = runtimeError || pollingError;
 
   useEffect(() => {
     const feed = feedRef.current;
@@ -66,16 +74,31 @@ export function AgentScreen() {
               {cases ? `${cases.filtered_cases.toLocaleString(localeTag())} ${tr("cases in scope", "Fälle im Umfang")}` : tr("Loading scope", "Umfang wird geladen")}
             </span>
             {activeRun && (
-              <button className="ghost compact-icon-button" onClick={() => setScreen("artifacts")} title={tr("Open run files", "Analysedateien öffnen")} type="button">
-                <FolderOpen size={17} />
-                {tr("Run files", "Analysedateien")}
+              <button className="ghost compact-icon-button" onClick={() => setScreen("artifacts")} title={tr("Open run audit files", "Prüfdateien der Analyse öffnen")} type="button">
+                <FolderOpen aria-hidden="true" size={17} />
+                {tr("Run audit files", "Prüfdateien")}
               </button>
             )}
           </div>
         </header>
 
         <div className={`agent-conversation-feed ${conversation.length ? "" : "empty"}`} ref={feedRef}>
-          {!conversation.length && !running && (
+          {runRestoreStatus === "loading" && (
+            <p aria-label={tr("Loading saved analysis", "Gespeicherte Analyse wird geladen")} className="run-restore-loading" role="status">
+              <LoaderCircle className="spin" size={16} />
+              {tr("Loading saved analysis…", "Gespeicherte Analyse wird geladen…")}
+            </p>
+          )}
+          {runRestoreStatus === "restored" && (
+            <p className="recovered-run-notice" role="status">
+              <strong>{tr("Recovered saved analysis", "Gespeicherte Analyse wiederhergestellt")}</strong>
+              <span>{tr(
+                "Recovered one saved analysis from this link. Earlier chat messages were not restored.",
+                "Eine gespeicherte Analyse wurde über diesen Link wiederhergestellt. Frühere Chatnachrichten wurden nicht wiederhergestellt.",
+              )}</span>
+            </p>
+          )}
+          {!conversation.length && !running && runRestoreStatus !== "loading" && (
             <AgentWelcome onPrompt={askAgent} processName={activeLog?.process_context?.summary} />
           )}
 
@@ -224,51 +247,107 @@ function DocumentPanel() {
 export function ArtifactsScreen() {
   const { activeLog, activeRun, artifacts, artifactsStatus, artifactsError, retryArtifacts } = useWorkbench();
   const outcome = presentRunOutcome(activeRun);
+  const summary = summarizeArtifacts(artifacts);
+  const groups = groupArtifacts(artifacts);
+  const finishedAt = activeRun?.completed_at ?? activeRun?.created_at;
 
   return (
     <div className="screen-grid">
       <section className="panel">
-        <PageIntro title={tr("Evidence used", "Verwendete Nachweise")} description={tr("See what the answer was based on. Technical files remain available when you need them.", "Sehen Sie, worauf die Antwort basiert. Technische Dateien bleiben bei Bedarf verfügbar.")} />
-        {activeRun ? (
-          <div className="evidence-summary">
-            <div><span>{tr("Question", "Frage")}</span><strong>{activeRun.question}</strong></div>
-            <div><span>{tr("Event log", "Event Log")}</span><strong>{activeLog?.original_filename ?? activeRun.log_id}</strong></div>
-            <div><span>{tr("Result", "Ergebnis")}</span><strong>{outcome.label}</strong></div>
-          </div>
-        ) : <p className="muted">{tr("Ask the agent a question to create evidence files.", "Stellen Sie dem Agenten eine Frage, um Nachweisdateien zu erstellen.")}</p>}
+        <PageIntro
+          title={tr("Run audit files", "Prüfdateien der Analyse")}
+          description={tr(
+            "Review the files Traceory generated while processing this question. Source-row evidence remains available in Cases.",
+            "Prüfen Sie die Dateien, die Traceory bei der Verarbeitung dieser Frage erzeugt hat. Die Nachweise aus den Quelldaten bleiben unter „Fälle“ verfügbar.",
+          )}
+        />
       </section>
-      {artifactsStatus === "loading" && <section className="panel">{tr("Loading artifacts...", "Analysedateien werden geladen...")}</section>}
-      {artifactsError && <ErrorMessage message={artifactsError} onRetry={retryArtifacts} />}
-      <section className="panel">
-        <h3>{tr("Supporting files", "Nachweisdateien")}</h3>
-        {artifacts.length ? (
-          <div className="evidence-file-list">
-            {artifacts.map((artifact) => (
-              <article key={artifact.artifact_id}>
-                <FileText size={18} />
-                <div>
-                  <strong>{artifact.filename}</strong>
-                  <span>{artifactPurpose(artifact.filename, artifact.description)}</span>
+      {activeRun && (
+        <section aria-label={tr("Run summary", "Übersicht der Analyse")} className="panel artifact-run-summary">
+          <dl className="artifact-summary-metrics">
+            <div><dt>{tr("Question", "Frage")}</dt><dd>{activeRun.question}</dd></div>
+            <div><dt>{tr("Event log", "Event Log")}</dt><dd>{activeLog?.original_filename ?? tr("Current event log", "Aktuelles Event Log")}</dd></div>
+            <div><dt>{tr("Analysis result", "Analyseergebnis")}</dt><dd>{outcome.label}</dd></div>
+            <div>
+              <dt>{activeRun.completed_at ? tr("Completed", "Abgeschlossen") : tr("Created", "Erstellt")}</dt>
+              <dd>{finishedAt ? formatArtifactDate(finishedAt) : tr("Not available", "Nicht verfügbar")}</dd>
+            </div>
+            {activeRun.duration_ms != null && (
+              <div><dt>{tr("Duration", "Dauer")}</dt><dd>{formatDuration(activeRun.duration_ms)}</dd></div>
+            )}
+            <div>
+              <dt>{tr("Audit files", "Prüfdateien")}</dt>
+              <dd>{summary.fileCount.toLocaleString(localeTag())} · {formatBytes(summary.totalSizeBytes)}</dd>
+            </div>
+          </dl>
+        </section>
+      )}
+      <section aria-labelledby="generated-audit-files-title" className="panel">
+        <h3 id="generated-audit-files-title">{tr("Generated audit files", "Erzeugte Prüfdateien")}</h3>
+        {artifactsError ? (
+          <ErrorMessage message={artifactsError} onRetry={retryArtifacts} />
+        ) : artifactsStatus === "loading" ? (
+          <p aria-label={tr("Loading run audit files", "Prüfdateien der Analyse werden geladen")} className="artifact-empty-state" role="status">
+            <LoaderCircle aria-hidden="true" className="spin" size={18} />
+            {tr("Loading run audit files…", "Prüfdateien der Analyse werden geladen…")}
+          </p>
+        ) : artifacts.length ? (
+          <div className="artifact-group-list">
+            {groups.map((group) => (
+              <section className="artifact-group" key={group.group}>
+                <header className="artifact-group-header">
+                  <h4>{group.title}</h4>
+                  <p>{group.description}</p>
+                </header>
+                <div className="artifact-file-list">
+                  {group.artifacts.map(({ artifact, presentation }) => (
+                    <article className="artifact-file-card" key={`${artifact.artifact_id}-${artifact.relative_path}`}>
+                      <FileText aria-hidden="true" size={19} />
+                      <div className="artifact-file-identity">
+                        <h5>{presentation.title}</h5>
+                        <span>{artifact.filename}</span>
+                        <p>{presentation.description}</p>
+                      </div>
+                      <div className="artifact-file-meta">
+                        <span>{presentation.typeLabel}</span>
+                        <span>{formatBytes(artifact.size_bytes)}</span>
+                        <span>{tr(`Created ${formatArtifactDate(artifact.created_at)}`, `Erstellt ${formatArtifactDate(artifact.created_at)}`)}</span>
+                      </div>
+                      <a
+                        aria-label={tr(`Download ${artifact.filename}`, `${artifact.filename} herunterladen`)}
+                        className="artifact-download-action"
+                        download={artifact.filename}
+                        href={artifactUrl(artifact.run_id, artifact.artifact_id)}
+                      >
+                        <Download aria-hidden="true" size={16} />
+                        {tr("Download", "Herunterladen")}
+                      </a>
+                    </article>
+                  ))}
                 </div>
-                <span>{formatBytes(artifact.size_bytes)}</span>
-                <a href={artifactUrl(artifact.run_id, artifact.artifact_id)}>{tr("Open", "Öffnen")}</a>
-              </article>
+              </section>
             ))}
           </div>
         ) : (
-          <p className="muted">{tr("No artifacts available for the active run.", "Für die aktive Analyse sind keine Dateien verfügbar.")}</p>
+          <p className="artifact-empty-state">
+            {!activeRun
+              ? tr("Ask Traceory a question to create run audit files.", "Stellen Sie Traceory eine Frage, um Prüfdateien für eine Analyse zu erzeugen.")
+              : activeRun.lifecycle_status === "queued" || activeRun.lifecycle_status === "running"
+                ? tr("Audit files will appear after the current analysis finishes.", "Die Prüfdateien erscheinen, sobald die aktuelle Analyse abgeschlossen ist.")
+                : activeRun.lifecycle_status === "failed"
+                  ? tr("The analysis ended before downloadable audit files were generated.", "Die Analyse wurde beendet, bevor herunterladbare Prüfdateien erzeugt wurden.")
+                  : tr("This run did not generate downloadable audit files.", "Für diese Analyse wurden keine herunterladbaren Prüfdateien erzeugt.")}
+          </p>
         )}
       </section>
     </div>
   );
 }
 
-function artifactPurpose(filename: string, description?: string | null): string {
-  if (description) return description;
-  if (filename === "analysis_input.csv") return tr("Event rows used for this answer", "Für diese Antwort verwendete Ereignisse");
-  if (filename === "run.json") return tr("Question, status, and answer metadata", "Frage, Status und Antwortdaten");
-  if (filename.endsWith(".jsonl")) return tr("Step-by-step analysis trace", "Schrittweiser Analyseverlauf");
-  return tr("Supporting analysis file", "Unterstützende Analysedatei");
+function formatDuration(value: number): string {
+  if (!Number.isFinite(value) || value < 0) return tr("Not available", "Nicht verfügbar");
+  if (value < 1000) return `${Math.round(value).toLocaleString(localeTag())} ms`;
+  return `${new Intl.NumberFormat(localeTag(), { maximumFractionDigits: 1 }).format(value / 1000)} ${tr("sec", "Sek.")}`;
 }
 
 function RightAgentPanel() {
@@ -284,6 +363,7 @@ function RightAgentPanel() {
     toolProposal,
     toolProposalStatus,
     toolProposalError,
+    toolProposalNotice,
     submitToolProposalDecision,
     setScreen,
   } = useWorkbench();
@@ -317,7 +397,7 @@ function RightAgentPanel() {
           </div>
           <p className="agent-side-copy">{outcome.label}</p>
           <button className="side-link-button" onClick={() => setScreen("artifacts")} type="button">
-            <FolderOpen size={16} /> {tr("View evidence", "Nachweise ansehen")}
+            <FolderOpen aria-hidden="true" size={16} /> {tr("Open run audit files", "Prüfdateien der Analyse öffnen")}
           </button>
         </section>
       )}
@@ -333,17 +413,14 @@ function RightAgentPanel() {
       )}
 
       {activeRun?.tool_proposal_id && (
-        <section className="agent-side-section decision-section">
-          <h3>{tr("Analysis capability proposed", "Analysefunktion vorgeschlagen")}</h3>
-          <p className="agent-side-copy">{tr("A missing read-only analysis capability needs review.", "Eine fehlende schreibgeschützte Analysefunktion muss geprüft werden.")}</p>
-          <p>{tr("Status", "Status")}: <strong>{toolProposal?.status ?? tr("pending", "ausstehend")}</strong></p>
-          {toolProposalError && <ErrorMessage message={toolProposalError} />}
-          <div className="stacked-actions">
-            <button disabled={toolProposalStatus === "loading"} onClick={() => submitToolProposalDecision("approve")} type="button">{tr("Approve proposal", "Vorschlag freigeben")}</button>
-            <button className="ghost" disabled={toolProposalStatus === "loading"} onClick={() => submitToolProposalDecision("reject")} type="button">{tr("Reject", "Ablehnen")}</button>
-            <button className="text-button" disabled={toolProposalStatus === "loading"} onClick={() => submitToolProposalDecision("skip")} type="button">{tr("Skip for now", "Vorerst überspringen")}</button>
-          </div>
-        </section>
+        <ToolProposalPanel
+          compact
+          error={toolProposalError || null}
+          notice={toolProposalNotice || null}
+          onDecision={submitToolProposalDecision}
+          proposal={toolProposal}
+          status={toolProposalStatus}
+        />
       )}
 
       <section className="agent-side-section safety-section">

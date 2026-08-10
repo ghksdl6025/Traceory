@@ -1,7 +1,7 @@
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { getRunArtifacts } from "../api/artifacts";
 import { getCaseDetail, getCases } from "../api/cases";
-import { errorMessage } from "../api/client";
+import { ApiError, errorMessage } from "../api/client";
 import {
   convertMilestones,
   deleteLog,
@@ -17,11 +17,13 @@ import {
 } from "../api/logs";
 import { getRun } from "../api/runs";
 import { submitRuntimeQuery } from "../api/runtime";
-import { snapshotRunOutcome, type RunOutcomeSnapshot } from "../adapters/runAdapter";
-import { decideToolProposal, getToolProposal } from "../api/toolProposals";
+import { runAssistantText, snapshotRunOutcome, type RunOutcomeSnapshot } from "../adapters/runAdapter";
 import { getVariants } from "../api/variants";
 import { useRunPolling } from "../hooks/useRunPolling";
 import { useApprovalResource } from "../features/approval/useApprovalResource";
+import { useToolProposalResource } from "../features/tool-proposal/useToolProposalResource";
+import { readRunIdFromUrl, replaceCurrentRunUrl } from "../navigation/runUrl";
+import { tr } from "../locale";
 import type {
   ApprovalResponse,
   ApprovalDecision,
@@ -38,6 +40,7 @@ import type {
   RunArtifact,
   RunResultResponse,
   ToolProposalResponse,
+  ToolProposalDecision,
   VariantListResponse,
 } from "../types/api";
 import { type AgentPhase, type ScreenId } from "./workbenchTypes";
@@ -99,6 +102,7 @@ type WorkbenchContextValue = {
   activeRun: RunResultResponse | null;
   runtimeStatus: LoadStatus;
   runtimeError: string;
+  runRestoreStatus: "idle" | "loading" | "restored";
   submitQuestion: (question: string) => Promise<void>;
   pollingError: string;
   approval: ApprovalResponse | null;
@@ -108,7 +112,8 @@ type WorkbenchContextValue = {
   toolProposal: ToolProposalResponse | null;
   toolProposalStatus: LoadStatus;
   toolProposalError: string;
-  submitToolProposalDecision: (decision: "approve" | "reject" | "skip") => Promise<void>;
+  toolProposalNotice: string;
+  submitToolProposalDecision: (decision: ToolProposalDecision) => Promise<void>;
   artifacts: RunArtifact[];
   artifactsStatus: LoadStatus;
   artifactsError: string;
@@ -167,10 +172,8 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
   const [activeRun, setActiveRun] = useState<RunResultResponse | null>(null);
   const [runtimeStatus, setRuntimeStatus] = useState<LoadStatus>("idle");
   const [runtimeError, setRuntimeError] = useState("");
+  const [runRestoreStatus, setRunRestoreStatus] = useState<"idle" | "loading" | "restored">("idle");
   const [pollingRunId, setPollingRunId] = useState<string | null>(null);
-  const [toolProposal, setToolProposal] = useState<ToolProposalResponse | null>(null);
-  const [toolProposalStatus, setToolProposalStatus] = useState<LoadStatus>("idle");
-  const [toolProposalError, setToolProposalError] = useState("");
   const [artifacts, setArtifacts] = useState<RunArtifact[]>([]);
   const [artifactsStatus, setArtifactsStatus] = useState<LoadStatus>("idle");
   const [artifactsError, setArtifactsError] = useState("");
@@ -181,10 +184,16 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [runId, setRunId] = useState("");
   const activeLogIdRef = useRef<string | null>(null);
+  const activeRunIdRef = useRef<string | null>(null);
+  const artifactRequestRef = useRef(0);
+  const restoredRunKeyRef = useRef<string | null>(null);
+  const runRestoreRequestRef = useRef<{ key: string; promise: Promise<RunResultResponse> } | null>(null);
 
   const imported = activeLog !== null;
   const polled = useRunPolling(pollingRunId);
   const approvalResource = useApprovalResource(activeRun?.approval_id ?? null);
+  const toolProposalResource = useToolProposalResource(activeRun?.tool_proposal_id ?? null);
+  activeRunIdRef.current = activeRun?.run_id ?? null;
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -198,8 +207,12 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     if (!run) return;
     setActiveRun(run);
     setPhase(run.lifecycle_status === "completed" ? "completed" : run.lifecycle_status);
-    setAnswer(run.answer ?? "");
-    if ((run.lifecycle_status === "completed" || run.lifecycle_status === "failed") && run.answer) {
+    const assistantText = runAssistantText(run, tr(
+      "Traceory could not generate an interpretation. The process data is still available.",
+      "Traceory konnte keine Interpretation erstellen. Die Prozessdaten sind weiterhin verfügbar.",
+    ));
+    setAnswer(assistantText);
+    if (run.lifecycle_status === "completed" || run.lifecycle_status === "failed") {
       setConversation((messages) =>
         messages.some((message) => message.role === "assistant" && message.runId === run.run_id)
           ? messages
@@ -207,7 +220,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
               ...messages,
               {
                 role: "assistant",
-                text: run.answer ?? "",
+                text: assistantText,
                 runId: run.run_id,
                 runOutcome: snapshotRunOutcome(run),
               },
@@ -217,19 +230,49 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     if (run.lifecycle_status === "completed" || run.lifecycle_status === "failed") {
       setPollingRunId(null);
     }
+    setRuntimeStatus("loaded");
+    setRuntimeError("");
   }, [polled.run]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    artifactRequestRef.current += 1;
+    setArtifacts([]);
+    setArtifactsError("");
+    setArtifactsStatus(activeRun ? "loading" : "idle");
     if (!activeRun) return;
     void loadArtifacts(activeRun.run_id);
-    void loadToolProposal(activeRun.tool_proposal_id);
-  }, [activeRun?.run_id, activeRun?.approval_id, activeRun?.tool_proposal_id]);
+  }, [activeRun?.run_id]);
 
   useEffect(() => {
     activeLogIdRef.current = activeLog?.log_id ?? null;
   }, [activeLog?.log_id]);
 
+  function resetRunState(clearConversation = false) {
+    setActiveRun(null);
+    setRuntimeStatus("idle");
+    setRuntimeError("");
+    setRunRestoreStatus("idle");
+    setPollingRunId(null);
+    setArtifacts([]);
+    setArtifactsStatus("idle");
+    setArtifactsError("");
+    setPhase("idle");
+    setQuestion("");
+    setAnswer("");
+    setRunId("");
+    restoredRunKeyRef.current = null;
+    runRestoreRequestRef.current = null;
+    approvalResource.reset();
+    toolProposalResource.reset();
+    if (clearConversation) {
+      setConversation([]);
+      setConversationId(null);
+    }
+  }
+
   async function uploadEventLog(file: File) {
+    replaceCurrentRunUrl({ runId: null });
+    resetRunState(true);
     setUploadStatus("loading");
     setUploadError("");
     setPreview(null);
@@ -244,16 +287,10 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     setCaseFilterContext({ preset: "all" });
     setSelectedCase(null);
     setVariants(null);
-    setActiveRun(null);
-    setPollingRunId(null);
-    approvalResource.reset();
-    setToolProposal(null);
-    setArtifacts([]);
-    setConversation([]);
-    setConversationId(null);
     try {
       const log = await uploadLog(file);
       setActiveLog(log);
+      activeLogIdRef.current = log.log_id;
       setUploadStatus("loaded");
       setScreen("import");
       await Promise.all([loadPreview(log.log_id), loadProfile(log.log_id)]);
@@ -294,6 +331,8 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
   }
 
   async function openUploadedLog(logId: string) {
+    resetRunState(true);
+    replaceCurrentRunUrl({ runId: null, logId, experience: "workbench" });
     await loadExistingLog(logId, new URLSearchParams());
   }
 
@@ -301,9 +340,11 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     await deleteLog(logId);
     setRecentLogs((logs) => logs.filter((log) => log.log_id !== logId));
     if (activeLog?.log_id === logId) {
+      resetRunState(true);
       setActiveLog(null);
       const url = new URL(window.location.href);
       url.searchParams.delete("log_id");
+      url.searchParams.delete("run_id");
       window.history.replaceState(null, "", url);
     }
   }
@@ -401,14 +442,16 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
   async function loadExistingLog(logId: string, params: URLSearchParams) {
     setUploadStatus("loading");
     setUploadError("");
+    let log: LogUploadResponse;
     try {
       const requestedMetric = params.get("metric") === "performance" ? "performance" : "frequency";
       const requestedScreen = readScreen(params.get("screen"));
-      const log = await getLog(logId);
+      log = await getLog(logId);
       setProcessMapMetricState(requestedMetric);
       setCaseFilterContext({ preset: "all" });
       setSelectedCaseFilterKey("all");
       setActiveLog(log);
+      activeLogIdRef.current = log.log_id;
       setUploadStatus("loaded");
       setScreen(requestedScreen ?? "map");
       await Promise.all([
@@ -423,12 +466,13 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
       if (!log.process_context?.summary) void refreshProcessContext(log.log_id);
       const caseId = params.get("case_id");
       if (caseId) await loadCaseDetail(log.log_id, caseId);
-      const requestedRunId = params.get("run_id");
-      if (requestedRunId) await loadExistingRun(requestedRunId);
     } catch (error) {
       setUploadStatus("error");
       setUploadError(readError(error));
+      return;
     }
+    const requestedRunId = readRunIdFromUrl(params.toString());
+    if (requestedRunId) await loadExistingRun(requestedRunId, log.log_id);
   }
 
   async function retryProfile() {
@@ -536,20 +580,89 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     if (activeLog) await loadVariants(activeLog.log_id);
   }
 
-  async function loadExistingRun(nextRunId: string) {
-    const run = await getRun(nextRunId);
-    setActiveRun(run);
-    setRunId(run.run_id);
-    setQuestion(run.question);
-    setAnswer(run.answer ?? "");
-    setPhase(run.lifecycle_status);
+  async function loadExistingRun(nextRunId: string, expectedLogId: string) {
+    const key = `${expectedLogId}:${nextRunId}`;
+    if (restoredRunKeyRef.current === key) return;
+    setRunRestoreStatus("loading");
+    setRuntimeStatus("loading");
+    setRuntimeError("");
+    setActiveRun(null);
+    setPollingRunId(null);
+    setConversation([]);
+    setConversationId(null);
+    approvalResource.reset();
+    toolProposalResource.reset();
+
+    if (runRestoreRequestRef.current?.key !== key) {
+      runRestoreRequestRef.current = { key, promise: getRun(nextRunId) };
+    }
+    try {
+      const run = await runRestoreRequestRef.current.promise;
+      if (activeLogIdRef.current !== expectedLogId && activeLog?.log_id !== expectedLogId) return;
+      if (run.log_id !== expectedLogId) {
+        restoredRunKeyRef.current = key;
+        replaceCurrentRunUrl({ runId: null });
+        setRunRestoreStatus("idle");
+        setRuntimeStatus("error");
+        setRuntimeError(tr(
+          "This saved analysis belongs to a different process log.",
+          "Diese gespeicherte Analyse gehört zu einem anderen Prozessprotokoll.",
+        ));
+        return;
+      }
+
+      const terminal = run.lifecycle_status === "completed" || run.lifecycle_status === "failed";
+      const assistantText = runAssistantText(run, tr(
+        "Traceory could not generate an interpretation. The process data is still available.",
+        "Traceory konnte keine Interpretation erstellen. Die Prozessdaten sind weiterhin verfügbar.",
+      ));
+      restoredRunKeyRef.current = key;
+      setActiveRun(run);
+      setRunId(run.run_id);
+      setQuestion(run.question);
+      setAnswer(assistantText);
+      setPhase(run.lifecycle_status);
+      setRuntimeStatus("loaded");
+      setPollingRunId(terminal ? null : run.run_id);
+      setConversation((messages) => {
+        const withQuestion = messages.some((message) => message.role === "user" && message.runId === run.run_id)
+          ? messages
+          : [...messages, { role: "user" as const, text: run.question, runId: run.run_id }];
+        return !terminal || withQuestion.some((message) => message.role === "assistant" && message.runId === run.run_id)
+          ? withQuestion
+          : [...withQuestion, {
+              role: "assistant",
+              text: assistantText,
+              runId: run.run_id,
+              runOutcome: snapshotRunOutcome(run),
+            }];
+      });
+      setRunRestoreStatus("restored");
+    } catch (error) {
+      setRunRestoreStatus("idle");
+      setRuntimeStatus("error");
+      if (error instanceof ApiError && error.status === 404) {
+        restoredRunKeyRef.current = key;
+        replaceCurrentRunUrl({ runId: null });
+        setRuntimeError(tr(
+          "The saved analysis could not be found. The process data is still available.",
+          "Die gespeicherte Analyse wurde nicht gefunden. Die Prozessdaten sind weiterhin verfügbar.",
+        ));
+      } else {
+        runRestoreRequestRef.current = null;
+        setRuntimeError(tr(
+          "The saved analysis could not be loaded. The process data is still available.",
+          "Die gespeicherte Analyse konnte nicht geladen werden. Die Prozessdaten sind weiterhin verfügbar.",
+        ));
+      }
+    }
   }
 
   async function submitQuestion(nextQuestion: string) {
     if (!activeLog || runtimeStatus === "loading") return;
-    approvalResource.reset();
+    replaceCurrentRunUrl({ runId: null });
+    resetRunState();
     setQuestion(nextQuestion);
-    setAnswer("");
     setConversation((messages) => [...messages, { role: "user", text: nextQuestion }]);
     setRuntimeStatus("loading");
     setRuntimeError("");
@@ -567,6 +680,13 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
       setRunId(submitted.run_id);
       setRuntimeStatus("loaded");
       setPollingRunId(submitted.run_id);
+      restoredRunKeyRef.current = `${activeLog.log_id}:${submitted.run_id}`;
+      replaceCurrentRunUrl({
+        runId: submitted.run_id,
+        logId: activeLog.log_id,
+        experience: "workbench",
+        screen: "agent",
+      });
     } catch (error) {
       setRuntimeStatus("error");
       setRuntimeError(readError(error));
@@ -579,13 +699,16 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
   }
 
   async function loadArtifacts(nextRunId: string) {
+    const requestId = ++artifactRequestRef.current;
     setArtifactsStatus("loading");
     setArtifactsError("");
     try {
       const response = await getRunArtifacts(nextRunId);
+      if (requestId !== artifactRequestRef.current || activeRunIdRef.current !== nextRunId) return;
       setArtifacts(response.artifacts);
       setArtifactsStatus("loaded");
     } catch (error) {
+      if (requestId !== artifactRequestRef.current || activeRunIdRef.current !== nextRunId) return;
       setArtifactsStatus("error");
       setArtifactsError(readError(error));
     }
@@ -593,36 +716,6 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
 
   async function retryArtifacts() {
     if (activeRun) await loadArtifacts(activeRun.run_id);
-  }
-
-  async function loadToolProposal(proposalId?: string | null) {
-    if (!proposalId) {
-      setToolProposal(null);
-      setToolProposalStatus("idle");
-      return;
-    }
-    setToolProposalStatus("loading");
-    setToolProposalError("");
-    try {
-      setToolProposal(await getToolProposal(proposalId));
-      setToolProposalStatus("loaded");
-    } catch (error) {
-      setToolProposalStatus("error");
-      setToolProposalError(readError(error));
-    }
-  }
-
-  async function submitToolProposalDecision(decision: "approve" | "reject" | "skip") {
-    if (!activeRun?.tool_proposal_id || toolProposalStatus === "loading") return;
-    setToolProposalStatus("loading");
-    setToolProposalError("");
-    try {
-      setToolProposal(await decideToolProposal(activeRun.tool_proposal_id, decision));
-      setToolProposalStatus("loaded");
-    } catch (error) {
-      setToolProposalStatus("error");
-      setToolProposalError(readError(error));
-    }
   }
 
   const value: WorkbenchContextValue = {
@@ -680,16 +773,18 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
       activeRun,
       runtimeStatus,
       runtimeError,
+      runRestoreStatus,
       submitQuestion,
       pollingError: polled.error,
       approval: approvalResource.approval,
       approvalStatus: approvalResource.status,
       approvalError: approvalResource.error ?? "",
       submitApprovalDecision: approvalResource.submitDecision,
-      toolProposal,
-      toolProposalStatus,
-      toolProposalError,
-      submitToolProposalDecision,
+      toolProposal: toolProposalResource.proposal,
+      toolProposalStatus: toolProposalResource.status,
+      toolProposalError: toolProposalResource.error ?? "",
+      toolProposalNotice: toolProposalResource.notice ?? "",
+      submitToolProposalDecision: toolProposalResource.submitDecision,
       artifacts,
       artifactsStatus,
       artifactsError,

@@ -336,10 +336,18 @@ export type ProcessMapResponse = {
   warnings: string[];
 };
 
+export type RunArtifactKind =
+  | "trace_jsonl"
+  | "trace_csv"
+  | "summary_csv"
+  | "visualization_png"
+  | "result_json"
+  | "other";
+
 export type RunArtifact = {
   artifact_id: string;
   run_id: string;
-  kind: string;
+  kind: RunArtifactKind;
   filename: string;
   relative_path: string;
   content_type: string;
@@ -376,9 +384,11 @@ export type RuntimeQueryResponse = RunResultResponse & {
   conversation_id?: string | null;
 };
 
+export type RunArtifactsStatus = "available" | "empty";
+
 export type RunArtifactsResponse = {
   run_id: string;
-  status: string;
+  status: RunArtifactsStatus;
   artifacts: RunArtifact[];
 };
 
@@ -465,14 +475,79 @@ export type ApprovalResponse = {
   error?: string | null;
 };
 
+export type ToolProposalStatus =
+  | "proposed"
+  | "needs_revision"
+  | "approved"
+  | "rejected"
+  | "registered";
+export type ToolProposalDecision = "approve" | "reject" | "skip";
+export type ProposalReviewDecision = "approve" | "reject" | "request_revision";
+export type ToolEvidenceType = "event_log" | "process_documentation" | "external_web" | "agent_inference";
+export type ToolApprovalRequirement = "none" | "human_required" | "simulation_only";
+export type ToolSafetyLevel = "read_only" | "proposes_action" | "execution_like";
+export type ToolProposalValidationStatus = "valid" | "invalid";
+
+export type ProposedToolTestCase = {
+  name: string;
+  input: Record<string, unknown>;
+  expected_output_description: string;
+};
+
+export type ProposalValidationIssue = {
+  severity: "error" | "warning";
+  field: string;
+  message: string;
+};
+
+export type ProposalValidationReport = {
+  is_valid: boolean;
+  issues: ProposalValidationIssue[];
+};
+
+export type ProposedAnalysisToolSpec = {
+  name: string;
+  description: string;
+  rationale: string;
+  method_basis: string;
+  source_references: string[];
+  input_schema: Record<string, unknown>;
+  output_schema: Record<string, unknown>;
+  required_evidence: ToolEvidenceType[];
+  approval_requirement: ToolApprovalRequirement;
+  safety_level: ToolSafetyLevel;
+  safety_constraints: string[];
+  pseudo_code?: string | null;
+  implementation_notes?: string | null;
+  test_cases: ProposedToolTestCase[];
+  proposed_by: string;
+  status: ToolProposalStatus;
+};
+
+export type ToolProposalReview = {
+  reviewer: string;
+  decision: ProposalReviewDecision;
+  comment: string;
+  reviewed_at: string;
+};
+
+export type StoredToolProposal = {
+  proposal_id: string;
+  proposal: ProposedAnalysisToolSpec;
+  validation_report?: ProposalValidationReport | null;
+  reviews: ToolProposalReview[];
+  created_at: string;
+  updated_at: string;
+};
+
 export type ToolProposalResponse = {
   proposal_id: string;
-  status: string;
-  decision?: "approve" | "reject" | "skip" | null;
+  status: ToolProposalStatus;
+  decision?: ToolProposalDecision | null;
   generated_tool_id?: string | null;
-  validation_status?: string | null;
+  validation_status?: ToolProposalValidationStatus | null;
   sandbox_status?: string | null;
-  proposal?: Record<string, unknown> | null;
+  proposal?: StoredToolProposal | null;
   error?: string | null;
 };
 export interface RelationshipSuggestion {
