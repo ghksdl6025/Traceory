@@ -2,7 +2,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from process_app.schemas.api_runs import RunArtifact
+from process_app.schemas.api_runs import RunArtifact, RunFailureCode
 from process_app.schemas.api_cases import CaseFilterContext
 
 
@@ -39,6 +39,7 @@ class RuntimeQueryResponse(BaseModel):
         "deterministic_fallback",
         "insufficient_evidence",
     ] | None = None
+    failure_code: RunFailureCode | None = None
     user_message: str | None = None
     created_at: str | None = None
     started_at: str | None = None

@@ -4,6 +4,11 @@ from pydantic import BaseModel, Field
 
 
 RunLifecycleStatus = Literal["queued", "running", "completed", "failed"]
+RunFailureCode = Literal[
+    "agent_output_validation_failed",
+    "provider_failed",
+    "runtime_failed",
+]
 RunArtifactKind = Literal[
     "trace_jsonl",
     "trace_csv",
@@ -53,6 +58,7 @@ class RunResultResponse(RunRecord):
         "deterministic_fallback",
         "insufficient_evidence",
     ] | None = None
+    failure_code: RunFailureCode | None = None
     user_message: str | None = None
     answer: str | None = None
     requires_approval: bool = False

@@ -13,7 +13,7 @@ export type RunOutcomeKind =
   | "failed";
 export type RunOutcomeSnapshot = Pick<
   RunResultResponse,
-  "lifecycle_status" | "runtime_status" | "inference_status" | "answer"
+  "lifecycle_status" | "runtime_status" | "inference_status" | "failure_code" | "answer"
 >;
 export type RunOutcomePresentation = {
   kind: RunOutcomeKind;
@@ -36,6 +36,7 @@ export function snapshotRunOutcome(run: RunResultResponse): RunOutcomeSnapshot {
     lifecycle_status: run.lifecycle_status,
     runtime_status: run.runtime_status,
     inference_status: run.inference_status,
+    failure_code: run.failure_code,
     answer: run.answer,
   };
 }
@@ -89,6 +90,30 @@ export function presentRunOutcome(run: RunOutcomeSnapshot | null): RunOutcomePre
       tr(
         "Traceory could not answer this question from the available verified evidence.",
         "Traceory konnte diese Frage mit den verfügbaren überprüften Nachweisen nicht beantworten.",
+      ),
+      answerAvailable,
+    );
+  }
+  if (run.failure_code === "agent_output_validation_failed") {
+    return outcome(
+      "failed",
+      "danger",
+      tr("AI response could not be processed", "KI-Antwort konnte nicht verarbeitet werden"),
+      tr(
+        "Traceory found process evidence, but the AI response did not match the required format.",
+        "Traceory hat Prozessnachweise gefunden, aber die KI-Antwort entsprach nicht dem erforderlichen Format.",
+      ),
+      answerAvailable,
+    );
+  }
+  if (run.failure_code === "provider_failed") {
+    return outcome(
+      "failed",
+      "danger",
+      tr("AI service unavailable", "KI-Dienst nicht verfügbar"),
+      tr(
+        "The verified Process Story remains available.",
+        "Die überprüfte Process Story bleibt verfügbar.",
       ),
       answerAvailable,
     );

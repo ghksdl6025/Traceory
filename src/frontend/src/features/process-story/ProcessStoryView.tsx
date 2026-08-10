@@ -141,21 +141,23 @@ function phaseStatus(
   events: RunEvent[],
   run: RunOutcomeSnapshot | null,
 ): "waiting" | "active" | "complete" | "degraded" | "failed" {
-  const activities = phase === "Plan"
-    ? ["Full MCP-backed flow started"]
-    : phase === "Evidence"
-      ? ["MCP tool called", "MCP evidence collection completed", "RAG policy retrieved"]
-      : ["Initial answer extracted", "Final answer composer completed", "Runtime completed"];
   const outcome = presentRunOutcome(run);
+  const planComplete = hasCompletedActivity(events, ["Planning completed", "Full MCP-backed flow started"]);
+  const evidenceComplete = hasCompletedActivity(events, ["Evidence collection completed", "MCP evidence collection completed"]);
   if (phase === "Answer") {
     if (outcome.kind === "generated") return "complete";
     if (["deterministic_fallback", "insufficient_evidence", "blocked"].includes(outcome.kind)) return "degraded";
     if (outcome.kind === "failed") return "failed";
+    if (outcome.kind === "running" && evidenceComplete) return "active";
+    return "waiting";
+  }
+  if (phase === "Plan") {
+    if (planComplete) return "complete";
     if (outcome.kind === "running") return "active";
     return "waiting";
   }
-  if (hasCompletedActivity(events, activities)) return "complete";
-  if (run?.lifecycle_status === "running" && phase === "Plan" && events.length === 0) return "active";
+  if (evidenceComplete) return "complete";
+  if (outcome.kind === "running" && planComplete) return "active";
   return "waiting";
 }
 
@@ -1387,7 +1389,9 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
               nodesDraggable={false}
               nodesFocusable={false}
               nodeTypes={nodeTypes}
+              preventScrolling={false}
               proOptions={{ hideAttribution: true }}
+              zoomOnScroll={false}
             >
               <Background />
               <Controls />

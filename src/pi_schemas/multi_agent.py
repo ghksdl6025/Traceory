@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field, model_validator
+from pydantic.json_schema import SkipJsonSchema
 
 from pi_schemas.common import EvidenceItem
 
@@ -260,6 +261,13 @@ class MultiAgentDiagnosisAnswer(BaseModel):
     specialist_outputs: SpecialistOutputs = Field(default_factory=SpecialistOutputs)
     analysis_plan: Dict[str, Any] = Field(default_factory=dict)
     evidence_context: Dict[str, Any] = Field(default_factory=dict)
+
+
+class SupervisorAgentOutput(MultiAgentDiagnosisAnswer):
+    """LLM-owned answer fields; runtime-owned context is attached after validation."""
+
+    analysis_plan: SkipJsonSchema[Dict[str, Any]] = Field(default_factory=dict)
+    evidence_context: SkipJsonSchema[Dict[str, Any]] = Field(default_factory=dict)
 
 class ApprovalRequest(BaseModel):
     """

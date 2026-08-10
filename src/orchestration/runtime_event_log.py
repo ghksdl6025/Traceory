@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
 from time import perf_counter
-from typing import Any, Literal
+from typing import Any, Callable, Literal
 from uuid import uuid4
 
 from pydantic import BaseModel, Field
@@ -57,9 +57,15 @@ class RuntimeTraceEvent(BaseModel):
 
 
 class RuntimeEventLogger:
-    def __init__(self, trace_id: str | None = None, case_id: str | None = None) -> None:
+    def __init__(
+        self,
+        trace_id: str | None = None,
+        case_id: str | None = None,
+        event_sink: Callable[[RuntimeTraceEvent], None] | None = None,
+    ) -> None:
         self.trace_id = trace_id or f"runtime_{uuid4().hex[:8]}"
         self.case_id = case_id or self.trace_id
+        self.event_sink = event_sink
         self.events: list[RuntimeTraceEvent] = []
         self._starts: dict[str, float] = {}
 
@@ -116,6 +122,8 @@ class RuntimeEventLogger:
             **kwargs,
         )
         self.events.append(event)
+        if self.event_sink is not None:
+            self.event_sink(event)
         return event
 
     def write_jsonl(self, path: Path) -> None:

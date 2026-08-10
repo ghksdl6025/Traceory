@@ -9,6 +9,7 @@ from process_app.schemas.api_runs import (
     RunArtifact,
     RunError,
     RunEventsResponse,
+    RunFailureCode,
     RunRecord,
     RunResultResponse,
 )
@@ -63,7 +64,9 @@ class RunService:
         run.approval_id = normalized.approval_id
 
         self._write_json(run_id, "result.json", normalized.model_dump(mode="json"))
-        self._write_events(run_id, result.get("runtime_events") or [])
+        runtime_events = result.get("runtime_events") or []
+        if runtime_events or not (self._run_dir(run_id) / "events.jsonl").exists():
+            self._write_events(run_id, runtime_events)
         self._write_run(run)
         return normalized
 
@@ -74,7 +77,8 @@ class RunService:
         error_type: str | None = None,
         *,
         user_message: str | None = None,
-        inference_status: str = "insufficient_evidence",
+        inference_status: str | None = None,
+        failure_code: RunFailureCode = "runtime_failed",
     ) -> RunResultResponse:
         run = self._require_run(run_id)
         now = _now()
@@ -89,13 +93,15 @@ class RunService:
             update={
                 "runtime_status": "failed",
                 "inference_status": inference_status,
+                "failure_code": failure_code,
                 "user_message": user_message,
                 "answer": user_message,
                 "error": None,
             }
         )
         self._write_json(run_id, "result.json", result.model_dump(mode="json"))
-        self._write_events(run_id, [])
+        if not (self._run_dir(run_id) / "events.jsonl").exists():
+            self._write_events(run_id, [])
         self.artifact_service.write_empty_index_if_missing(run_id)
         return result
 
@@ -137,6 +143,12 @@ class RunService:
             status="available" if events else "empty",
             events=events,
         )
+
+    def append_run_event(self, run_id: str, event: dict) -> None:
+        path = self._run_dir(run_id) / "events.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as stream:
+            stream.write(json.dumps(event, ensure_ascii=False, default=str) + "\n")
 
     def add_continuation_event(self, *, key: str, value: str, event: dict[str, Any]) -> None:
         for run_json in settings.runs_dir.glob("*/run.json"):
@@ -206,6 +218,7 @@ def normalize_runtime_result(
             "duration_ms": run.duration_ms,
             "runtime_status": payload.get("runtime_status"),
             "inference_status": payload.get("inference_status", "generated"),
+            "failure_code": payload.get("failure_code"),
             "user_message": payload.get("user_message"),
             "answer": final_answer.get("summary"),
             "requires_approval": bool(payload.get("approval_required")),

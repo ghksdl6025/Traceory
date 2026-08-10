@@ -363,6 +363,7 @@ export type RunResultResponse = {
   lifecycle_status: "queued" | "running" | "completed" | "failed";
   runtime_status: string | null;
   inference_status?: "generated" | "deterministic_fallback" | "insufficient_evidence" | null;
+  failure_code?: "agent_output_validation_failed" | "provider_failed" | "runtime_failed" | null;
   user_message?: string | null;
   answer: string | null;
   created_at: string;

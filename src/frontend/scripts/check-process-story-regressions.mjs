@@ -157,6 +157,9 @@ assert(workbenchSettings.includes('className="pill warning update-preview"'));
 assert(styles.includes("grid-template-columns: repeat(3, minmax(0, 1fr));"));
 assert(!workbenchSettings.includes('label={tr("Encryption"'));
 assert(styles.includes(".skip-link:focus"));
+assert(/\.workbench-shell\s*\{[\s\S]*?overflow:\s*clip;/.test(styles));
+assert(/\.workbench-main\s*\{[\s\S]*?overflow:\s*clip;/.test(styles));
+assert(/\.workbench-header\s*\{[\s\S]*?flex:\s*0\s+0\s+auto;[\s\S]*?z-index:\s*20;/.test(styles));
 assert(view.includes('updateStorySelection("case", caseId, selectedFindingId)'));
 assert(view.includes('updateStorySelection("source", sourceReferenceKey(reference), selectedFindingId)'));
 assert(view.includes("activeFindingId: selectedFindingId"));
@@ -382,5 +385,16 @@ assert(/@media \(min-width: 1100px\)[\s\S]*?\.process-story-flow\s*\{[\s\S]*?pos
 assert(/@media \(min-width: 1100px\)[\s\S]*?\.process-story-flow\s*\{[\s\S]*?height: calc\(100dvh - 148px\);/.test(styles));
 assert(/@media \(min-width: 1100px\)[\s\S]*?\.process-story-map\s*\{[\s\S]*?flex: 1;/.test(styles));
 assert(/@media \(min-width: 1100px\)[\s\S]*?\.process-story\s*\{[\s\S]*?grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);/.test(styles));
+assert(view.includes("preventScrolling={false}"));
+assert(view.includes("zoomOnScroll={false}"));
+assert(view.includes('hasCompletedActivity(events, ["Planning completed", "Full MCP-backed flow started"])'));
+assert(view.includes('hasCompletedActivity(events, ["Evidence collection completed", "MCP evidence collection completed"])'));
+const answerPhase = view.match(/if \(phase === "Answer"\) \{([\s\S]*?)\n  \}/)?.[1] ?? "";
+assert(answerPhase.includes('outcome.kind === "running" && evidenceComplete'));
+assert(!answerPhase.includes('if (outcome.kind === "running")'));
+assert(guidedTour.includes('closest<HTMLElement>("section, article")'));
+assert(guidedTour.includes('scrollIntoView({ behavior: "smooth", block: "start" })'));
+assert(guidedTour.includes("walkthroughSteps.findIndex"));
+assert(styles.includes(".interactive-walkthrough-scroll-target"));
 
 console.log("Process Story regression guards passed.");

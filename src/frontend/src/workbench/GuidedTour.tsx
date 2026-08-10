@@ -144,6 +144,7 @@ export function InteractiveWalkthrough() {
   useEffect(() => {
     if (!step) return;
     let target: HTMLElement | null = null;
+    let scrollTarget: HTMLElement | null = null;
     const advance = () => {
       const next = stepIndex + 1;
       window.sessionStorage.setItem(WALKTHROUGH_KEY, String(next));
@@ -154,9 +155,20 @@ export function InteractiveWalkthrough() {
     };
     const sync = () => {
       const nextTarget = document.querySelector<HTMLElement>(step.selector);
+      if (!nextTarget) {
+        const nextStep = walkthroughSteps.findIndex((candidate, index) => index > stepIndex && document.querySelector(candidate.selector));
+        if (nextStep > stepIndex) {
+          window.sessionStorage.setItem(WALKTHROUGH_KEY, String(nextStep));
+          setStepIndex(nextStep);
+          return;
+        }
+      }
       if (nextTarget !== target) {
+        scrollTarget?.classList.remove("interactive-walkthrough-scroll-target");
         target = nextTarget;
-        target?.scrollIntoView({ behavior: "smooth", block: "center" });
+        scrollTarget = target?.closest<HTMLElement>("section, article") ?? target;
+        scrollTarget?.classList.add("interactive-walkthrough-scroll-target");
+        scrollTarget?.scrollIntoView({ behavior: "smooth", block: "start" });
       }
       setRect(target?.getBoundingClientRect() ?? null);
     };
@@ -167,6 +179,7 @@ export function InteractiveWalkthrough() {
     window.addEventListener("scroll", sync, true);
     sync();
     return () => {
+      scrollTarget?.classList.remove("interactive-walkthrough-scroll-target");
       observer.disconnect();
       document.removeEventListener("click", handleClick, true);
       window.removeEventListener("resize", sync);

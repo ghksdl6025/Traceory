@@ -9,6 +9,7 @@ __pycache__/
 .pytest_cache/
 .pytest-*/
 .pytest_tmp*/
+.codex-*/
 .release-*/
 .release-*.out
 .release-*.err

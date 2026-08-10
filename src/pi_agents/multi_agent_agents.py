@@ -9,7 +9,8 @@ from pi_schemas.multi_agent import (
     MultiAgentDiagnosisAnswer,
     PolicyRetrievalResult,
     ProcessAnalysisResult,
-    RiskAssessment
+    RiskAssessment,
+    SupervisorAgentOutput,
 )
 from pi_schemas.grounded_claims import GroundedClaimSet
 from tool_registry.custom_function_schemas import GeneratedCustomFunction
@@ -221,7 +222,7 @@ supervisor_agent = Agent(
             )
         ),
     ],
-    output_type=AgentOutputSchema(MultiAgentDiagnosisAnswer, strict_json_schema=False),
+    output_type=AgentOutputSchema(SupervisorAgentOutput, strict_json_schema=True),
 )
 
 grounded_claim_composer_agent = Agent(
