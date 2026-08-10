@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
-import { ChevronDown, CircleHelp, Clock3, Plus, Settings as SettingsIcon } from "lucide-react";
+import { ChevronDown, CircleHelp, Clock3, Home, Plus, Route, Settings as SettingsIcon } from "lucide-react";
 import { buildJourney, getLogProcessStory, getProcessStory } from "../../api/journeys";
 import { getLog, getLogProfile } from "../../api/logs";
 import { getHealth, type HealthResponse } from "../../api/health";
 import { getAppLocale, setAppLocale, tr, type AppLocale } from "../../locale";
 import { readRunIdFromUrl } from "../../navigation/runUrl";
+import { rememberLastOpenedLog } from "../../navigation/recentAnalysis";
 import type { LogProfileResponse, LogUploadResponse } from "../../types/api";
-import { HeaderLanguageMenu, MoreNavigation, StatusPill } from "../../workbench/WorkbenchUi";
+import { HeaderLanguageMenu, inputTypeLabel, MoreNavigation, StatusPill } from "../../workbench/WorkbenchUi";
 import { GuidedTour, startInteractiveWalkthrough, type GuidedTourStep } from "../../workbench/GuidedTour";
 import { adaptProcessStory, type ProcessStoryViewModel } from "./adapter";
 import { ProcessStoryView } from "./ProcessStoryView";
@@ -96,6 +97,18 @@ function updateStoryScreen(nextScreen: StoryScreen): void {
   window.history.pushState({}, "", `${window.location.pathname}?${params.toString()}${window.location.hash}`);
 }
 
+function formatReceiptDate(value: string | null, locale: AppLocale): string {
+  if (!value) return tr("Unknown", "Unbekannt");
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? value
+    : date.toLocaleDateString(locale === "de" ? "de-DE" : "en-US", { dateStyle: "medium" });
+}
+
+function formatReceiptNumber(value: number, locale: AppLocale): string {
+  return value.toLocaleString(locale === "de" ? "de-DE" : "en-US");
+}
+
 export function ProcessStoryShell() {
   const [locale, setLocale] = useState<AppLocale>(getAppLocale());
   const [location, setLocation] = useState<StoryLocation>(readStoryLocation);
@@ -164,6 +177,7 @@ export function ProcessStoryShell() {
     (journeyId ? getProcessStory(journeyId) : getLogProcessStory(logId!))
       .then((response) => {
         if (!current) return;
+        if (logId) rememberLastOpenedLog(logId);
         setStory(adaptProcessStory(response));
         setStoryState("loaded");
         setPriorityLoading(true);
@@ -229,6 +243,20 @@ export function ProcessStoryShell() {
   const sourceSummary = sourceLogs.length === 1
     ? sourceLogs[0].original_filename
     : `${story?.scope.sourceLogIds.length ?? 0} ${tr("source files", "Quelldateien")}`;
+  const storyName = story?.title.replace(/ process story$/i, "") ?? tr("Analysis", "Analyse");
+  const receiptPeriod = story?.scope.startAt || story?.scope.endAt
+    ? `${formatReceiptDate(story.scope.startAt, locale)} – ${formatReceiptDate(story.scope.endAt, locale)}`
+    : tr("Dates unavailable", "Zeitraum nicht verfügbar");
+  const sourceRowCount = sourceLogs.reduce((total, log) => total + (log.row_count ?? 0), 0);
+  const sourceIssueCount = Object.values(sourceProfiles)
+    .flatMap((profile) => profile.validation_issues)
+    .filter((issue) => issue.severity === "warning" || issue.severity === "error").length;
+  const receiptMapping = sourceLogs.length === 1 ? sourceLogs[0].column_mapping : null;
+  const mappingPlaceholder = sourceState !== "loaded"
+    ? tr("Checking…", "Wird geprüft…")
+    : sourceLogs.length > 1
+      ? tr("Different for each file", "Je Datei unterschiedlich")
+      : tr("Not available", "Nicht verfügbar");
   function workbenchHref(nextScreen: "map" | "agent" | "cases" | "logs" | "settings" | "artifacts"): string {
     const params = new URLSearchParams({ experience: "workbench", screen: nextScreen });
     const storyParams = new URLSearchParams(window.location.search);
@@ -270,19 +298,22 @@ export function ProcessStoryShell() {
     <div className="workbench-shell">
       <a className="skip-link" href="#process-story-main">{tr("Skip to process story", "Zur Prozessübersicht springen")}</a>
       <aside className="nav-rail">
-        <img className="brand-mark" src="/traceory-icon.png" alt="Traceory" title="Traceory" />
+        <div className="brand-lockup">
+          <img className="brand-mark" src="/traceory-icon.png" alt="" />
+          <span>Traceory</span>
+        </div>
         {legacyNavigation ? (
           <>
             <a className="nav-item button-link" href="/?experience=workbench&screen=import">{tr("Import", "Import")}</a>
             <span className="nav-item button-link active" aria-current="page">{tr("Story", "Story")}</span>
             <a className="nav-item button-link" href={workbenchHref("map")}>{tr("Advanced", "Erweitert")}</a>
             <a className="nav-item button-link" href={workbenchHref("agent")}>{tr("Agent", "Agent")}</a>
-            <a className="nav-item button-link" href={workbenchHref("cases")}>{tr("Cases", "Fälle")}</a>
+            <a className="nav-item button-link" href={workbenchHref("cases")}>{tr("Items", "Vorgänge")}</a>
           </>
         ) : (
           <>
-            <button className={screen === "home" ? "nav-item active" : "nav-item"} onClick={() => navigate("home")} type="button">{tr("Home", "Start")}</button>
-            <button className={screen === "process" ? "nav-item active" : "nav-item"} onClick={() => navigate("process")} type="button">{tr("Process", "Prozess")}</button>
+            <button className={screen === "home" ? "nav-item active" : "nav-item"} onClick={() => navigate("home")} type="button"><Home aria-hidden="true" size={19} /><span>{tr("Home", "Start")}</span></button>
+            <button className={screen === "process" ? "nav-item active" : "nav-item"} onClick={() => navigate("process")} type="button"><Route aria-hidden="true" size={19} /><span>{tr("Process", "Prozess")}</span></button>
           </>
         )}
         <MoreNavigation active={screen === "files"} legacy={legacyNavigation} onLegacyChange={changeLegacyNavigation}>
@@ -306,18 +337,18 @@ export function ProcessStoryShell() {
         <header className="workbench-header">
           <div>
             <p className="eyebrow">{tr("Story", "Story")}</p>
-            <h1>Traceory</h1>
+            <h1>{story
+              ? story.title.replace(/ process story$/i, "")
+              : tr("Analysis", "Analyse")}</h1>
             <p className="header-file-row">
-              <span>{story
-                ? story.title.replace(/ process story$/i, "")
-                : tr("Understand how the work flows and where it needs attention.", "Verstehen Sie den Arbeitsablauf und wo Handlungsbedarf besteht.")}</span>
+              <span>{tr("Problem, evidence, and the next useful action", "Problem, Nachweise und der nächste sinnvolle Schritt")}</span>
             </p>
           </div>
           <div className="status-row">
             {(journeyId || logId) && (
-              <a className="button-link header-new-action" href="/?experience=workbench&screen=import" title={tr("Import a new log", "Neues Log importieren")}><Plus aria-hidden="true" size={17} /><span>{tr("New analysis", "Neue Analyse")}</span></a>
+              <a className="button-link header-new-action" href="/?experience=workbench&screen=import" title={tr("Start a new analysis", "Neue Analyse starten")}><Plus aria-hidden="true" size={17} /><span>{tr("New analysis", "Neue Analyse")}</span></a>
             )}
-            <button className="ghost header-utility-action" onClick={() => { window.location.href = workbenchHref("logs"); }} type="button"><Clock3 aria-hidden="true" size={17} /><span className="header-action-label">{tr("History", "Verlauf")}</span></button>
+            <button aria-label={tr("History", "Verlauf")} className="ghost header-utility-action" onClick={() => { window.location.href = workbenchHref("logs"); }} title={tr("History", "Verlauf")} type="button"><Clock3 aria-hidden="true" size={17} /><span className="header-action-label">{tr("History", "Verlauf")}</span></button>
             <span aria-hidden="true" className="header-actions-divider" />
             <details className={`header-status-menu ${headerStatusTone}`}>
               <summary aria-label={tr(`Status: ${headerStatusLabel}`, `Status: ${headerStatusLabel}`)}><i /><span>{headerStatusLabel}</span><ChevronDown aria-hidden="true" size={15} /></summary>
@@ -373,12 +404,12 @@ export function ProcessStoryShell() {
             </div>
           ) : story ? (
             <>
-              <h2 id="story-home-title">{tr(story.title, story.title.replace(/ process story$/i, " Prozessübersicht"))}</h2>
-              <p>{tr(story.summary, `${story.stages.length} Schritte wurden in ${story.scope.caseCount.toLocaleString("de-DE")} Vorgängen beobachtet.`)}</p>
+              <h2 id="story-home-title">{tr(`${storyName} is ready`, `${storyName} ist bereit`)}</h2>
+              <p>{tr("Check what Traceory read before opening the first problem.", "Prüfen Sie, was Traceory gelesen hat, bevor Sie das erste Problem öffnen.")}</p>
               <div className="process-story-home-scope" aria-label={tr("Analysis summary", "Übersicht der Analyse")}>
-                <span><strong>{story.scope.caseCount.toLocaleString()}</strong>{tr(" work items", " Vorgänge")}</span>
-                <span><strong>{story.scope.eventCount.toLocaleString()}</strong>{tr(" recorded events", " aufgezeichnete Ereignisse")}</span>
-                <span><strong>{story.scope.sourceLogIds.length.toLocaleString()}</strong>{tr(" source files", " Quelldateien")}</span>
+                <span><small>{tr("Work items", "Vorgänge")}</small><strong>{formatReceiptNumber(story.scope.caseCount, locale)}</strong></span>
+                <span><small>{tr("Recorded steps", "Aufgezeichnete Schritte")}</small><strong>{formatReceiptNumber(story.scope.eventCount, locale)}</strong></span>
+                <span><small>{tr("Period", "Zeitraum")}</small><strong>{receiptPeriod}</strong></span>
               </div>
               <button className="process-story-home-source ghost" onClick={() => navigate("files")} type="button">
                 <span>{tr("Data source", "Datenquelle")}:</span>
@@ -386,9 +417,19 @@ export function ProcessStoryShell() {
                 <span className={sourceMappingConfirmed ? "status-success" : "status-warning"}>
                   {sourceMappingConfirmed
                     ? tr("Mapping confirmed", "Zuordnung bestätigt")
-                    : tr("Review mapping", "Zuordnung prüfen")}
+                  : tr("Review mapping", "Zuordnung prüfen")}
                 </span>
               </button>
+              <details className="process-story-home-mapping">
+                <summary>{tr("How Traceory read the file", "So hat Traceory die Datei gelesen")}</summary>
+                <dl>
+                  <div><dt>{tr("Work item ID", "Vorgangs-ID")}</dt><dd>{receiptMapping?.case_id_column ?? mappingPlaceholder}</dd></div>
+                  <div><dt>{tr("What happened", "Was passiert ist")}</dt><dd>{receiptMapping?.activity_column ?? mappingPlaceholder}</dd></div>
+                  <div><dt>{tr("When it happened", "Zeitpunkt")}</dt><dd>{receiptMapping?.timestamp_column ?? mappingPlaceholder}</dd></div>
+                  <div><dt>{tr("Source rows", "Quellzeilen")}</dt><dd>{sourceState === "loaded" ? formatReceiptNumber(sourceRowCount, locale) : tr("Checking…", "Wird geprüft…")}</dd></div>
+                  <div><dt>{tr("Data check", "Datenprüfung")}</dt><dd>{sourceState === "failed" ? tr("Could not check", "Prüfung nicht möglich") : sourceState !== "loaded" ? tr("Checking…", "Wird geprüft…") : sourceIssueCount > 0 ? tr(`${sourceIssueCount} items need review`, `${sourceIssueCount} Hinweise prüfen`) : tr("No blocking issues found", "Keine blockierenden Probleme")}</dd></div>
+                </dl>
+              </details>
               {priorityFinding && (
                 <div className="process-story-home-finding">
                   <span className="eyebrow">{tr("Check this first", "Zuerst prüfen")}</span>
@@ -398,7 +439,7 @@ export function ProcessStoryShell() {
               )}
               <div className="process-story-screen-actions">
                 <button className="primary-button" data-tour="continue-story" onClick={() => navigate("process")} type="button">
-                  {tr("View problem and evidence", "Problem und Belege ansehen")}
+                  {tr("View first problem", "Erstes Problem ansehen")}
                 </button>
               </div>
             </>
@@ -415,9 +456,9 @@ export function ProcessStoryShell() {
       )}
 
       {screen === "files" && (
-        <section className="process-story-placeholder" aria-labelledby="story-files-title">
-          <p className="eyebrow">{tr("Files", "Dateien")}</p>
-          <h2 id="story-files-title">{tr("Source files", "Quelldateien")}</h2>
+        <section className="process-story-placeholder process-story-files" aria-labelledby="story-files-title">
+          <p className="eyebrow">{tr("Files and data trust", "Dateien und Datenstatus")}</p>
+          <h2 id="story-files-title">{tr("Check the data behind this analysis", "Daten hinter dieser Analyse prüfen")}</h2>
           {storyState === "loading" || sourceState === "loading" ? (
             <div className="process-story-screen-state" role="status">
               <span className="loading-spinner" aria-hidden="true" />
@@ -432,22 +473,51 @@ export function ProcessStoryShell() {
             </div>
           ) : sourceLogs.length ? (
             <>
-              <p>{tr("These files contain the work data used here.", "Diese Dateien enthalten die hier verwendeten Arbeitsdaten.")}</p>
+              <p>{tr("Review the source, column mapping, and anything that may affect the result.", "Prüfen Sie Quelle, Spaltenzuordnung und Hinweise, die das Ergebnis beeinflussen können.")}</p>
+              <section className={`files-trust-summary ${sourceIssueCount > 0 ? "warning" : "ready"}`} aria-label={tr("Data trust summary", "Zusammenfassung des Datenstatus")}>
+                <div>
+                  <p className="eyebrow">{sourceIssueCount > 0 ? tr("Review needed", "Prüfung nötig") : tr("Ready to use", "Einsatzbereit")}</p>
+                  <strong>{sourceIssueCount > 0 ? tr(`${sourceIssueCount} data items need review`, `${sourceIssueCount} Datenhinweise prüfen`) : tr("No blocking data issues found", "Keine blockierenden Datenprobleme")}</strong>
+                </div>
+                <dl>
+                  <div><dt>{tr("Files", "Dateien")}</dt><dd>{formatReceiptNumber(sourceLogs.length, locale)}</dd></div>
+                  <div><dt>{tr("Source rows", "Quellzeilen")}</dt><dd>{formatReceiptNumber(sourceRowCount, locale)}</dd></div>
+                  <div><dt>{tr("Period", "Zeitraum")}</dt><dd>{receiptPeriod}</dd></div>
+                </dl>
+              </section>
               <ul className="process-story-source-files">
-                {sourceLogs.map((log) => (
-                  <li key={log.log_id}>
-                    <div>
-                      <strong>{log.original_filename}</strong>
-                      <span>{log.row_count?.toLocaleString() ?? tr("Unknown", "Unbekannt")} {tr("rows", "Zeilen")}</span>
+                {sourceLogs.map((log) => {
+                  const profile = sourceProfiles[log.log_id];
+                  const issues = profile?.validation_issues ?? [];
+                  const mapping = log.column_mapping;
+                  const mappingConfirmed = Boolean(story?.perspective.confirmedByUser || mapping);
+                  return (
+                  <li className="source-file-ticket" key={log.log_id}>
+                    <header>
+                      <div>
+                        <p className="eyebrow">{tr("Source file", "Quelldatei")}</p>
+                        <strong>{log.original_filename}</strong>
+                      </div>
+                      <span className={mappingConfirmed ? "status-success" : "status-warning"}>
+                        {mappingConfirmed ? tr("Columns confirmed", "Spalten bestätigt") : tr("Check columns", "Spalten prüfen")}
+                      </span>
+                    </header>
+                    <div className="source-file-metrics">
+                      <span><small>{tr("Rows", "Zeilen")}</small><strong>{log.row_count != null ? formatReceiptNumber(log.row_count, locale) : tr("Unknown", "Unbekannt")}</strong></span>
+                      <span><small>{tr("Columns", "Spalten")}</small><strong>{formatReceiptNumber(log.columns.length, locale)}</strong></span>
+                      <span><small>{tr("Data type", "Datentyp")}</small><strong>{profile ? inputTypeLabel(profile.input_diagnosis.input_type) : tr("Checking…", "Wird geprüft…")}</strong></span>
                     </div>
-                    <span className={story?.perspective.confirmedByUser || log.column_mapping ? "status-success" : "status-warning"}>
-                      {story?.perspective.confirmedByUser || log.column_mapping
-                        ? tr("Columns confirmed", "Spalten bestätigt")
-                        : tr("Check columns", "Spalten prüfen")}
-                    </span>
-                    {(sourceProfiles[log.log_id]?.validation_issues.length ?? 0) > 0 && (
+                    <details className="source-file-mapping">
+                      <summary>{tr("Column mapping", "Spaltenzuordnung")}</summary>
+                      <dl>
+                        <div><dt>{tr("Work item ID", "Vorgangs-ID")}</dt><dd>{mapping?.case_id_column ?? tr("Not confirmed", "Nicht bestätigt")}</dd></div>
+                        <div><dt>{tr("What happened", "Was passiert ist")}</dt><dd>{mapping?.activity_column ?? tr("Not confirmed", "Nicht bestätigt")}</dd></div>
+                        <div><dt>{tr("When it happened", "Zeitpunkt")}</dt><dd>{mapping?.timestamp_column ?? tr("Not confirmed", "Nicht bestätigt")}</dd></div>
+                      </dl>
+                    </details>
+                    {issues.length > 0 && (
                       <div className="source-diagnostics">
-                        {sourceProfiles[log.log_id].validation_issues.map((issue) => (
+                        {issues.map((issue) => (
                           <article className={`source-diagnostic ${issue.severity}`} key={`${issue.code}-${issue.column ?? ""}`}>
                             <strong>{issue.message}</strong>
                             <span><b>{tr("Observed", "Beobachtet")}:</b> {issue.observed || issue.message}</span>
@@ -462,11 +532,8 @@ export function ProcessStoryShell() {
                       </div>
                     )}
                   </li>
-                ))}
+                )})}
               </ul>
-              {sourceLogs.every((log) => !(sourceProfiles[log.log_id]?.validation_issues.length)) && (
-                <p className="status-success">{tr("No blocking data issues were found.", "Keine blockierenden Datenprobleme gefunden.")}</p>
-              )}
               <a className="ghost button-link" href="/?experience=workbench&screen=import">
                 {tr("Add or replace files", "Dateien hinzufügen oder ersetzen")}
               </a>
@@ -484,7 +551,7 @@ export function ProcessStoryShell() {
         </main>
       </div>
       <GuidedTour
-        autoOpen
+        autoOpen={false}
         enabled={storyState === "loaded" && !building}
         onTry={screen === "home" && story ? () => startInteractiveWalkthrough(1) : undefined}
         replayToken={tourReplay}

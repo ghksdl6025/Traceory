@@ -27,10 +27,6 @@ export function isTerminalRun(run: RunResultResponse | null): boolean {
   return run?.lifecycle_status === "completed" || run?.lifecycle_status === "failed";
 }
 
-export function runStatusLabel(run: RunResultResponse | null): string {
-  return presentRunOutcome(run).label;
-}
-
 export function snapshotRunOutcome(run: RunResultResponse): RunOutcomeSnapshot {
   return {
     lifecycle_status: run.lifecycle_status,

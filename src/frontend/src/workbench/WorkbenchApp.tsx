@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ChevronDown, CircleHelp, Clock3, Plus, Settings as SettingsIcon } from "lucide-react";
+import { ChevronDown, CircleHelp, Clock3, Home, Plus, Route, Settings as SettingsIcon } from "lucide-react";
 import { getHealth, type HealthResponse } from "../api/health";
 import { getLogProcessStory, getProcessStory } from "../api/journeys";
 import {
@@ -89,6 +89,18 @@ export function WorkbenchApp() {
   const { screen, setScreen, imported, phase, activeLog, activeRun, approval, approvalStatus } = useWorkbench();
   const [locale, setLocale] = useState<AppLocale>(getAppLocale);
   const screenLabel = screenName(screen);
+  const headerTitle = screen === "logs"
+    ? tr("Recent analyses", "Letzte Analysen")
+    : screen === "settings"
+      ? tr("Settings", "Einstellungen")
+      : activeLog?.original_filename ?? tr("New analysis", "Neue Analyse");
+  const headerDescription = screen === "logs"
+    ? tr("Open recent work and continue where you stopped", "Letzte Arbeit öffnen und dort weitermachen")
+    : screen === "settings"
+      ? tr("Choose language, optional AI, data, and updates", "Sprache, optionale KI, Daten und Updates auswählen")
+    : activeLog
+      ? tr("Your work file and its evidence", "Ihre Arbeitsdatei und ihre Nachweise")
+      : tr("Add a CSV or XLSX work file to begin", "Fügen Sie zum Start eine CSV- oder XLSX-Arbeitsdatei hinzu");
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [healthError, setHealthError] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
@@ -282,8 +294,12 @@ export function WorkbenchApp() {
 
   return (
     <div className="workbench-shell">
+      <a className="skip-link" href="#workbench-main">{tr("Skip to main content", "Zum Hauptinhalt springen")}</a>
       <aside className="nav-rail">
-        <img className="brand-mark" src="/traceory-icon.png" alt="Traceory" title="Traceory" />
+        <div className="brand-lockup">
+          <img className="brand-mark" src="/traceory-icon.png" alt="" />
+          <span>Traceory</span>
+        </div>
         {legacyNavigation ? (
           <>
             <button className={screen === "import" ? "nav-item active" : "nav-item"} onClick={() => setScreen("import")} type="button">{screenName("import")}</button>
@@ -302,8 +318,8 @@ export function WorkbenchApp() {
           </>
         ) : (
           <>
-            {storyHref("home") ? <a className="nav-item button-link" href={storyHref("home")!}>{tr("Home", "Start")}</a> : <button className={screen === "import" ? "nav-item active" : "nav-item"} onClick={() => setScreen("import")} type="button">{tr("Home", "Start")}</button>}
-            {processHref ? <a className="nav-item button-link" href={processHref}>{tr("Process", "Prozess")}</a> : <button className="nav-item" disabled type="button">{tr("Process", "Prozess")}</button>}
+            {storyHref("home") ? <a className="nav-item button-link" href={storyHref("home")!}><Home aria-hidden="true" size={19} /><span>{tr("Home", "Start")}</span></a> : <button className={screen === "import" ? "nav-item active" : "nav-item"} onClick={() => setScreen("import")} type="button"><Home aria-hidden="true" size={19} /><span>{tr("Home", "Start")}</span></button>}
+            {processHref ? <a className="nav-item button-link" href={processHref}><Route aria-hidden="true" size={19} /><span>{tr("Process", "Prozess")}</span></a> : <button className="nav-item" disabled type="button"><Route aria-hidden="true" size={19} /><span>{tr("Process", "Prozess")}</span></button>}
           </>
         )}
         <MoreNavigation
@@ -326,10 +342,10 @@ export function WorkbenchApp() {
       <div className="workbench-main">
         <header className="workbench-header">
           <div>
-            <p className="eyebrow">{screenLabel}</p>
-            <h1>Traceory</h1>
+            {!(["logs", "settings"] as ScreenId[]).includes(screen) && <p className="eyebrow">{screenLabel}</p>}
+            <h1>{headerTitle}</h1>
             <p className="header-file-row">
-              <span>{activeLog?.original_filename ?? tr("Upload a CSV or XLSX event log to begin", "Laden Sie zum Start ein CSV- oder XLSX-Event-Log hoch")}</span>
+              <span>{headerDescription}</span>
             </p>
           </div>
           <div className="status-row">
@@ -345,9 +361,9 @@ export function WorkbenchApp() {
               <span className={`pill approval-${approvalPresentation.tone}`}>{approvalPresentation.statusLabel}</span>
             )}
             {activeLog && screen !== "import" && (
-              <a className="button-link header-new-action" href="/?experience=workbench&screen=import" title={tr("Import a new log", "Neues Log importieren")}><Plus aria-hidden="true" size={17} /><span>{tr("New analysis", "Neue Analyse")}</span></a>
+              <a className="button-link header-new-action" href="/?experience=workbench&screen=import" title={tr("Start a new analysis", "Neue Analyse starten")}><Plus aria-hidden="true" size={17} /><span>{tr("New analysis", "Neue Analyse")}</span></a>
             )}
-            <button className="ghost header-utility-action" onClick={() => setScreen("logs")} type="button"><Clock3 aria-hidden="true" size={17} /><span className="header-action-label">{tr("History", "Verlauf")}</span></button>
+            <button aria-current={screen === "logs" ? "page" : undefined} aria-label={tr("History", "Verlauf")} className={`ghost header-utility-action${screen === "logs" ? " active" : ""}`} onClick={() => setScreen("logs")} title={tr("History", "Verlauf")} type="button"><Clock3 aria-hidden="true" size={17} /><span className="header-action-label">{tr("History", "Verlauf")}</span></button>
             <span aria-hidden="true" className="header-actions-divider" />
             <details className={`header-status-menu ${headerStatusTone}`}>
               <summary aria-label={tr(`Status: ${headerStatusLabel}`, `Status: ${headerStatusLabel}`)}><i /><span>{headerStatusLabel}</span><ChevronDown aria-hidden="true" size={15} /></summary>
@@ -358,12 +374,12 @@ export function WorkbenchApp() {
             </details>
             <HeaderLanguageMenu locale={locale} onChange={changeLocale} />
             <button aria-label={tr("Guide to this page", "Anleitung zu dieser Seite")} className="ghost icon-button header-guide-action" onClick={() => setTourReplay((value) => value + 1)} title={tr("Guide to this page", "Anleitung zu dieser Seite")} type="button"><CircleHelp aria-hidden="true" size={18} /></button>
-            <button aria-label={tr("Settings", "Einstellungen")} className="ghost icon-button header-guide-action" onClick={() => setScreen("settings")} title={tr("Settings", "Einstellungen")} type="button"><SettingsIcon aria-hidden="true" size={18} /></button>
+            <button aria-current={screen === "settings" ? "page" : undefined} aria-label={tr("Settings", "Einstellungen")} className={`ghost icon-button header-guide-action${screen === "settings" ? " active" : ""}`} onClick={() => setScreen("settings")} title={tr("Settings", "Einstellungen")} type="button"><SettingsIcon aria-hidden="true" size={18} /></button>
           </div>
         </header>
 
-        <main className={`workbench-content${screen === "import" ? " import-content" : ""}${screen === "cases" && storyContext?.status === "valid" && storyContext.findingId ? " cohort-content" : ""}`}>
-          {storyContext && (
+        <main className={`workbench-content${screen === "import" ? " import-content" : ""}${screen === "cases" && storyContext?.status === "valid" && storyContext.findingId ? " cohort-content" : ""}`} id="workbench-main" tabIndex={-1}>
+          {storyContext && !(["import", "logs", "settings"] as ScreenId[]).includes(screen) && (
             <section className={`story-context-bar ${storyContext.status}`} aria-live="polite">
               <a href={storyContext.backHref}>{tr("← Back to Process", "← Zurück zum Prozess")}</a>
               {storyContext.status === "loading" ? (
@@ -384,7 +400,7 @@ export function WorkbenchApp() {
                       <span><b>{tr("Question", "Fragestellung")}:</b> {storyContext.findingTitle}</span>
                       <span><b>{tr("Metric", "Kennzahl")}:</b> {storyContext.metricDefinition}</span>
                       <span><b>{tr("Population", "Grundgesamtheit")}:</b> {storyContext.affectedCount?.toLocaleString()} / {storyContext.populationCount?.toLocaleString()} {tr("work items", "Vorgänge")}</span>
-                      <span><b>{tr("View mode", "Ansichtsmodus")}:</b> {screen === "cases" ? tr("Exact affected cohort filter", "Exakter Filter der betroffenen Gruppe") : tr("Highlight only — population is not filtered", "Nur Hervorhebung — Grundgesamtheit ist nicht gefiltert")}</span>
+                      <span><b>{tr("View mode", "Ansichtsmodus")}:</b> {screen === "cases" ? tr("Affected items only", "Nur betroffene Vorgänge") : tr("Highlight only — all items remain visible", "Nur Hervorhebung — alle Vorgänge bleiben sichtbar")}</span>
                       <span><b>{tr("Threshold source", "Schwellenquelle")}:</b> {storyContext.thresholdSource}</span>
                       <span><b>{tr("Algorithm", "Algorithmus")}:</b> {storyContext.algorithmVersion}</span>
                       {storyContext.exclusions?.map((limitation) => <span key={limitation}><b>{tr("Limitation", "Einschränkung")}:</b> {limitation}</span>)}
@@ -404,7 +420,9 @@ export function WorkbenchApp() {
           {screen === "artifacts" && <ArtifactsScreen />}
           {screen === "settings" && (
             <SettingsScreen
+              locale={locale}
               onCheckUpdate={refreshUpdate}
+              onLocaleChange={changeLocale}
               onOpenUpdate={() => setShowUpdate(true)}
               onSaved={refreshHealth}
               onStartOnboarding={() => setShowOnboarding(true)}
@@ -420,7 +438,7 @@ export function WorkbenchApp() {
         />
       )}
       <GuidedTour
-        autoOpen
+        autoOpen={false}
         enabled={!showOnboarding && !showUpdate}
         onTry={screen === "import" ? () => startInteractiveWalkthrough(0) : undefined}
         replayToken={tourReplay}

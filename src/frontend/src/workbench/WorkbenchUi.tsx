@@ -1,21 +1,10 @@
 import {
-  BaseEdge,
-  EdgeLabelRenderer,
-  getSmoothStepPath,
-  Handle,
-  Position,
-  type EdgeProps,
-  type NodeProps,
-} from "@xyflow/react";
-import "@xyflow/react/dist/style.css";
-import {
   ArrowUp,
   ChevronDown,
   Globe2,
   LoaderCircle,
 } from "lucide-react";
 import { useEffect, useRef, useState, type FocusEvent, type MouseEvent, type ReactNode } from "react";
-import { type WorkbenchFlowNode, type WorkbenchMapEdgeData } from "../adapters/processMapAdapter";
 import { formatSeconds } from "../adapters/profileAdapter";
 import { compareVariants } from "../api/variants";
 import { localeTag, tr, type AppLocale } from "../locale";
@@ -56,15 +45,6 @@ export function HeaderLanguageMenu({ locale, onChange }: { locale: AppLocale; on
     </details>
   );
 }
-
-export const nodeTypes = {
-  processActivity: ProcessActivityNode,
-  processTerminal: ProcessTerminalNode,
-};
-
-export const edgeTypes = {
-  processEdge: ProcessEdge,
-};
 
 export function PageIntro({ title, description }: { title: string; description: string }) {
   return (
@@ -130,19 +110,6 @@ export function MoreNavigation({
 
 export function Step({ label, done }: { label: string; done: boolean }) {
   return <span className={done ? "step done" : "step"}>{label}</span>;
-}
-
-export function Timeline({ rows }: { rows: string[][] }) {
-  return (
-    <ol className="timeline">
-      {rows.map(([index, activity, timestamp]) => (
-        <li key={`${index}-${activity}-${timestamp}`}>
-          <strong>{activity}</strong>
-          <span>{timestamp}</span>
-        </li>
-      ))}
-    </ol>
-  );
 }
 
 export function CaseFilterGroups({
@@ -234,12 +201,12 @@ export function AgentQuestionBox() {
             submit();
           }
         }}
-        placeholder={tr("Ask about bottlenecks, rework, cases, policy, or improvement opportunities...", "Fragen Sie nach Engpässen, Nacharbeit, Fällen, Richtlinien oder Verbesserungsmöglichkeiten...")}
+        placeholder={tr("Ask about delays, repeated work, items, rules, or improvement opportunities...", "Fragen Sie nach Verzögerungen, wiederholter Arbeit, Vorgängen, Regeln oder Verbesserungsmöglichkeiten...")}
         rows={1}
         value={text}
       />
       <div className="composer-footer">
-        <span>{activeLog ? tr("Uses this log, active filters, and connected process documents", "Verwendet dieses Log, aktive Filter und verknüpfte Prozessdokumente") : tr("Select an event log to begin", "Wählen Sie zum Start ein Event Log")}</span>
+        <span>{activeLog ? tr("Uses this work file, active filters, and connected process documents", "Verwendet diese Arbeitsdatei, aktive Filter und verknüpfte Prozessdokumente") : tr("Choose a work file to begin", "Wählen Sie zum Start eine Arbeitsdatei")}</span>
         <button aria-label={tr("Send question", "Frage senden")} className="send-button" disabled={!activeLog || running || !text.trim()} title={tr("Send question", "Frage senden")} type="submit">
           {running ? <LoaderCircle className="spin" size={19} /> : <ArrowUp size={19} />}
         </button>
@@ -304,129 +271,6 @@ export function MapLoadingOverlay({ label }: { label: string }) {
   );
 }
 
-export function ProcessActivityNode({ data }: NodeProps<WorkbenchFlowNode>) {
-  return (
-    <div
-      aria-label={data.onSelect ? tr(`Review ${data.label}`, `${data.label} prüfen`) : undefined}
-      className={`process-node${data.isHighlighted ? " is-highlighted" : ""}${data.isDimmed ? " is-dimmed" : ""}`}
-      onClick={data.onSelect}
-      onKeyDown={(event) => {
-        if (!data.onSelect || (event.key !== "Enter" && event.key !== " ")) return;
-        event.preventDefault();
-        data.onSelect();
-      }}
-      role={data.onSelect ? "button" : undefined}
-      tabIndex={data.onSelect ? 0 : undefined}
-    >
-      <Handle type="target" position={Position.Top} isConnectable={false} />
-      <strong>{data.label}</strong>
-      <div aria-hidden="true" className="process-tooltip">
-        <strong>{tr("Activity Info", "Aktivitätsdetails")}</strong>
-        <strong>{data.label}</strong>
-        <span><b>{tr("Events", "Ereignisse")}</b>{data.count.toLocaleString(localeTag())}</span>
-        <span><b>{tr("Cases", "Fälle")}</b>{data.caseCount.toLocaleString(localeTag())}</span>
-        {data.isStart && <em>{tr("Start activity", "Startaktivität")}</em>}
-        {data.isEnd && <em>{tr("End activity", "Endaktivität")}</em>}
-      </div>
-      <Handle type="source" position={Position.Bottom} isConnectable={false} />
-    </div>
-  );
-}
-
-export function ProcessTerminalNode({ data }: NodeProps<WorkbenchFlowNode>) {
-  return (
-    <div className={`${data.kind === "start" ? "terminal-node start" : "terminal-node end"}${data.isDimmed ? " is-dimmed" : ""}`}>
-      {data.kind === "end" && <Handle type="target" position={Position.Top} isConnectable={false} />}
-      <span>{data.label}</span>
-      {data.kind === "start" && <Handle type="source" position={Position.Bottom} isConnectable={false} />}
-    </div>
-  );
-}
-
-export function ProcessEdge({
-  id,
-  sourceX,
-  sourceY,
-  targetX,
-  targetY,
-  sourcePosition,
-  targetPosition,
-  style,
-  markerEnd,
-  label,
-  data,
-}: EdgeProps) {
-  const [hovered, setHovered] = useState(false);
-  const edgeData = data as WorkbenchMapEdgeData | undefined;
-  const [edgePath, labelX, labelY] = edgeData?.routePoints?.length
-    ? routedEdgePath(sourceX, sourceY, targetX, targetY, edgeData.routePoints)
-    : getSmoothStepPath({
-      sourceX,
-      sourceY,
-      sourcePosition,
-      targetX,
-      targetY,
-      targetPosition,
-      borderRadius: 12,
-    });
-  const labelText = typeof label === "string" || typeof label === "number" ? String(label) : "";
-
-  return (
-    <>
-      <g
-        className={`process-edge${hovered ? " is-hovered" : ""}${edgeData?.isHighlighted ? " is-highlighted" : ""}`}
-        onMouseEnter={() => setHovered(true)}
-        onMouseLeave={() => setHovered(false)}
-      >
-        <BaseEdge
-          id={id}
-          markerEnd={markerEnd}
-          path={edgePath}
-          style={{
-            ...style,
-            strokeWidth: hovered ? Math.max(Number(style?.strokeWidth ?? 2), 5) : style?.strokeWidth,
-          }}
-        />
-        <path className="process-edge-hit" d={edgePath} />
-      </g>
-      <EdgeLabelRenderer>
-        <div
-          className={`process-edge-label${hovered ? " is-hovered" : ""}${edgeData?.isHighlighted ? " is-highlighted" : ""}${edgeData?.isDimmed ? " is-dimmed" : ""}`}
-          style={{ transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)` }}
-          onMouseEnter={() => setHovered(true)}
-          onMouseLeave={() => setHovered(false)}
-        >
-          {labelText}
-          {edgeData && (
-            <div aria-hidden="true" className="process-edge-tooltip">
-              <strong>{tr("Transition", "Übergang")}</strong>
-              <span><b>{tr("From", "Von")}</b>{edgeData.sourceLabel}</span>
-              <span><b>{tr("To", "Nach")}</b>{edgeData.targetLabel}</span>
-              <span><b>{tr("Events", "Ereignisse")}</b>{edgeData.count.toLocaleString(localeTag())}</span>
-              <span><b>{tr("Cases", "Fälle")}</b>{edgeData.caseCount.toLocaleString(localeTag())}</span>
-              <span><b>{tr("Avg waiting", "Ø Wartezeit")}</b>{edgeData.avgWaitingLabel}</span>
-              <span><b>{tr("Median waiting", "Median-Wartezeit")}</b>{edgeData.medianWaitingLabel}</span>
-            </div>
-          )}
-        </div>
-      </EdgeLabelRenderer>
-    </>
-  );
-}
-
-function routedEdgePath(
-  sourceX: number,
-  sourceY: number,
-  targetX: number,
-  targetY: number,
-  routePoints: Array<{ x: number; y: number }>,
-): [string, number, number] {
-  const points = [{ x: sourceX, y: sourceY }, ...routePoints, { x: targetX, y: targetY }]
-    .filter((point, index, all) => index === 0 || Math.hypot(point.x - all[index - 1].x, point.y - all[index - 1].y) > 1);
-  const label = points[Math.floor(points.length / 2)];
-  return [points.map((point, index) => `${index ? "L" : "M"}${point.x},${point.y}`).join(" "), label.x, label.y];
-}
-
 export const emptyMapping: LogColumnMapping = {
   case_id_column: null,
   activity_column: null,
@@ -467,7 +311,7 @@ export function PreviewTable({ columns, rows }: { columns: string[]; rows: Array
   return (
     <section className="panel table-panel preview-panel">
       <div className="table-heading">
-        <h3>{tr("Log preview", "Log-Vorschau")}</h3>
+        <h3>{tr("File preview", "Dateivorschau")}</h3>
         <span className="muted">First {rows.length} rows</span>
       </div>
       <div className="preview-table-wrap">
@@ -606,7 +450,7 @@ export function VariantComparisonPanel({
 
   return (
     <div className="variant-comparison">
-      <p className="muted">Select two common paths. The comparison uses complete cases from the uploaded log.</p>
+      <p className="muted">Select two common paths. The comparison uses complete items from the work file.</p>
       <div className="variant-compare-selectors">
         <label>Variant A<select value={left} onChange={(event) => setLeft(event.target.value)}>{options.map((item) => { const value = item.activity_sequence.join(" -> "); return <option key={item.variant_id} value={value}>{shortVariant(value)} ({item.case_count})</option>; })}</select></label>
         <label>Variant B<select value={right} onChange={(event) => setRight(event.target.value)}>{options.map((item) => { const value = item.activity_sequence.join(" -> "); return <option key={item.variant_id} value={value}>{shortVariant(value)} ({item.case_count})</option>; })}</select></label>
@@ -696,6 +540,10 @@ export function formatShortDateTime(value: string): string {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString(localeTag());
 }
 
+export function formatInteger(value: number): string {
+  return value.toLocaleString(localeTag());
+}
+
 export function fourWordContext(log: LogUploadResponse): string {
   const summary = log.process_context?.summary?.replace(/^agent estimate:\s*/i, "").trim();
   if (!summary || !hasUsefulContext(log)) return tr("Context not inferred", "Kontext nicht erkannt");
@@ -708,15 +556,6 @@ export function hasUsefulContext(log: LogUploadResponse): boolean {
     && !summary.startsWith("this appears to be")
     && !summary.startsWith("process context has not")
     && summary !== "context not inferred";
-}
-
-export function JsonDetails({ title, value }: { title: string; value: unknown }) {
-  return (
-    <details className="json-details">
-      <summary>{title}</summary>
-      <pre>{JSON.stringify(value, null, 2)}</pre>
-    </details>
-  );
 }
 
 export function ErrorMessage({ message, onRetry }: { message: string; onRetry?: () => void | Promise<void> }) {
@@ -736,7 +575,7 @@ export function readUiError(error: unknown): string {
 
 export function inputTypeLabel(inputType: LogInputDiagnosis["input_type"]): string {
   const labels: Record<LogInputDiagnosis["input_type"], [string, string]> = {
-    event_log: ["Event log detected", "Event Log erkannt"],
+    event_log: ["Work activity data", "Arbeitsablaufdaten"],
     milestone_table: ["Milestone table detected", "Meilensteintabelle erkannt"],
     snapshot_table: ["Current-state table detected", "Aktueller Status erkannt"],
     unknown: ["Structure needs review", "Struktur muss geprüft werden"],

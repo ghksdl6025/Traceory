@@ -11,6 +11,7 @@ const panel = source("features/tool-proposal/ToolProposalPanel.tsx");
 const provider = source("workbench/WorkbenchProvider.tsx");
 const agent = source("workbench/WorkbenchAgent.tsx");
 const processStory = source("features/process-story/ProcessStoryView.tsx");
+const storyConversation = source("features/process-story/StoryConversation.tsx");
 
 assert(types.includes("export type ToolProposalStatus"));
 assert(types.includes("status: ToolProposalStatus"));
@@ -53,15 +54,15 @@ assert(!provider.includes("setToolProposal"));
 assert(agent.includes("<ToolProposalPanel"));
 assert(!agent.includes('submitToolProposalDecision("approve")'));
 assert(processStory.includes("useToolProposalResource(selectedToolProposalId)"));
-assert(processStory.includes("<ToolProposalPanel"));
-assert(processStory.includes("toolProposalId?: string"));
-assert(processStory.includes("toolProposalResource.reload"));
+assert(storyConversation.includes("<ToolProposalPanel"));
+assert(storyConversation.includes("toolProposalId?: string"));
+assert(storyConversation.includes("toolProposalResource.reload"));
 assert(!processStory.includes("getToolProposal"));
 assert(!processStory.includes("decideToolProposal"));
 assert(!processStory.includes("ToolProposalResponse"));
 assert(!/toolProposal[^\n]*submitRuntimeQuery|submitRuntimeQuery[^\n]*toolProposal/.test(processStory));
 for (const forbidden of ["approved_pending_implementation", "Approve proposal", "Generate tool", "Implement now"]) {
-  assert(!processStory.includes(forbidden), `Forbidden Process Story copy: ${forbidden}`);
+  assert(!`${processStory}\n${storyConversation}`.includes(forbidden), `Forbidden Process Story copy: ${forbidden}`);
 }
 
 const srcRoot = fileURLToPath(new URL("../src", import.meta.url));

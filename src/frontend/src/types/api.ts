@@ -1,9 +1,3 @@
-export type ApiErrorDetail = {
-  error_code?: string;
-  message?: string;
-  details?: Record<string, unknown>;
-};
-
 export type LogUploadResponse = {
   log_id: string;
   original_filename: string;

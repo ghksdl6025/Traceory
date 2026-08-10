@@ -9,6 +9,7 @@ import { adaptProfile, formatSeconds } from "../adapters/profileAdapter";
 import { getCaseFilterOptions } from "../api/cases";
 import { getSourceRow } from "../api/logs";
 import { localeTag, tr } from "../locale";
+import { edgeTypes, nodeTypes } from "../features/process-map/ProcessMapGraph";
 import type {
   CaseFilterContext,
   CaseFilterMetadataResponse,
@@ -20,7 +21,6 @@ import type { StoryDestinationContext } from "./workbenchTypes";
 import {
   CaseFilterGroups,
   Collapsible,
-  edgeTypes,
   ErrorMessage,
   formatShortDateTime,
   LoadingMetric,
@@ -28,7 +28,6 @@ import {
   MapLoadingOverlay,
   Metric,
   MetricToggle,
-  nodeTypes,
   OverviewTabs,
   PageIntro,
   Table,
@@ -89,7 +88,7 @@ export function MapScreen({ storyContext }: { storyContext?: StoryDestinationCon
             <div className="process-context-heading">
               <div>
                 <p className="eyebrow">{tr("PROCESS SUMMARY", "PROZESSÜBERSICHT")}</p>
-                <h3>{tr("What this log shows", "Was dieses Log zeigt")}</h3>
+                <h3>{tr("What this work file shows", "Was diese Arbeitsdatei zeigt")}</h3>
               </div>
               <div className="button-row">
                 <button
@@ -127,7 +126,7 @@ export function MapScreen({ storyContext }: { storyContext?: StoryDestinationCon
                 </div>
               </>
             ) : loadingContext ? (
-              <LoadingPanel title={tr("Asking AI...", "KI wird gefragt...")} text={tr("Inspecting activity names and log metadata.", "Aktivitätsnamen und Log-Metadaten werden geprüft.")} />
+              <LoadingPanel title={tr("Asking AI...", "KI wird gefragt...")} text={tr("Checking step names and file details.", "Schrittnamen und Dateidetails werden geprüft.")} />
             ) : (
               <p className="process-context-summary">
                 {activeLog.process_context?.summary
@@ -136,12 +135,12 @@ export function MapScreen({ storyContext }: { storyContext?: StoryDestinationCon
                         `We found ${uiProfile.activityCount} activities across ${uiProfile.caseCount} cases. AI can add a plain-language process description.`,
                         `Wir haben ${uiProfile.activityCount} Aktivitäten in ${uiProfile.caseCount} Fällen gefunden. Die KI kann eine verständliche Prozessbeschreibung ergänzen.`,
                       )
-                    : tr("The process summary will appear after the log is ready.", "Die Prozessübersicht erscheint, sobald das Log bereit ist."))}
+                    : tr("The process summary will appear after the work file is ready.", "Die Prozessübersicht erscheint, sobald die Arbeitsdatei bereit ist."))}
               </p>
             )}
             {uiProfile && (
               <div className="process-summary-facts">
-                <div><span>{tr("Cases analyzed", "Analysierte Fälle")}</span><strong>{uiProfile.caseCount}</strong></div>
+                <div><span>{tr("Items analyzed", "Analysierte Vorgänge")}</span><strong>{uiProfile.caseCount}</strong></div>
                 <div><span>{tr("Events checked", "Geprüfte Ereignisse")}</span><strong>{uiProfile.eventCount}</strong></div>
                 <div>
                   <span>{tr("Longest average wait", "Längste durchschnittliche Wartezeit")}</span>
@@ -233,7 +232,7 @@ export function MapScreen({ storyContext }: { storyContext?: StoryDestinationCon
       </section>
       <aside className="right-panel inspector-panel">
         <h2>{tr("Inspector", "Details")}</h2>
-        {loadingProfile ? <LoadingMetric label={tr("Cases", "Fälle")} /> : <Metric label={tr("Cases", "Fälle")} value={uiProfile?.caseCount ?? tr("Not available", "Nicht verfügbar")} />}
+        {loadingProfile ? <LoadingMetric label={tr("Items", "Vorgänge")} /> : <Metric label={tr("Items", "Vorgänge")} value={uiProfile?.caseCount ?? tr("Not available", "Nicht verfügbar")} />}
         {loadingProfile ? <LoadingMetric label={tr("Events", "Events")} /> : <Metric label={tr("Events", "Events")} value={uiProfile?.eventCount ?? tr("Not available", "Nicht verfügbar")} />}
         {loadingProfile ? <LoadingMetric label={tr("Activities", "Aktivitäten")} /> : <Metric label={tr("Activities", "Aktivitäten")} value={uiProfile?.activityCount ?? tr("Not available", "Nicht verfügbar")} />}
         {loadingMap ? <LoadingMetric label={tr("Edges", "Kanten")} /> : <Metric label={tr("Edges", "Kanten")} value={String(processMap?.summary.edge_count ?? 0)} />}
@@ -258,7 +257,7 @@ export function StatisticsScreen() {
 
   if (profileStatus === "loading") return <section className="panel">{tr("Loading statistics...", "Kennzahlen werden geladen...")}</section>;
   if (profileError) return <ErrorMessage message={profileError} onRetry={retryProfile} />;
-  if (!uiProfile) return <section className="panel">{tr("Upload an event log to view statistics.", "Laden Sie ein Event Log hoch, um Kennzahlen anzuzeigen.")}</section>;
+  if (!uiProfile) return <section className="panel">{tr("Add a work file to view statistics.", "Fügen Sie eine Arbeitsdatei hinzu, um Kennzahlen anzuzeigen.")}</section>;
 
   return (
     <div className="screen-grid">
@@ -267,7 +266,7 @@ export function StatisticsScreen() {
         <OverviewTabs active="statistics" onChange={setScreen} />
       </div>
       <section className="panel kpi-grid">
-        <Metric className="primary-kpi" label={tr("Cases", "Fälle")} value={uiProfile.caseCount} />
+        <Metric className="primary-kpi" label={tr("Items", "Vorgänge")} value={uiProfile.caseCount} />
         <Metric className="primary-kpi" label="Events" value={uiProfile.eventCount} />
         <Metric className="primary-kpi" label={tr("Activities", "Aktivitäten")} value={uiProfile.activityCount} />
         <Metric className="primary-kpi time-range-kpi" label={tr("Time range", "Zeitraum")} value={uiProfile.timeRange} />
@@ -277,7 +276,7 @@ export function StatisticsScreen() {
       {calculatedKpis.length > 0 && (
         <section className="panel domain-kpi-panel">
           <h3>{"\u2605"} {tr("Agent-suggested domain KPIs", "Vom Agenten vorgeschlagene Domänen-KPIs")}</h3>
-          <p className="muted">{tr("Calculated when the current event log has enough matching evidence. Hover a card to see the calculation reference.", "Werden berechnet, wenn das Event Log genügend passende Evidenz enthält. Bewegen Sie den Mauszeiger über eine Karte, um die Berechnungsgrundlage zu sehen.")}</p>
+          <p className="muted">{tr("Calculated when the current work file has enough matching evidence. Hover a card to see the calculation reference.", "Wird berechnet, wenn die aktuelle Arbeitsdatei genügend passende Nachweise enthält. Bewegen Sie den Mauszeiger über eine Karte, um die Berechnungsgrundlage zu sehen.")}</p>
           <div className="domain-kpi-grid">
             {calculatedKpis.map((kpi) => (
               <article className="domain-kpi-card" key={kpi.label}>
@@ -302,7 +301,7 @@ export function StatisticsScreen() {
         ) : variants ? (
           <VariantTable variants={variants} limit={5} />
         ) : (
-          <Table title="" columns={[tr("Sequence", "Sequenz"), tr("Cases", "Fälle")]} rows={uiProfile.topVariants.slice(0, 5)} />
+          <Table title="" columns={[tr("Sequence", "Sequenz"), tr("Items", "Vorgänge")]} rows={uiProfile.topVariants.slice(0, 5)} />
         )}
       </Collapsible>
       <Collapsible title={tr("Compare variants", "Varianten vergleichen")}>
@@ -526,9 +525,9 @@ export function CasesScreen({ storyContext }: { storyContext?: StoryDestinationC
   return (
     <div className="cases-layout">
       <section className="panel table-panel">
-        <PageIntro title={tr("Cases", "Fälle")} description={tr("Filter case groups and inspect the filtered process map.", "Filtern Sie Fallgruppen und untersuchen Sie die gefilterte Prozesskarte.")} />
+        <PageIntro title={tr("Items", "Vorgänge")} description={tr("Filter item groups and inspect the filtered process map.", "Filtern Sie Vorgangsgruppen und prüfen Sie die gefilterte Prozesskarte.")} />
         <div className="case-filter-card">
-          <h3>{tr("Filter cases", "Fälle filtern")}</h3>
+          <h3>{tr("Filter items", "Vorgänge filtern")}</h3>
           <CaseFilterGroups
             filters={cases?.available_filters ?? []}
             selected={selectedCaseFilterKey}
@@ -540,24 +539,24 @@ export function CasesScreen({ storyContext }: { storyContext?: StoryDestinationC
             onApply={applyCaseFilterContext}
           />
         </div>
-        {casesStatus === "loading" && <p className="muted">{tr("Loading cases...", "Fälle werden geladen...")}</p>}
+        {casesStatus === "loading" && <p className="muted">{tr("Loading items...", "Vorgänge werden geladen...")}</p>}
         {casesError && <ErrorMessage message={casesError} />}
         <section className="case-filter-summary">
-          <h3>{selectedFilter?.label ?? (selectedCaseFilterKey === "custom" ? tr("Custom filter", "Benutzerdefinierter Filter") : tr("All cases", "Alle Fälle"))}</h3>
+          <h3>{selectedFilter?.label ?? (selectedCaseFilterKey === "custom" ? tr("Custom filter", "Benutzerdefinierter Filter") : tr("All items", "Alle Vorgänge"))}</h3>
           <strong>{(cases?.filtered_cases ?? 0).toLocaleString()}</strong>
-          <p className="muted">{tr("matching cases from", "passende Fälle von")} {(cases?.total_cases ?? 0).toLocaleString(localeTag())} {tr("total cases", "Fällen insgesamt")}</p>
+          <p className="muted">{tr("matching items from", "passende Vorgänge von")} {(cases?.total_cases ?? 0).toLocaleString(localeTag())} {tr("total items", "Vorgängen insgesamt")}</p>
           {selectedFilter && <p>{selectedFilter.description}</p>}
           <ActiveFilterSummary context={caseFilterContext} />
           {casesStatus === "loaded" && cases?.filtered_cases === 0 && (
-            <p className="empty-guidance">{tr("No cases match these filters. Widen the date or duration range, or clear one condition.", "Keine Fälle entsprechen diesen Filtern. Erweitern Sie den Datums- oder Dauerbereich oder entfernen Sie eine Bedingung.")}</p>
+            <p className="empty-guidance">{tr("No items match these filters. Widen the date or duration range, or clear one condition.", "Keine Vorgänge entsprechen diesen Filtern. Erweitern Sie den Datums- oder Dauerbereich oder entfernen Sie eine Bedingung.")}</p>
           )}
         </section>
       </section>
       <section className="panel case-detail">
         <div className="page-toolbar">
           <div>
-            <h3>{selectedFilter?.label ?? (selectedCaseFilterKey === "custom" ? tr("Custom filter", "Benutzerdefinierter Filter") : tr("All cases", "Alle Fälle"))} {tr("process map", "Prozesskarte")}</h3>
-            <p className="muted">{tr("This map reflects the selected case filter.", "Diese Karte berücksichtigt den ausgewählten Fallfilter.")}</p>
+            <h3>{selectedFilter?.label ?? (selectedCaseFilterKey === "custom" ? tr("Custom filter", "Benutzerdefinierter Filter") : tr("All items", "Alle Vorgänge"))} {tr("process map", "Prozesskarte")}</h3>
+            <p className="muted">{tr("This map reflects the selected item filter.", "Diese Karte berücksichtigt den ausgewählten Vorgangsfilter.")}</p>
           </div>
           <div className="segmented">
             <MetricToggle metric="frequency" active={processMapMetric} onSelect={setProcessMapMetric} />
@@ -673,7 +672,7 @@ function CaseFilterForm({
   return (
     <details className="advanced-case-filters">
       <summary>{tr("More filters", "Weitere Filter")}</summary>
-      <p className="filter-help">{tr("Choices and limits come from this event log.", "Auswahl und Grenzen stammen aus diesem Event Log.")}</p>
+      <p className="filter-help">{tr("Choices and limits come from this work file.", "Auswahl und Grenzen stammen aus dieser Arbeitsdatei.")}</p>
       {metadataError && <ErrorMessage message={metadataError} />}
       <div className="case-filter-fields">
         <label>{tr("From", "Von")}<input max={timeMax} min={timeMin} type="datetime-local" value={draft.startTime} onChange={(event) => setDraft({ ...draft, startTime: event.target.value })} /></label>
@@ -686,7 +685,7 @@ function CaseFilterForm({
         <label>{tr("Attribute value", "Attributwert")}<select disabled={!draft.attributeColumn} value={draft.attributeValue} onChange={(event) => setDraft({ ...draft, attributeValue: event.target.value })}><option value="">{tr("Choose a value", "Wert auswählen")}</option>{metadata?.attribute_values.map((item) => <option key={item.value} value={item.value}>{item.value} ({item.case_count})</option>)}</select></label>
       </div>
       <div className="filter-presets">
-        <button onClick={() => setDraft({ ...draft, startTime: timeMin, endTime: timeMax })} type="button">{tr("Entire log", "Gesamtes Log")}</button>
+        <button onClick={() => setDraft({ ...draft, startTime: timeMin, endTime: timeMax })} type="button">{tr("All records", "Alle Einträge")}</button>
         {metadata?.duration_p50_seconds != null && <button onClick={() => setDraft({ ...draft, minHours: secondsToHours(metadata.duration_p50_seconds) })} type="button">{tr("At least median", "Mindestens Median")}</button>}
         {metadata?.duration_p80_seconds != null && <button onClick={() => setDraft({ ...draft, minHours: secondsToHours(metadata.duration_p80_seconds) })} type="button">{tr("Slowest 20%", "Langsamste 20 %")}</button>}
         {metadata?.duration_p95_seconds != null && <button onClick={() => setDraft({ ...draft, minHours: secondsToHours(metadata.duration_p95_seconds) })} type="button">{tr("Slowest 5%", "Langsamste 5 %")}</button>}

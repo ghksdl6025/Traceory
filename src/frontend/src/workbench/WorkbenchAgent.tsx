@@ -65,13 +65,13 @@ export function AgentScreen() {
             <div>
               <span>{tr("PROCESS COPILOT", "PROZESS-COPILOT")}</span>
               <h2>{tr("Process Analyst", "Prozessanalyst")}</h2>
-              <p>{tr("Answers grounded in the active event log", "Antworten auf Grundlage des aktiven Event Logs")}</p>
+              <p>{tr("Answers grounded in the current work file", "Antworten auf Grundlage der aktuellen Arbeitsdatei")}</p>
             </div>
           </div>
           <div className="agent-header-actions">
             <span className="agent-scope-pill">
               <Database size={15} />
-              {cases ? `${cases.filtered_cases.toLocaleString(localeTag())} ${tr("cases in scope", "Fälle im Umfang")}` : tr("Loading scope", "Umfang wird geladen")}
+              {cases ? `${cases.filtered_cases.toLocaleString(localeTag())} ${tr("items in scope", "Vorgänge im Umfang")}` : tr("Loading scope", "Umfang wird geladen")}
             </span>
             {activeRun && (
               <button className="ghost compact-icon-button" onClick={() => setScreen("artifacts")} title={tr("Open run audit files", "Prüfdateien der Analyse öffnen")} type="button">
@@ -173,7 +173,7 @@ function AgentWelcome({ onPrompt, processName }: { onPrompt: (prompt: string) =>
     <div className="agent-welcome">
       <span className="welcome-icon"><Sparkles size={24} /></span>
       <h3>{tr("What would you like to understand?", "Was möchten Sie verstehen?")}</h3>
-      <p>{processName || tr("Ask about flow, delays, rework, cases, policy, or safe next actions.", "Fragen Sie nach Ablauf, Verzögerungen, Nacharbeit, Fällen, Richtlinien oder sicheren nächsten Schritten.")}</p>
+      <p>{processName || tr("Ask about flow, delays, repeated work, items, rules, or safe next actions.", "Fragen Sie nach Ablauf, Verzögerungen, wiederholter Arbeit, Vorgängen, Regeln oder sicheren nächsten Schritten.")}</p>
       <div className="agent-starter-grid">
         {prompts.map(([label, prompt]) => (
           <button className="agent-starter" key={prompt} onClick={() => onPrompt(prompt)} type="button">
@@ -257,7 +257,7 @@ export function ArtifactsScreen() {
         <PageIntro
           title={tr("Run audit files", "Prüfdateien der Analyse")}
           description={tr(
-            "Review the files Traceory generated while processing this question. Source-row evidence remains available in Cases.",
+            "Review the files Traceory generated while processing this question. Source-row evidence remains available in Items.",
             "Prüfen Sie die Dateien, die Traceory bei der Verarbeitung dieser Frage erzeugt hat. Die Nachweise aus den Quelldaten bleiben unter „Fälle“ verfügbar.",
           )}
         />
@@ -266,7 +266,7 @@ export function ArtifactsScreen() {
         <section aria-label={tr("Run summary", "Übersicht der Analyse")} className="panel artifact-run-summary">
           <dl className="artifact-summary-metrics">
             <div><dt>{tr("Question", "Frage")}</dt><dd>{activeRun.question}</dd></div>
-            <div><dt>{tr("Event log", "Event Log")}</dt><dd>{activeLog?.original_filename ?? tr("Current event log", "Aktuelles Event Log")}</dd></div>
+            <div><dt>{tr("Work file", "Arbeitsdatei")}</dt><dd>{activeLog?.original_filename ?? tr("Current work file", "Aktuelle Arbeitsdatei")}</dd></div>
             <div><dt>{tr("Analysis result", "Analyseergebnis")}</dt><dd>{outcome.label}</dd></div>
             <div>
               <dt>{activeRun.completed_at ? tr("Completed", "Abgeschlossen") : tr("Created", "Erstellt")}</dt>
@@ -380,9 +380,9 @@ function RightAgentPanel() {
         <div className="agent-side-heading">
           <div><Database size={17} /><h3>{tr("Dataset", "Datensatz")}</h3></div>
         </div>
-        <strong className="dataset-name" title={activeLog?.original_filename}>{activeLog?.original_filename ?? tr("No log selected", "Kein Log ausgewählt")}</strong>
+        <strong className="dataset-name" title={activeLog?.original_filename}>{activeLog?.original_filename ?? tr("No work file selected", "Keine Arbeitsdatei ausgewählt")}</strong>
         <div className="context-metrics">
-          <div><span>{tr("Cases in scope", "Fälle im Umfang")}</span><strong>{cases?.filtered_cases.toLocaleString(localeTag()) ?? "..."}</strong></div>
+          <div><span>{tr("Items in scope", "Vorgänge im Umfang")}</span><strong>{cases?.filtered_cases.toLocaleString(localeTag()) ?? "..."}</strong></div>
           <div><span>Events</span><strong>{activeLog?.row_count?.toLocaleString() ?? "..."}</strong></div>
         </div>
         <ActiveFilterSummary context={caseFilterContext} />

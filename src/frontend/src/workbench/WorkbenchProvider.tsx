@@ -23,6 +23,7 @@ import { useRunPolling } from "../hooks/useRunPolling";
 import { useApprovalResource } from "../features/approval/useApprovalResource";
 import { useToolProposalResource } from "../features/tool-proposal/useToolProposalResource";
 import { readRunIdFromUrl, replaceCurrentRunUrl } from "../navigation/runUrl";
+import { forgetLastOpenedLog, rememberLastOpenedLog } from "../navigation/recentAnalysis";
 import { tr } from "../locale";
 import type {
   ApprovalResponse,
@@ -198,8 +199,10 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const logId = params.get("log_id");
-    if (logId) void loadExistingLog(logId, params);
-    else void loadRecentLogs();
+    if (logId) {
+      void loadRecentLogs();
+      void loadExistingLog(logId, params);
+    } else void loadRecentLogs();
   }, []);
 
   useEffect(() => {
@@ -290,6 +293,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     try {
       const log = await uploadLog(file);
       setActiveLog(log);
+      rememberLastOpenedLog(log.log_id);
       activeLogIdRef.current = log.log_id;
       setUploadStatus("loaded");
       setScreen("import");
@@ -340,6 +344,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     await deleteLog(logId);
     setRecentLogs((logs) => logs.filter((log) => log.log_id !== logId));
     if (activeLog?.log_id === logId) {
+      forgetLastOpenedLog(logId);
       resetRunState(true);
       setActiveLog(null);
       const url = new URL(window.location.href);
@@ -358,7 +363,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
       const log = await saveColumnMapping(activeLog.log_id, mapping);
       setActiveLog(log);
       setMappingStatus("loaded");
-      window.location.assign(`/?experience=story&log_id=${encodeURIComponent(log.log_id)}&story_screen=process`);
+      window.location.assign(`/?experience=story&log_id=${encodeURIComponent(log.log_id)}&story_screen=home`);
     } catch (error) {
       setMappingStatus("error");
       setMappingError(readError(error));
@@ -374,7 +379,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
       const log = await convertMilestones(activeLog.log_id, request);
       setActiveLog(log);
       setMappingStatus("loaded");
-      window.location.assign(`/?experience=story&log_id=${encodeURIComponent(log.log_id)}&story_screen=process`);
+      window.location.assign(`/?experience=story&log_id=${encodeURIComponent(log.log_id)}&story_screen=home`);
     } catch (error) {
       setMappingStatus("error");
       setMappingError(readError(error));
@@ -451,6 +456,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
       setCaseFilterContext({ preset: "all" });
       setSelectedCaseFilterKey("all");
       setActiveLog(log);
+      rememberLastOpenedLog(log.log_id);
       activeLogIdRef.current = log.log_id;
       setUploadStatus("loaded");
       setScreen(requestedScreen ?? "map");
@@ -605,7 +611,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
         setRunRestoreStatus("idle");
         setRuntimeStatus("error");
         setRuntimeError(tr(
-          "This saved analysis belongs to a different process log.",
+          "This saved analysis belongs to a different work file.",
           "Diese gespeicherte Analyse gehört zu einem anderen Prozessprotokoll.",
         ));
         return;

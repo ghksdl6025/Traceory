@@ -874,7 +874,7 @@ function JourneyBuilderStart() {
                     <div>
                       <div className="journey-file-title">
                         <strong>{file.likely_role}</strong>
-                        {anchorLogId === file.log_id && <span>{tr("Case file", "Falldatei")}</span>}
+                        {anchorLogId === file.log_id && <span>{tr("Item file", "Vorgangsdatei")}</span>}
                       </div>
                       <p>{file.filename}</p>
                       <div className="journey-file-facts">
@@ -892,8 +892,8 @@ function JourneyBuilderStart() {
                         type="button"
                       >
                         {anchorLogId === file.log_id
-                          ? tr("Used to define cases", "Definiert die Fälle")
-                          : tr("Use this file to define cases", "Diese Datei für Fälle verwenden")}
+                          ? tr("Used to define items", "Definiert die Vorgänge")
+                          : tr("Use this file to define items", "Diese Datei für Vorgänge verwenden")}
                       </button>
                     </div>
                   </article>
@@ -1281,7 +1281,7 @@ function JourneyStepBuilder({
         <section className="journey-example">
           <div>
             <strong>{tr("Example journey", "Beispiel-Journey")}</strong>
-            <span>{preview.case_id ? `${tr("Business object", "Geschäftsobjekt")}: ${preview.case_id}` : tr("No example available", "Kein Beispiel verfügbar")}</span>
+            <span>{preview.case_id ? `${tr("Item", "Vorgang")}: ${preview.case_id}` : tr("No example available", "Kein Beispiel verfügbar")}</span>
           </div>
           <ol>
             {preview.events.map((event, index) => (

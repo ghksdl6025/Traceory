@@ -35,7 +35,7 @@ assert(artifactScreen.includes("Run audit files"));
 assert(artifactScreen.includes("Generated audit files"));
 assert(artifactScreen.includes("presentRunOutcome(activeRun)"));
 assert(artifactScreen.includes("groupArtifacts(artifacts)"));
-assert(artifactScreen.includes("Source-row evidence remains available in Cases."));
+assert(artifactScreen.includes("Source-row evidence remains available in Items."));
 assert(artifactScreen.includes('tr("Download", "Herunterladen")'));
 assert(artifactScreen.includes("artifactUrl(artifact.run_id, artifact.artifact_id)"));
 assert(!artifactScreen.includes("<span>{artifact.relative_path}"));

@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type DragEvent } from "react";
+import { ArrowRight, FileSpreadsheet, RefreshCw } from "lucide-react";
 import { confirmLogStructure, getMilestonePreview, saveColumnMapping, saveProcessContext } from "../api/logs";
 import { tr } from "../locale";
+import { readLastOpenedLogId } from "../navigation/recentAnalysis";
 import type {
   LogColumnMapping,
   LogUploadResponse,
@@ -16,11 +18,10 @@ import {
   delimiterLabel,
   emptyMapping,
   ErrorMessage,
+  formatInteger,
   formatShortDateTime,
-  fourWordContext,
   inputTypeLabel,
   MappingSelect,
-  PageIntro,
   PreviewTable,
   readUiError,
   roleForUploadColumn,
@@ -288,33 +289,43 @@ function SingleLogImportScreen() {
   return (
     <section className="import-screen">
       <div className="hero-copy">
-        <h2>{tr("Choose a work file", "Arbeitsdatei auswählen")}</h2>
-        <p>{tr("Traceory needs one column for each work item, one for what happened, and one for when it happened.", "Traceory benötigt je eine Spalte für das Arbeitsobjekt, den Arbeitsschritt und den Zeitpunkt.")}</p>
-        <div className="button-row">
-          <button className="sample-log-button" data-tour="sample-data" disabled={uploading} onClick={() => void trySampleLog()} type="button">
-            {uploading ? tr("Opening sample...", "Beispiel wird geöffnet...") : tr("Try with sample data", "Mit Beispieldaten ausprobieren")}
-          </button>
-        </div>
-        {sampleError && <ErrorMessage message={sampleError} />}
+        <p className="eyebrow">{tr("New analysis", "Neue Analyse")}</p>
+        <h2>{tr("What work do you want to understand?", "Welche Arbeit möchten Sie verstehen?")}</h2>
+        <p>{tr("Choose the spreadsheet you already use. Traceory will check the columns before starting the analysis.", "Wählen Sie die Tabelle, die Sie bereits verwenden. Traceory prüft die Spalten vor der Analyse.")}</p>
       </div>
 
       <div className="import-step-dots" aria-label={tr("Import steps", "Importschritte")}>
-        {[1, 2, 3].map((step) => (
+        {[
+          tr("Choose file", "Datei wählen"),
+          tr("Check file", "Datei prüfen"),
+          tr("Match columns", "Spalten zuordnen"),
+        ].map((label, index) => {
+          const step = index + 1;
+          return (
           <button
+            aria-current={activeImportStep === step ? "step" : undefined}
             aria-label={tr(`Go to import step ${step}`, `Zu Importschritt ${step}`)}
             className={activeImportStep === step ? "active" : ""}
             key={step}
             onClick={() => scrollImportStep(step)}
             type="button"
-          />
-        ))}
+          >
+            <span>{step}</span>
+            <strong>{label}</strong>
+          </button>
+        )})}
       </div>
 
       <div className="import-step-track" onScroll={syncImportStep} ref={stepTrackRef}>
-        <section className="import-step">
-          <section className="panel upload-panel">
-            <p className="eyebrow">{tr("Step 1", "Schritt 1")}</p>
-            <h3>{tr("Choose a CSV or XLSX file", "CSV- oder XLSX-Datei auswählen")}</h3>
+        <section className="import-step import-start-step">
+          <section className="panel upload-panel import-work-ticket">
+            <div className="import-ticket-heading">
+              <div>
+                <p className="eyebrow">{tr("Your file", "Ihre Datei")}</p>
+                <h3>{tr("Choose a CSV or Excel file", "CSV- oder Excel-Datei auswählen")}</h3>
+              </div>
+              <span>{tr("Recommended", "Empfohlen")}</span>
+            </div>
             <label
               className="drop-target"
               onDragOver={(event) => event.preventDefault()}
@@ -330,16 +341,25 @@ function SingleLogImportScreen() {
               />
             </label>
             <button disabled={!file || uploading} onClick={submitUpload} type="button">
-              {uploading ? tr("Uploading...", "Wird hochgeladen...") : tr("Upload and profile", "Hochladen und analysieren")}
+              {uploading ? tr("Checking file...", "Datei wird geprüft...") : tr("Use this file", "Diese Datei verwenden")}
             </button>
             {uploadError && <ErrorMessage message={uploadError} />}
           </section>
+          <aside className="sample-start-ticket">
+            <p className="eyebrow">{tr("No file ready?", "Noch keine Datei bereit?")}</p>
+            <h3>{tr("See an example first", "Zuerst ein Beispiel ansehen")}</h3>
+            <p>{tr("Open a small order example and see the result without changing anything on your computer.", "Öffnen Sie ein kleines Bestellbeispiel. Auf Ihrem Computer wird nichts geändert.")}</p>
+            <button className="sample-log-button ghost" data-tour="sample-data" disabled={uploading} onClick={() => void trySampleLog()} type="button">
+              {uploading ? tr("Opening sample...", "Beispiel wird geöffnet...") : tr("Start with sample data", "Mit Beispieldaten starten")}
+            </button>
+            {sampleError && <ErrorMessage message={sampleError} />}
+          </aside>
         </section>
 
         <section className="import-step">
           <section className="panel">
-            <p className="eyebrow">{tr("Step 2", "Schritt 2")}</p>
-            <h3>{tr("Review detected structure", "Erkannte Struktur prüfen")}</h3>
+            <p className="eyebrow">{tr("File check", "Dateiprüfung")}</p>
+            <h3>{tr("Check what Traceory found", "Prüfen, was Traceory erkannt hat")}</h3>
             {activeLog ? (
               <div className="summary-list">
                 <span>{activeLog.original_filename}</span>
@@ -357,7 +377,7 @@ function SingleLogImportScreen() {
                 <span>Log-ID {activeLog.log_id}</span>
               </div>
             ) : (
-              <p className="muted">{tr("Upload or open an event log to see detected columns and preview rows.", "Laden oder öffnen Sie ein Event Log, um erkannte Spalten und eine Vorschau zu sehen.")}</p>
+              <p className="muted">{tr("Choose a file first. Traceory will show its rows, columns, and any problems here.", "Wählen Sie zuerst eine Datei. Traceory zeigt hier Zeilen, Spalten und mögliche Probleme.")}</p>
             )}
             {profile && (
               <>
@@ -399,7 +419,7 @@ function SingleLogImportScreen() {
                 <>
                   <section className="panel mapping-panel">
                     <div>
-                      <p className="eyebrow">{tr("Step 3", "Schritt 3")}</p>
+                      <p className="eyebrow">{tr("Match columns", "Spalten zuordnen")}</p>
                       <h3>{tr("Preview generated events", "Erzeugte Ereignisse prüfen")}</h3>
                       <p className="muted">
                         {tr(
@@ -496,14 +516,14 @@ function SingleLogImportScreen() {
                   <section className="mapping-review" ref={mappingRef}>
                     <section className="panel mapping-panel">
                       <div>
-                        <p className="eyebrow">{tr("Step 3", "Schritt 3")}</p>
+                        <p className="eyebrow">{tr("Match columns", "Spalten zuordnen")}</p>
                         <h3>{tr("Confirm how your work is recorded", "Aufzeichnung der Arbeit bestätigen")}</h3>
                         <p className="muted">
                           {tr("Check Traceory's suggestions against the example values below.", "Prüfen Sie die Vorschläge von Traceory anhand der Beispielwerte unten.")}
                         </p>
                       </div>
                       <div className="mapping-grid">
-                        <MappingSelect columns={previewColumns} label={tr("Which item is this?", "Welches Arbeitsobjekt ist das?")} required status={mappingState("case_id_column")} value={mapping.case_id_column} onChange={(value) => setMappingColumn("case_id_column", value)} />
+                        <MappingSelect columns={previewColumns} label={tr("Which item is this?", "Welcher Vorgang ist das?")} required status={mappingState("case_id_column")} value={mapping.case_id_column} onChange={(value) => setMappingColumn("case_id_column", value)} />
                         <MappingSelect columns={previewColumns} label={tr("What happened?", "Was ist passiert?")} required status={mappingState("activity_column")} value={mapping.activity_column} onChange={(value) => setMappingColumn("activity_column", value)} />
                         <MappingSelect columns={previewColumns} label={tr("When did it happen?", "Wann ist es passiert?")} required status={mappingState("timestamp_column")} value={mapping.timestamp_column} onChange={(value) => setMappingColumn("timestamp_column", value)} />
                         <MappingSelect columns={previewColumns} label={tr("Who handled it? (optional)", "Wer hat es bearbeitet? (optional)")} status={mappingState("resource_column")} value={mapping.resource_column} onChange={(value) => setMappingColumn("resource_column", value)} />
@@ -575,9 +595,9 @@ function SingleLogImportScreen() {
             </>
           ) : (
             <section className="panel">
-              <p className="eyebrow">{tr("Step 3", "Schritt 3")}</p>
+              <p className="eyebrow">{tr("Match columns", "Spalten zuordnen")}</p>
               <h3>{tr("Confirm how your work is recorded", "Aufzeichnung der Arbeit bestätigen")}</h3>
-              <p className="muted">{tr("Upload or open a saved log first.", "Laden oder öffnen Sie zuerst ein gespeichertes Log.")}</p>
+              <p className="muted">{tr("Add or open a saved work file first.", "Fügen Sie zuerst eine Arbeitsdatei hinzu oder öffnen Sie eine gespeicherte Arbeitsdatei.")}</p>
             </section>
           )}
           {preview && (
@@ -593,6 +613,8 @@ function SingleLogImportScreen() {
 }
 
 export function LogsScreen() {
+  const [deleteStatus, setDeleteStatus] = useState<"idle" | "deleting">("idle");
+  const [deleteError, setDeleteError] = useState("");
   const {
     activeLog,
     recentLogs,
@@ -602,79 +624,154 @@ export function LogsScreen() {
     deleteUploadedLog,
   } = useWorkbench();
   const groupedLogs = groupLogsByFilename(recentLogs);
+  const lastOpenedLogId = activeLog?.log_id ?? readLastOpenedLogId();
+  const featuredGroup = groupedLogs.find((group) => group.logs.some((log) => log.log_id === lastOpenedLogId)) ?? groupedLogs[0];
+  const featuredLog = featuredGroup?.logs.find((log) => log.log_id === lastOpenedLogId) ?? featuredGroup?.latest;
+  const earlierGroups = groupedLogs.filter((group) => group !== featuredGroup);
 
   function openStory(logId: string) {
     window.location.assign(`/?experience=story&log_id=${encodeURIComponent(logId)}&story_screen=home`);
   }
 
   async function deleteGroup(group: LogGroup) {
+    if (deleteStatus === "deleting") return;
     if (!window.confirm(tr(`Delete ${group.logs.length} saved upload(s) for ${group.filename}?`, `${group.logs.length} gespeicherte Upload(s) für ${group.filename} löschen?`))) return;
-    for (const log of group.logs) await deleteUploadedLog(log.log_id);
-    await loadRecentLogs();
+    await deleteLogs(group.logs);
   }
 
   async function deleteAllLogs() {
-    if (!recentLogs.length) return;
+    if (!recentLogs.length || deleteStatus === "deleting") return;
     if (!window.confirm(tr(`Delete all ${recentLogs.length} saved upload(s)?`, `Alle ${recentLogs.length} gespeicherten Uploads löschen?`))) return;
-    for (const log of recentLogs) await deleteUploadedLog(log.log_id);
-    await loadRecentLogs();
+    await deleteLogs(recentLogs);
+  }
+
+  async function deleteLogs(logs: LogUploadResponse[]) {
+    setDeleteStatus("deleting");
+    setDeleteError("");
+    try {
+      for (const log of logs) await deleteUploadedLog(log.log_id);
+    } catch {
+      setDeleteError(tr("Some files could not be deleted. Refresh the list and try again.", "Einige Dateien konnten nicht gelöscht werden. Aktualisieren Sie die Liste und versuchen Sie es erneut."));
+    } finally {
+      await loadRecentLogs();
+      setDeleteStatus("idle");
+    }
   }
 
   return (
-    <section className="screen-grid">
-      <section className="panel">
-        <div className="table-heading">
-          <PageIntro title={tr("Saved logs", "Gespeicherte Logs")} description={tr("Open an uploaded log without uploading it again.", "Öffnen Sie ein bereits hochgeladenes Log ohne erneuten Upload.")} />
-          <div className="button-row">
-            <button className="ghost" onClick={() => void loadRecentLogs()} type="button">{tr("Refresh", "Aktualisieren")}</button>
-            <button
-              className="ghost recent-log-delete"
-              disabled={!recentLogs.length || recentLogsStatus === "loading"}
-              onClick={() => void deleteAllLogs()}
-              type="button"
-            >
-              {tr("Delete all", "Alle löschen")}
+    <section className="analysis-history">
+      {recentLogsStatus === "loading" && <section className="panel analysis-history-loading" aria-live="polite">{tr("Loading recent analyses...", "Letzte Analysen werden geladen...")}</section>}
+      {recentLogsError && <ErrorMessage message={recentLogsError} onRetry={loadRecentLogs} />}
+      {deleteError && <ErrorMessage message={deleteError} onRetry={() => { setDeleteError(""); return loadRecentLogs(); }} />}
+      {deleteStatus === "deleting" && <p className="analysis-history-action-status" aria-live="polite">{tr("Updating saved analyses...", "Gespeicherte Analysen werden aktualisiert...")}</p>}
+
+      {featuredGroup && featuredLog && (
+        <section className="analysis-history-current" aria-labelledby="continue-analysis-heading">
+          <div className="analysis-history-section-heading">
+            <div>
+              <h2 id="continue-analysis-heading">{tr("Continue where you left off", "Dort weitermachen, wo Sie aufgehört haben")}</h2>
+              <p>{tr("Open the last analysis you worked on.", "Öffnen Sie die zuletzt bearbeitete Analyse.")}</p>
+            </div>
+            <button className="ghost analysis-history-refresh" disabled={recentLogsStatus === "loading"} onClick={() => void loadRecentLogs()} type="button">
+              <RefreshCw aria-hidden="true" size={17} />
+              {tr("Refresh", "Aktualisieren")}
             </button>
           </div>
-        </div>
-      </section>
-      {recentLogsStatus === "loading" && <section className="panel">{tr("Loading saved logs...", "Gespeicherte Logs werden geladen...")}</section>}
-      {recentLogsError && <ErrorMessage message={recentLogsError} />}
-      <section className="recent-log-list">
-        {groupedLogs.map((group) => (
-          <article
-            className={group.logs.some((log) => log.log_id === activeLog?.log_id) ? "recent-log active" : "recent-log"}
-            key={group.filename}
-          >
-            <div className="recent-log-heading">
-              <strong>{group.filename}</strong>
-              <span>{group.logs.length}</span>
+          <article className="analysis-history-featured">
+            <div className="analysis-history-file-icon"><FileSpreadsheet aria-hidden="true" size={24} /></div>
+            <div className="analysis-history-featured-copy">
+              <div className="analysis-history-title-row">
+                <h3>{featuredGroup.filename}</h3>
+                <span className="analysis-history-status current">{tr("Last opened", "Zuletzt geöffnet")}</span>
+              </div>
+              <p>{analysisContext(featuredLog)}</p>
+              <div className="analysis-history-meta">
+                <span>{formatShortDateTime(featuredLog.created_at)}</span>
+                <span>{formatInteger(featuredLog.row_count ?? 0)} {tr("rows", "Zeilen")}</span>
+                <span>{featuredLog.columns.length} {tr("columns", "Spalten")}</span>
+                <span className={`analysis-history-readiness ${featuredLog.column_mapping ? "ready" : "attention"}`}>{analysisReadiness(featuredLog)}</span>
+              </div>
             </div>
-            <span>{fourWordContext(group.latest)}</span>
-            <small>{formatShortDateTime(group.latest.created_at)}</small>
-            <span className="muted">{group.latest.row_count ?? tr("Unknown", "Unbekannt")} {tr("rows", "Zeilen")} / {group.latest.columns.length} {tr("columns", "Spalten")}</span>
-            <div className="button-row">
-              <button onClick={() => openStory(group.latest.log_id)} type="button">{tr("Open latest", "Neueste öffnen")}</button>
-              <button className="ghost recent-log-delete" onClick={() => void deleteGroup(group)} type="button">{tr("Delete", "Löschen")}</button>
+            <div className="analysis-history-featured-actions">
+              <button className="primary-button analysis-history-open" onClick={() => openStory(featuredLog.log_id)} type="button">
+                {tr("Continue analysis", "Analyse fortsetzen")}
+                <ArrowRight aria-hidden="true" size={18} />
+              </button>
+              <button className="ghost recent-log-delete" disabled={deleteStatus === "deleting"} onClick={() => void deleteGroup(featuredGroup)} type="button">{tr("Delete", "Löschen")}</button>
             </div>
-            {group.logs.length > 1 && (
-              <details className="saved-log-versions">
-                <summary>{group.logs.length} {tr("saved versions", "gespeicherte Versionen")}</summary>
-                {group.logs.map((log) => (
-                  <button key={log.log_id} className="ghost" onClick={() => openStory(log.log_id)} type="button">
-                    v{log.version ?? 1} · {formatShortDateTime(log.created_at)}
-                  </button>
-                ))}
-              </details>
-            )}
           </article>
-        ))}
-        {!groupedLogs.length && recentLogsStatus !== "loading" && (
-          <section className="panel"><p className="muted">{tr("No saved uploads yet.", "Noch keine gespeicherten Uploads.")}</p></section>
-        )}
-      </section>
+        </section>
+      )}
+
+      {earlierGroups.length > 0 && (
+        <section className="analysis-history-earlier" aria-labelledby="earlier-analyses-heading">
+          <div className="analysis-history-section-heading">
+            <div>
+              <h2 id="earlier-analyses-heading">{tr("Earlier analyses", "Frühere Analysen")}</h2>
+              <p>{tr(`${earlierGroups.length} more work file${earlierGroups.length === 1 ? "" : "s"}`, `${earlierGroups.length} weitere Arbeitsdatei${earlierGroups.length === 1 ? "" : "en"}`)}</p>
+            </div>
+            <button className="ghost recent-log-delete" disabled={deleteStatus === "deleting"} onClick={() => void deleteAllLogs()} type="button">{tr("Delete all", "Alle löschen")}</button>
+          </div>
+          <div className="analysis-history-list">
+            {earlierGroups.map((group) => (
+              <article className="analysis-history-row" key={group.filename}>
+                <div className="analysis-history-file-icon"><FileSpreadsheet aria-hidden="true" size={21} /></div>
+                <div className="analysis-history-row-copy">
+                  <div className="analysis-history-title-row">
+                    <h3>{group.filename}</h3>
+                    <span className={`analysis-history-status ${group.latest.column_mapping ? "ready" : "attention"}`}>{analysisReadiness(group.latest)}</span>
+                  </div>
+                  <p>{analysisContext(group.latest)}</p>
+                  <div className="analysis-history-meta">
+                    <span>{formatShortDateTime(group.latest.created_at)}</span>
+                    <span>{formatInteger(group.latest.row_count ?? 0)} {tr("rows", "Zeilen")}</span>
+                    <span>{group.latest.columns.length} {tr("columns", "Spalten")}</span>
+                  </div>
+                  {group.logs.length > 1 && (
+                    <details className="saved-log-versions">
+                      <summary>{group.logs.length} {tr("versions", "Versionen")}</summary>
+                      <div>
+                        {group.logs.map((log) => (
+                          <button key={log.log_id} className="ghost" onClick={() => openStory(log.log_id)} type="button">
+                            v{log.version ?? 1} · {formatShortDateTime(log.created_at)}
+                          </button>
+                        ))}
+                      </div>
+                    </details>
+                  )}
+                </div>
+                <div className="analysis-history-row-actions">
+                  <button onClick={() => openStory(group.latest.log_id)} type="button">{tr("Open", "Öffnen")}</button>
+                  <button className="ghost recent-log-delete" disabled={deleteStatus === "deleting"} onClick={() => void deleteGroup(group)} type="button">{tr("Delete", "Löschen")}</button>
+                </div>
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {!groupedLogs.length && recentLogsStatus !== "loading" && !recentLogsError && (
+        <section className="analysis-history-empty">
+          <div className="analysis-history-file-icon"><FileSpreadsheet aria-hidden="true" size={26} /></div>
+          <h2>{tr("No analyses yet", "Noch keine Analysen")}</h2>
+          <p>{tr("Add a work file or try the sample to see your first analysis here.", "Fügen Sie eine Arbeitsdatei hinzu oder testen Sie das Beispiel.")}</p>
+          <a className="button-link primary-button" href="/?experience=workbench&screen=import">{tr("Start new analysis", "Neue Analyse starten")}</a>
+        </section>
+      )}
     </section>
   );
+}
+
+function analysisContext(log: LogUploadResponse): string {
+  const summary = log.process_context?.summary?.replace(/^agent estimate:\s*/i, "").trim();
+  if (!summary || /not been inferred|nicht erkannt/i.test(summary)) return tr("Work file analysis", "Analyse der Arbeitsdatei");
+  return summary.split(/\s+/).slice(0, 7).join(" ");
+}
+
+function analysisReadiness(log: LogUploadResponse): string {
+  return log.column_mapping
+    ? tr("Ready to review", "Bereit zur Prüfung")
+    : tr("Finish column setup", "Spaltenzuordnung abschließen");
 }
 
 type LogGroup = {

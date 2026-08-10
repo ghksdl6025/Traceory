@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { Trash2 } from "lucide-react";
+import { useEffect, useState, type FormEvent } from "react";
+import { CircleHelp, Download, Eye, EyeOff, Languages, ShieldCheck, Sparkles, Trash2 } from "lucide-react";
 import { formatBytes } from "../adapters/artifactAdapter";
 import {
   clearRuntimeArtifacts,
@@ -12,9 +12,9 @@ import {
   type UpdateInfo,
   type UpdateProgress,
 } from "../api/settings";
-import { tr } from "../locale";
+import { tr, type AppLocale } from "../locale";
 
-import { Metric, PageIntro, readUiError } from "./WorkbenchUi";
+import { readUiError } from "./WorkbenchUi";
 
 export function UpdateDialog({
   info,
@@ -78,13 +78,17 @@ export function UpdateDialog({
 }
 
 export function SettingsScreen({
+  locale,
   onCheckUpdate,
+  onLocaleChange,
   onOpenUpdate,
   onSaved,
   onStartOnboarding,
   updateInfo,
 }: {
+  locale: AppLocale;
   onCheckUpdate: () => Promise<UpdateInfo>;
+  onLocaleChange: (locale: AppLocale) => void;
   onOpenUpdate: () => void;
   onSaved: () => Promise<void>;
   onStartOnboarding: () => void;
@@ -94,19 +98,37 @@ export function SettingsScreen({
   const [provider, setProvider] = useState<AppSettings["ai_provider"]>("none");
   const [apiKey, setApiKey] = useState("");
   const [model, setModel] = useState("gpt-5-nano");
-  const [status, setStatus] = useState("");
+  const [showApiKey, setShowApiKey] = useState(false);
+  const [loadStatus, setLoadStatus] = useState<"loading" | "loaded" | "error">("loading");
+  const [saving, setSaving] = useState(false);
+  const [clearingKey, setClearingKey] = useState(false);
+  const [status, setStatus] = useState<{ tone: "success" | "error" | "info"; message: string } | null>(null);
   const [updateStatus, setUpdateStatus] = useState("");
 
   useEffect(() => {
-    getAppSettings().then((next) => {
+    void loadSettings();
+  }, []);
+
+  async function loadSettings() {
+    setLoadStatus("loading");
+    setStatus(null);
+    try {
+      const next = await getAppSettings();
       setSettings(next);
       setProvider(next.ai_provider);
       setModel(next.openai_model);
-    }).catch((error) => setStatus(readUiError(error)));
-  }, []);
+      setLoadStatus("loaded");
+    } catch (error) {
+      setLoadStatus("error");
+      setStatus({ tone: "error", message: readUiError(error) });
+    }
+  }
 
-  async function saveSettings() {
-    setStatus(tr("Saving...", "Wird gespeichert..."));
+  async function saveSettings(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (saving) return;
+    setSaving(true);
+    setStatus({ tone: "info", message: tr("Saving AI settings...", "KI-Einstellungen werden gespeichert...") });
     try {
       const next = await updateAppSettings({
         ai_provider: provider,
@@ -119,21 +141,27 @@ export function SettingsScreen({
       setModel(next.openai_model);
       setApiKey("");
       await onSaved();
-      setStatus(tr("Settings saved.", "Einstellungen gespeichert."));
+      setStatus({ tone: "success", message: tr("AI settings saved.", "KI-Einstellungen gespeichert.") });
     } catch (error) {
-      setStatus(readUiError(error));
+      setStatus({ tone: "error", message: readUiError(error) });
+    } finally {
+      setSaving(false);
     }
   }
 
   async function clearKey() {
-    setStatus(tr("Clearing key...", "Schlüssel wird gelöscht..."));
+    if (clearingKey || !window.confirm(tr("Remove the saved OpenAI API key?", "Gespeicherten OpenAI-API-Schlüssel entfernen?"))) return;
+    setClearingKey(true);
+    setStatus({ tone: "info", message: tr("Removing the saved key...", "Gespeicherter Schlüssel wird entfernt...") });
     try {
       const next = await updateAppSettings({ clear_openai_api_key: true, openai_model: model });
       setSettings(next);
       await onSaved();
-      setStatus(tr("API key cleared.", "API-Schlüssel gelöscht."));
+      setStatus({ tone: "success", message: tr("Saved API key removed.", "Gespeicherter API-Schlüssel entfernt.") });
     } catch (error) {
-      setStatus(readUiError(error));
+      setStatus({ tone: "error", message: readUiError(error) });
+    } finally {
+      setClearingKey(false);
     }
   }
 
@@ -152,86 +180,178 @@ export function SettingsScreen({
   }
 
   return (
-    <section className="settings-layout">
-      <PageIntro title={tr("Settings", "Einstellungen")} description={tr("Configure the AI provider used for web evidence and agent follow-up.", "Konfigurieren Sie den KI-Anbieter für Webquellen und Agentenantworten.")} />
-      <section className="panel settings-card settings-primary">
-        <h3>{tr("AI provider", "KI-Anbieter")}</h3>
-        <p className="muted">
-          {tr("API keys are stored locally with Windows DPAPI encryption. The key is never shown after saving.", "API-Schlüssel werden lokal mit Windows DPAPI verschlüsselt. Nach dem Speichern wird der Schlüssel nicht mehr angezeigt.")}
-        </p>
-        <label>
-          {tr("Provider", "Anbieter")}
-          <select onChange={(event) => setProvider(event.target.value as AppSettings["ai_provider"])} value={provider}>
-            <option value="none">{tr("No AI", "Keine KI")}</option>
-            <option value="openai">OpenAI</option>
+    <section className="settings-page">
+      <section className="settings-section settings-language" aria-labelledby="settings-language-title">
+        <div className="settings-section-heading">
+          <Languages aria-hidden="true" size={22} />
+          <div>
+            <h2 id="settings-language-title">{tr("Language", "Sprache")}</h2>
+            <p>{tr("Use the language that is clearest for your work.", "Verwenden Sie die Sprache, die für Ihre Arbeit am klarsten ist.")}</p>
+          </div>
+        </div>
+        <label className="settings-language-control" htmlFor="settings-language">
+          <span>{tr("App language", "App-Sprache")}</span>
+          <select id="settings-language" onChange={(event) => onLocaleChange(event.target.value as AppLocale)} value={locale}>
+            <option value="en">English</option>
+            <option value="de">Deutsch</option>
           </select>
         </label>
-        {provider === "openai" && (
-          <>
-            <label>
-              {tr("OpenAI API key", "OpenAI API-Schlüssel")}
-              <input autoComplete="off" onChange={(event) => setApiKey(event.target.value)} placeholder={settings?.openai_api_key_configured ? tr("Key is saved. Enter a new key to replace it.", "Schlüssel gespeichert. Zum Ersetzen neuen Schlüssel eingeben.") : "sk-..."} type="password" value={apiKey} />
-            </label>
-            <label>
-              {tr("Model", "Modell")}
-              <select onChange={(event) => setModel(event.target.value)} value={model}>
-                {(settings?.openai_model_choices ?? [model]).map((choice) => <option key={choice} value={choice}>{choice}</option>)}
-              </select>
-            </label>
-          </>
-        )}
-        <div className="button-row">
-          <button onClick={saveSettings} type="button">{tr("Save settings", "Einstellungen speichern")}</button>
-          <button className="ghost" disabled={!settings?.openai_api_key_configured} onClick={clearKey} type="button">{tr("Clear API key", "API-Schlüssel löschen")}</button>
-        </div>
-        <div className="settings-summary">
-          <Metric label={tr("Provider", "Anbieter")} value={provider === "none" ? tr("No AI", "Keine KI") : "OpenAI"} />
-          <Metric label={tr("API key", "API-Schlüssel")} value={settings?.openai_api_key_configured ? tr("Configured", "Konfiguriert") : tr("Not set", "Nicht gesetzt")} />
-          <Metric label={tr("Model", "Modell")} value={settings?.openai_model ?? model} />
-        </div>
-        {status && <p className="muted">{status}</p>}
       </section>
-      <div className="settings-side">
-        <section className="panel settings-card settings-update">
-          <h3>
-            {tr("App updates", "App-Updates")}
-            {updateInfo?.is_preview && <span className="pill warning update-preview">{tr("Preview", "Vorschau")}</span>}
-          </h3>
-          <div className="version-row">
-            <Metric label={tr("Installed", "Installiert")} value={`v${settings?.app_version ?? "..."}`} />
-            <Metric
-              label={tr("Latest", "Neueste Version")}
-              value={updateInfo ? `v${updateInfo.latest_version}` : tr("Not checked", "Nicht geprüft")}
-            />
+
+      <div className="settings-main-grid">
+        <form className="settings-section settings-ai" onSubmit={(event) => void saveSettings(event)}>
+          <div className="settings-section-heading">
+            <Sparkles aria-hidden="true" size={22} />
+            <div>
+              <h2>{tr("AI assistance", "KI-Unterstützung")}</h2>
+              <p>{tr("Optional. Files, findings, and evidence still work without AI.", "Optional. Dateien, Hinweise und Nachweise funktionieren auch ohne KI.")}</p>
+            </div>
           </div>
-          <div className="button-row">
-            <button className="ghost" onClick={() => void checkUpdates()} type="button">{tr("Check for updates", "Nach Updates suchen")}</button>
-            {updateInfo?.update_available && (
-              <button onClick={onOpenUpdate} type="button">{tr("Update now", "Jetzt aktualisieren")}</button>
+
+          {loadStatus === "loading" && <p className="settings-inline-status" aria-live="polite">{tr("Loading AI settings...", "KI-Einstellungen werden geladen...")}</p>}
+          {loadStatus === "error" && (
+            <div className="settings-inline-status error" role="alert">
+              <span>{status?.message}</span>
+              <button className="ghost" onClick={() => void loadSettings()} type="button">{tr("Try again", "Erneut versuchen")}</button>
+            </div>
+          )}
+
+          <fieldset className="settings-provider-choices" disabled={loadStatus !== "loaded" || saving}>
+            <legend>{tr("Choose how Traceory should help", "Wählen Sie, wie Traceory helfen soll")}</legend>
+            <label className={provider === "none" ? "settings-provider-choice selected" : "settings-provider-choice"}>
+              <input checked={provider === "none"} name="ai-provider" onChange={() => setProvider("none")} type="radio" value="none" />
+              <span>
+                <strong>{tr("Continue without AI", "Ohne KI fortfahren")}</strong>
+                <small>{tr("Core analysis stays available. No data is sent to an AI provider.", "Die Kernanalyse bleibt verfügbar. Es werden keine Daten an einen KI-Anbieter gesendet.")}</small>
+              </span>
+            </label>
+            <label className={provider === "openai" ? "settings-provider-choice selected" : "settings-provider-choice"}>
+              <input checked={provider === "openai"} name="ai-provider" onChange={() => setProvider("openai")} type="radio" value="openai" />
+              <span>
+                <strong>OpenAI</strong>
+                <small>{tr("Adds AI prioritization, explanations, and follow-up questions.", "Ergänzt KI-Priorisierung, Erklärungen und Rückfragen.")}</small>
+              </span>
+            </label>
+          </fieldset>
+
+          {provider === "openai" && (
+            <div className="settings-provider-fields">
+              <label htmlFor="settings-api-key">
+                <span>{tr("OpenAI API key", "OpenAI API-Schlüssel")}</span>
+                <small>{settings?.openai_api_key_configured ? tr("A key is saved on this computer. Enter a new key only to replace it.", "Ein Schlüssel ist auf diesem Computer gespeichert. Geben Sie nur zum Ersetzen einen neuen ein.") : tr("Required to use OpenAI features.", "Für OpenAI-Funktionen erforderlich.")}</small>
+              </label>
+              <div className="settings-secret-field">
+                <input
+                  aria-describedby="settings-key-security"
+                  autoComplete="off"
+                  id="settings-api-key"
+                  onChange={(event) => setApiKey(event.target.value)}
+                  placeholder={settings?.openai_api_key_configured ? tr("Saved key", "Gespeicherter Schlüssel") : "sk-..."}
+                  required={!settings?.openai_api_key_configured}
+                  type={showApiKey ? "text" : "password"}
+                  value={apiKey}
+                />
+                <button aria-label={showApiKey ? tr("Hide API key", "API-Schlüssel ausblenden") : tr("Show API key", "API-Schlüssel anzeigen")} className="ghost icon-button" onClick={() => setShowApiKey((visible) => !visible)} type="button">
+                  {showApiKey ? <EyeOff aria-hidden="true" size={18} /> : <Eye aria-hidden="true" size={18} />}
+                </button>
+              </div>
+              <p className="settings-field-note" id="settings-key-security">{tr("Saved locally and protected by Windows encryption.", "Lokal gespeichert und durch Windows-Verschlüsselung geschützt.")}</p>
+
+              <details className="settings-advanced">
+                <summary>{tr("Advanced AI settings", "Erweiterte KI-Einstellungen")}</summary>
+                <label htmlFor="settings-model">
+                  <span>{tr("Model", "Modell")}</span>
+                  <select id="settings-model" onChange={(event) => setModel(event.target.value)} value={model}>
+                    {(settings?.openai_model_choices ?? [model]).map((choice) => <option key={choice} value={choice}>{choice}</option>)}
+                  </select>
+                </label>
+              </details>
+            </div>
+          )}
+
+          <div className="settings-form-actions">
+            <button disabled={saving || loadStatus !== "loaded"} type="submit">{saving ? tr("Saving...", "Wird gespeichert...") : tr("Save AI settings", "KI-Einstellungen speichern")}</button>
+            {settings?.openai_api_key_configured && (
+              <button className="ghost settings-remove-key" disabled={clearingKey || saving} onClick={() => void clearKey()} type="button">{clearingKey ? tr("Removing...", "Wird entfernt...") : tr("Remove saved key", "Gespeicherten Schlüssel entfernen")}</button>
             )}
           </div>
-          {updateStatus && <p className="settings-message">{updateStatus}</p>}
-        </section>
-        <section className="panel settings-card settings-help">
-          <h3>{tr("Help & onboarding", "Hilfe & Einführung")}</h3>
-          <p className="muted">{tr("Review the short guide to importing a log and using optional AI features.", "Öffnen Sie die Kurzanleitung zum Log-Import und zu optionalen KI-Funktionen.")}</p>
-          <button className="ghost" onClick={onStartOnboarding} type="button">{tr("Replay guide", "Anleitung erneut anzeigen")}</button>
-        </section>
+          {status && loadStatus !== "error" && <p className={`settings-inline-status ${status.tone}`} role={status.tone === "error" ? "alert" : "status"}>{status.message}</p>}
+        </form>
+
+        <div className="settings-utility-stack">
+          <section className="settings-section settings-privacy" aria-labelledby="settings-privacy-title">
+            <div className="settings-section-heading">
+              <ShieldCheck aria-hidden="true" size={22} />
+              <div>
+                <h2 id="settings-privacy-title">{tr("Data and privacy", "Daten und Datenschutz")}</h2>
+                <p>{tr("Know what stays on this computer.", "Sehen Sie, was auf diesem Computer bleibt.")}</p>
+              </div>
+            </div>
+            <dl className="settings-trust-list">
+              <div><dt>{tr("Work files", "Arbeitsdateien")}</dt><dd>{tr("Stored locally", "Lokal gespeichert")}</dd></div>
+              <div>
+                <dt>{tr("Saved API key", "Gespeicherter API-Schlüssel")}</dt>
+                <dd>{loadStatus === "loading" ? tr("Checking...", "Wird geprüft...") : loadStatus === "error" ? tr("Unavailable", "Nicht verfügbar") : settings?.openai_api_key_configured ? tr("Protected by Windows", "Durch Windows geschützt") : tr("Not stored", "Nicht gespeichert")}</dd>
+              </div>
+              <div>
+                <dt>{tr("AI provider", "KI-Anbieter")}</dt>
+                <dd>{loadStatus === "loading" ? tr("Checking...", "Wird geprüft...") : loadStatus === "error" ? tr("Unavailable", "Nicht verfügbar") : settings?.ai_provider === "openai" ? "OpenAI" : tr("Not used", "Nicht verwendet")}</dd>
+              </div>
+            </dl>
+            <details className="settings-advanced settings-storage-disclosure">
+              <summary>{tr("Storage details and cleanup", "Speicherdetails und Bereinigung")}</summary>
+              <StorageMaintenancePanel />
+            </details>
+          </section>
+
+          <section className="settings-section settings-update" aria-labelledby="settings-update-title">
+            <div className="settings-section-heading">
+              <Download aria-hidden="true" size={22} />
+              <div>
+                <h2 id="settings-update-title">{tr("App updates", "App-Updates")} {updateInfo?.is_preview && <span className="pill warning update-preview">{tr("Preview", "Vorschau")}</span>}</h2>
+                <p>{tr(`Installed: v${settings?.app_version ?? "..."}`, `Installiert: v${settings?.app_version ?? "..."}`)}</p>
+              </div>
+            </div>
+            <div className="settings-update-row">
+              <span>{updateInfo ? tr(`Latest: v${updateInfo.latest_version}`, `Neueste Version: v${updateInfo.latest_version}`) : tr("Latest version not checked", "Neueste Version nicht geprüft")}</span>
+              <div className="button-row">
+                <button className="ghost" onClick={() => void checkUpdates()} type="button">{tr("Check for updates", "Nach Updates suchen")}</button>
+                {updateInfo?.update_available && <button onClick={onOpenUpdate} type="button">{tr("Update now", "Jetzt aktualisieren")}</button>}
+              </div>
+            </div>
+            {updateStatus && <p className="settings-inline-status" role="status">{updateStatus}</p>}
+          </section>
+
+          <section className="settings-section settings-help" aria-labelledby="settings-help-title">
+            <div className="settings-section-heading">
+              <CircleHelp aria-hidden="true" size={22} />
+              <div>
+                <h2 id="settings-help-title">{tr("Setup guide", "Einrichtungsanleitung")}</h2>
+                <p>{tr("Review language, AI, and file setup.", "Sprache, KI und Dateieinrichtung erneut ansehen.")}</p>
+              </div>
+            </div>
+            <button className="ghost" onClick={onStartOnboarding} type="button">{tr("Replay setup guide", "Einrichtungsanleitung erneut anzeigen")}</button>
+          </section>
+        </div>
       </div>
-      <StorageMaintenancePanel />
     </section>
   );
 }
 
 function StorageMaintenancePanel() {
   const [areas, setAreas] = useState<StorageAreaStatus[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
 
   async function refresh() {
+    setLoading(true);
     try {
       setAreas((await getStorageStatus()).areas);
     } catch (error) {
       setStatus(readUiError(error));
+    } finally {
+      setLoading(false);
     }
   }
 
@@ -240,45 +360,62 @@ function StorageMaintenancePanel() {
   }, []);
 
   async function clearCaches() {
+    if (busy) return;
+    setBusy(true);
     setStatus(tr("Clearing caches...", "Caches werden gelöscht..."));
-    await clearStorageCaches();
-    await refresh();
-    setStatus(tr("Caches cleared.", "Caches gelöscht."));
+    try {
+      await clearStorageCaches();
+      await refresh();
+      setStatus(tr("Caches cleared.", "Caches gelöscht."));
+    } catch (error) {
+      setStatus(readUiError(error));
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function clearRuntime() {
+    if (busy || !window.confirm(tr("Remove saved analysis run files? Imported work files will be kept.", "Gespeicherte Analysedateien entfernen? Importierte Arbeitsdateien bleiben erhalten."))) return;
+    setBusy(true);
     setStatus(tr("Clearing runtime artifacts...", "Analysedateien werden gelöscht..."));
-    await clearRuntimeArtifacts();
-    await refresh();
-    setStatus(tr("Runtime artifacts cleared. Uploaded logs and documents were kept.", "Analysedateien gelöscht. Hochgeladene Logs und Dokumente bleiben erhalten."));
+    try {
+      await clearRuntimeArtifacts();
+      await refresh();
+      setStatus(tr("Analysis run files removed. Imported work files were kept.", "Analysedateien entfernt. Importierte Arbeitsdateien wurden beibehalten."));
+    } catch (error) {
+      setStatus(readUiError(error));
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
-    <section className="panel settings-card settings-storage">
+    <div className="settings-storage-content">
       <div className="storage-card-header">
-        <h3>{tr("Local storage", "Lokaler Speicher")}</h3>
+        <p>{tr("Caches and analysis run files can be rebuilt. Imported work files are kept.", "Caches und Analysedateien können neu erstellt werden. Importierte Arbeitsdateien bleiben erhalten.")}</p>
         <div className="storage-actions">
-          <button aria-label={tr("Clear caches", "Caches löschen")} className="ghost" onClick={() => void clearCaches()} title={tr("Clear caches", "Caches löschen")} type="button">
+          <button aria-label={tr("Clear caches", "Caches löschen")} className="ghost" disabled={busy} onClick={() => void clearCaches()} title={tr("Clear caches", "Caches löschen")} type="button">
             <Trash2 aria-hidden="true" size={15} />
-            {tr("Caches", "Caches")}
+            {tr("Clear caches", "Caches löschen")}
           </button>
-          <button aria-label={tr("Clear run artifacts", "Analysedateien löschen")} className="ghost" onClick={() => void clearRuntime()} title={tr("Clear run artifacts", "Analysedateien löschen")} type="button">
+          <button aria-label={tr("Remove analysis run files", "Analysedateien entfernen")} className="ghost settings-remove-files" disabled={busy} onClick={() => void clearRuntime()} title={tr("Remove analysis run files", "Analysedateien entfernen")} type="button">
             <Trash2 aria-hidden="true" size={15} />
-            {tr("Runs", "Läufe")}
+            {tr("Remove run files", "Analysedateien entfernen")}
           </button>
         </div>
       </div>
-      <p className="muted">{tr("Confirmed imports are kept as compressed analysis logs. Documents are user data; caches and run artifacts can be rebuilt.", "Bestätigte Importe werden als komprimierte Analyselogs gespeichert. Dokumente sind Nutzerdaten; Caches und Analysedateien können neu erstellt werden.")}</p>
       <div className="storage-area-list">
-        {areas.map((area) => (
+        {loading && <p className="settings-storage-empty">{tr("Checking local storage...", "Lokaler Speicher wird geprüft...")}</p>}
+        {!loading && areas.map((area) => (
           <div key={area.name} className="storage-area-row">
             <span>{area.name}</span>
             <strong>{formatBytes(area.size_bytes)}</strong>
             <small>{area.kind.replace("_", " ")}</small>
           </div>
         ))}
+        {!loading && !areas.length && <p className="settings-storage-empty">{tr("Nothing is stored in these areas yet.", "In diesen Bereichen ist noch nichts gespeichert.")}</p>}
       </div>
-      {status && <p className="muted">{status}</p>}
-    </section>
+      {status && <p className="settings-inline-status" role="status">{status}</p>}
+    </div>
   );
 }
