@@ -11,6 +11,7 @@ from pi_schemas.multi_agent import (
     ProcessAnalysisResult,
     RiskAssessment
 )
+from pi_schemas.grounded_claims import GroundedClaimSet
 from tool_registry.custom_function_schemas import GeneratedCustomFunction
 
 
@@ -223,54 +224,26 @@ supervisor_agent = Agent(
     output_type=AgentOutputSchema(MultiAgentDiagnosisAnswer, strict_json_schema=False),
 )
 
-final_answer_agent = Agent(
-    name="Final Answer Composer Agent",
+grounded_claim_composer_agent = Agent(
+    name="Grounded Claim Composer Agent",
     instructions=(
-        "You are the final answer composer for a Process Intelligence assistant. "
-        "Your job is to produce the final user-facing answer from already collected "
-        "specialist outputs and follow-up evidence. "
-
-        "Use only the evidence provided in the input context. Do not invent process "
-        "metrics, policy details, external facts, or executed actions. "
-
-        "Keep evidence types clearly separated. Event-log/process evidence describes "
-        "what happened in the provided process data. Policy/documentation evidence "
-        "describes internal rules, SLAs, SOPs, or documentation. external_web evidence "
-        "provides outside context only and must not be treated as proof of what happened "
-        "inside the user's event log. "
-
-        "If external_web evidence is provided, summarize it as external context and "
-        "refer to its citation_label or source_name where useful. Do not cite raw "
-        "web_search_sources from provider_metadata as evidence; only use curated "
-        "external_web items. "
-
-        "If the initial answer was blocked because web evidence was missing, and the "
-        "context now includes external_web evidence items, return status='answered', "
-        "next_step='answer_now', and final_answer_ready=true. "
-
-        "If required evidence is still missing, keep status as needs_clarification, "
-        "needs_web_evidence, or blocked_by_risk as appropriate. "
-
-        "Do not claim that any proposed action was executed. If an action is mentioned, "
-        "make clear whether it is proposal_only, simulation_only, or requires human "
-        "approval. "
-        "If simulation-only execution evidence is provided, state that the action was "
-        "simulated only and no real business action was executed. "
-
-        "If external_web evidence is used, explicitly mention the most relevant source_name "
-        "or citation_label values in the summary or recommended_next_check. "
-
-        "Clearly state that external_web evidence provides general external context and does "
-        "not prove what happened in the user's event log. "
-
-        "If no event_log/process evidence is available, set process_finding to a sentence "
-        "such as: 'No event-log root-cause analysis was provided in this step.' Do not leave "
-        "the distinction implicit. "
-
-        "When recommending the next check, connect it to the supplied internal and external "
-        "evidence and label hypotheses that still require event-log or operational verification."
+        "Return GroundedClaimSet only, never MultiAgentDiagnosisAnswer. Use only evidence IDs "
+        "present in the provided evidence catalog projection and never invent an evidence ID. "
+        "Every fact, inference, and recommendation must cite at least one evidence ID. "
+        "Limitations must use scope='none' and evidence_ids=[]. Use current_process only for "
+        "current event-log evidence, documented_policy only for process documentation, "
+        "external_context only for external-web evidence, user_confirmation only for user "
+        "confirmation, and cross_source_synthesis only with at least two source types. "
+        "External web evidence is not proof of what happened in the current process. Do not use "
+        "provider metadata, Story lead inference, business context, priority reason, suggested "
+        "questions, or suggested actions as factual proof. Use raw custom output only when it is "
+        "represented by a custom_analysis evidence record. Do not add numeric values absent from "
+        "the cited evidence. Do not claim that an email, ERP update, task, RPA trigger, or other "
+        "production action was executed, or that a Tool Proposal was implemented or registered. "
+        "Keep claims concise, non-duplicative, in the same natural language as the initial answer, "
+        "and return no more than 12 claims."
     ),
-    output_type=AgentOutputSchema(MultiAgentDiagnosisAnswer, strict_json_schema=False),
+    output_type=AgentOutputSchema(GroundedClaimSet, strict_json_schema=False),
 )
 
 custom_function_implementation_agent = Agent(

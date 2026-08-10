@@ -12,9 +12,14 @@ import pandas as pd
 from openai import OpenAI, OpenAIError
 from pydantic import BaseModel, Field
 
+from pi_schemas.evidence import (
+    EvidenceRef,
+    evidence_ids,
+    unknown_evidence_ids,
+    unsupported_number_tokens,
+)
 from process_app.schemas.api_process_story import (
     ConfidenceAssessment,
-    EvidenceRef,
     InferenceAlternative,
     Limitation,
     ProcessFinding,
@@ -1409,8 +1414,8 @@ def _validated_ai_priority(
         alternatives = [
             identifier for identifier in candidates if identifier != selection.selected_finding_id
         ][:1]
-    selected_evidence = {reference.evidence_id for reference in selected.evidence_refs}
-    if not set(selection.cited_evidence_refs).issubset(selected_evidence):
+    selected_evidence = evidence_ids(selected.evidence_refs)
+    if unknown_evidence_ids(selection.cited_evidence_refs, selected_evidence):
         raise ValueError("AI cited evidence outside the selected finding.")
     reason = selection.why_this_was_prioritized.strip()
     if len([part for part in re.split(r"[.!?]+", reason) if part.strip()]) > 2:
@@ -1420,17 +1425,17 @@ def _validated_ai_priority(
         selection.inference.model_dump(mode="json") if selection.inference else {},
         ensure_ascii=False,
     )
-    if not _number_tokens(f"{reason} {inference_text}").issubset(_number_tokens(evidence_text)):
+    if unsupported_number_tokens(f"{reason} {inference_text}", evidence_text):
         raise ValueError("AI priority explanation introduced an unsupported number.")
     if re.search(r"\b(finding|candidate|rank.?score|journey|mapping)\b", reason, re.I):
         raise ValueError("AI priority explanation exposed internal terminology.")
     inference = None
     if selection.inference:
-        known_evidence = {
-            reference.evidence_id
+        known_evidence = evidence_ids(
+            reference
             for finding in story.findings
             for reference in finding.evidence_refs
-        }
+        )
         cited_inference = {
             *selection.inference.supporting_evidence_refs,
             *selection.inference.counterevidence_refs,
@@ -1445,7 +1450,7 @@ def _validated_ai_priority(
                 for reference in solution.supporting_evidence_refs
             ),
         }
-        if cited_inference - known_evidence:
+        if unknown_evidence_ids(cited_inference, known_evidence):
             raise ValueError("AI inference cited evidence outside the supplied Story.")
         inference_payload = selection.inference.model_dump(mode="json")
         inference_payload["hypothesis"] = _sanitize_hypothesis(inference_payload["hypothesis"], language)
@@ -1458,7 +1463,7 @@ def _validated_ai_priority(
         inference_payload["solution_options"] = [
             solution.model_dump(mode="json")
             for solution in selection.inference.solution_options
-            if set(solution.supporting_evidence_refs).issubset(selected_evidence)
+            if not unknown_evidence_ids(solution.supporting_evidence_refs, selected_evidence)
             and _solution_uses_direct_language(solution, language)
             and not re.search(
                 r"\b(bottleneck|handoff|process[ -]?mining)\b",
@@ -1534,10 +1539,6 @@ def _solution_uses_direct_language(solution: StorySolutionOption, language: str)
         first_step,
         re.I,
     )
-
-
-def _number_tokens(value: str) -> set[str]:
-    return set(re.findall(r"(?<![\w-])\d+(?:[.,]\d+)?%?", value))
 
 
 def _long_wait_confidence(

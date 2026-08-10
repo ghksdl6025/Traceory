@@ -15,6 +15,13 @@ class MissingRiskAssessmentError(ValueError):
     pass
 
 
+def missing_risk_block_notice() -> str:
+    return (
+        "The proposed action was blocked because no risk assessment was provided. "
+        "No approval request or simulation was created."
+    )
+
+
 def classify_action_governance(answer: MultiAgentDiagnosisAnswer) -> ActionGovernance:
     action = answer.proposed_action
     if action is None or action.action_type == "no_action":
@@ -96,10 +103,7 @@ def enforce_governance_and_consistency(
     """Apply schema-level action safety checks after supervisor output."""
 
     if classify_action_governance(answer) == "invalid_missing_risk":
-        note = (
-            "The proposed action was blocked because no risk assessment was provided. "
-            "No approval request or simulation was created."
-        )
+        note = missing_risk_block_notice()
         missing_items = list(answer.missing_items)
         if "risk assessment for proposed action" not in missing_items:
             missing_items.append("risk assessment for proposed action")

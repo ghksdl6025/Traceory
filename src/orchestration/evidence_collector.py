@@ -35,14 +35,21 @@ async def collect_evidence(
 
     registry = build_process_analysis_tool_registry()
     registered_tools = {spec.name for spec in registry.list_tools()}
+    steps = list(getattr(tool_plan, "steps", []))
     evidence["analysis_plan"] = {
         "objective": getattr(tool_plan, "objective", ""),
-        "steps": [vars(step) for step in getattr(tool_plan, "steps", [])],
+        "status": "planned" if steps else "empty",
+        "steps": [vars(step) for step in steps],
     }
     evidence["tool_calls"] = []
+    if not steps:
+        evidence["collection_notes"].append(
+            "No valid evidence collection steps were planned."
+        )
+        return evidence
 
     async with ProcessMiningMCPClient(MCP_SERVER_URL) as client:
-        for step in getattr(tool_plan, "steps", []):
+        for step in steps:
             if step.tool_name != "retrieve_process_policy" and step.tool_name not in registered_tools:
                 evidence["tool_calls"].append(
                     {"tool_name": step.tool_name, "status": "rejected", "reason": "Tool is not registered."}

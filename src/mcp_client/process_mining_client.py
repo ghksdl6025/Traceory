@@ -25,7 +25,7 @@ class ProcessMiningMCPClient:
     """
     Small deterministic MCP client for the process mining MCP server.
 
-    This client is used by LangGraph orchestration code, not directly by the LLM.
+    This client is used by deterministic orchestration code, not directly by the LLM.
     """
 
     def __init__(self, server_url: str = DEFAULT_MCP_SERVER_URL) -> None:

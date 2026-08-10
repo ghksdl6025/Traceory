@@ -5,7 +5,12 @@ from process_app.schemas.api_tool_proposals import (
     ToolProposalDecisionRequest,
     ToolProposalResponse,
 )
-from process_app.services.tool_proposal_service import ToolProposalService
+from process_app.services.tool_proposal_service import (
+    ToolProposalDecisionConflict,
+    ToolProposalNotFound,
+    ToolProposalNotReviewable,
+    ToolProposalService,
+)
 
 
 router = APIRouter()
@@ -24,7 +29,23 @@ def decide_tool_proposal(
     proposal_id: str,
     request: ToolProposalDecisionRequest,
 ) -> ToolProposalResponse:
-    response = ToolProposalService().record_decision(proposal_id, request)
-    if response.error == "not_found":
+    try:
+        return ToolProposalService().record_decision(proposal_id, request)
+    except ToolProposalNotFound:
         raise HTTPException(status_code=404, detail=error_detail("tool_proposal_not_found", "Tool proposal not found"))
-    return response
+    except ToolProposalDecisionConflict:
+        raise HTTPException(
+            status_code=409,
+            detail=error_detail(
+                "tool_proposal_decision_conflict",
+                "This proposal already has a conflicting terminal decision.",
+            ),
+        )
+    except ToolProposalNotReviewable:
+        raise HTTPException(
+            status_code=409,
+            detail=error_detail(
+                "tool_proposal_not_reviewable",
+                "This proposal cannot be accepted until its validation issues are resolved.",
+            ),
+        )

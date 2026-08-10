@@ -3,7 +3,6 @@ pandas
 openpyxl
 pypdf
 pydantic
-langgraph
 mcp
 fastapi
 uvicorn

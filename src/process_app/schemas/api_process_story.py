@@ -4,6 +4,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
+from pi_schemas.evidence import EvidenceRef, evidence_ids, unknown_evidence_ids
+
 
 class ConfidenceAssessment(BaseModel):
     level: Literal["low", "medium", "high"]
@@ -47,23 +49,6 @@ class ProcessTransition(BaseModel):
     case_count: int
     event_count: int
     median_waiting_seconds: float | None = None
-
-
-class EvidenceRef(BaseModel):
-    evidence_id: str
-    source_type: Literal[
-        "event_log",
-        "process_documentation",
-        "external_web",
-        "user_confirmation",
-    ]
-    label: str
-    source_log_id: str | None = None
-    case_id: str | None = None
-    source_filename: str | None = None
-    source_row_number: int | None = None
-    event_index: int | None = None
-    value: str | float | int | bool | None = None
 
 
 class FindingComparison(BaseModel):
@@ -185,6 +170,23 @@ class StoryInference(BaseModel):
     prompt_version: str
 
 
+def _inference_evidence_ids(inference: StoryInference) -> set[str]:
+    return {
+        *inference.supporting_evidence_refs,
+        *inference.counterevidence_refs,
+        *(
+            reference
+            for alternative in inference.alternatives
+            for reference in alternative.supporting_evidence_refs
+        ),
+        *(
+            reference
+            for solution in inference.solution_options
+            for reference in solution.supporting_evidence_refs
+        ),
+    }
+
+
 class StoryBusinessContext(BaseModel):
     business_entity: str = Field(min_length=1, max_length=80)
     completion_activities: list[str] = Field(default_factory=list)
@@ -241,25 +243,14 @@ class ProcessStory(BaseModel):
     def validate_inference_evidence(self) -> "ProcessStory":
         if self.inference is None:
             return self
-        available = {
-            reference.evidence_id
+        available = evidence_ids(
+            reference
             for finding in self.findings
             for reference in finding.evidence_refs
-        }
-        cited = {
-            *self.inference.supporting_evidence_refs,
-            *self.inference.counterevidence_refs,
-            *(
-                reference
-                for alternative in self.inference.alternatives
-                for reference in alternative.supporting_evidence_refs
-            ),
-            *(
-                reference
-                for solution in self.inference.solution_options
-                for reference in solution.supporting_evidence_refs
-            ),
-        }
-        if unknown := cited - available:
+        )
+        if unknown := unknown_evidence_ids(
+            _inference_evidence_ids(self.inference),
+            available,
+        ):
             raise ValueError(f"Inference cites unknown evidence: {', '.join(sorted(unknown))}")
         return self

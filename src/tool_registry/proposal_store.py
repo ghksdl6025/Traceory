@@ -1,4 +1,5 @@
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
@@ -126,6 +127,7 @@ class ToolProposalStore:
                 update={
                     "proposal": updated_proposal,
                     "reviews": reviews,
+                    "updated_at": datetime.now(UTC),
                 }
             )
 

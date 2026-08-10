@@ -1,60 +1,48 @@
 from pathlib import Path
 from typing import Any, Callable, Literal
 
-from agents import Runner
 from pydantic import BaseModel, Field
 
-from orchestration.final_answer_composer import compose_final_answer_from_context
+from orchestration.custom_analysis_followup import execute_custom_analysis_followup
+from orchestration.final_answer_composer import (
+    GroundedFinalAnswerResolution,
+    resolve_grounded_final_answer_from_context,
+)
 from orchestration.final_answer_context import (
     FinalAnswerEvidenceContext,
     build_final_answer_evidence_context,
+    build_final_answer_prompt_payload,
 )
 from orchestration.followup_routes import FollowUpRouteResult, handle_multi_agent_follow_up_route
-from orchestration.process_improvement_flow import run_full_process_improvement_flow
-from orchestration.runtime_event_log import RuntimeEventLogger, RuntimeTraceEvent
-from orchestration.action_approval import answer_requires_human_approval
-from orchestration.action_governance import (
-    enforce_governance_and_consistency,
-    suppress_unrequested_action,
+from orchestration.initial_analysis import (
+    ensure_initial_analysis_result,
+    run_initial_analysis,
 )
-from pi_agents.multi_agent_agents import agent_for_model, custom_function_implementation_agent
+from orchestration.runtime_evidence_normalizer import (
+    build_custom_analysis_evidence_catalog,
+    merge_runtime_evidence_catalogs,
+)
+from orchestration.runtime_event_log import RuntimeEventLogger
+from orchestration.runtime_result_builder import (
+    ProcessIntelligenceRuntimeResult,
+    RuntimeStatus,
+    assemble_runtime_result,
+)
+from orchestration.runtime_routes import RuntimeRoute, decide_runtime_route
 from pi_schemas.multi_agent import (
-    ActionExecutionResult,
-    ApprovalRequest,
     MultiAgentDiagnosisAnswer,
     PolicyRetrievalResult,
     SupervisorNextStep,
     WebEvidenceRequest,
 )
-from tool_registry.custom_analysis_registry import CustomAnalysisRegistry
-from tool_registry.custom_function_sandbox import (
-    load_generated_function,
-    run_generated_function_sandbox,
-)
+from pi_schemas.runtime_evidence import RuntimeEvidenceCatalog
+from pi_schemas.grounded_claims import grounding_failure_note, grounding_outcome_note
 from tool_registry.custom_function_schemas import (
     CustomAnalysisExecutionResult,
-    CustomFunctionGenerationRequest,
-    GeneratedCustomFunction,
-    RegisteredCustomAnalysisTool,
     StoredCustomFunctionArtifact,
 )
-from tool_registry.custom_function_store import CustomFunctionArtifactStore
-from tool_registry.custom_function_validator import validate_generated_custom_function
-from tool_registry.proposal_store import ToolProposalStore
-from tools.event_log_tools import load_log
 from web_evidence.provider import WebEvidenceProvider
 
-
-RuntimeStatus = Literal[
-    "answered_without_followup",
-    "answered_after_followup",
-    "approval_pending",
-    "approval_rejected",
-    "answered_after_approval",
-    "followup_pending",
-    "blocked",
-    "failed",
-]
 
 RuntimeDecision = Literal["approve", "reject", "skip"]
 
@@ -64,28 +52,6 @@ class CustomFunctionGenerationDecisionPrompt(BaseModel):
     proposed_tool_name: str | None = None
     purpose: str | None = None
     safety_limits: list[str] = Field(default_factory=list)
-
-
-class ProcessIntelligenceRuntimeResult(BaseModel):
-    user_input: str
-    initial_flow_result: dict[str, Any]
-    initial_answer: MultiAgentDiagnosisAnswer
-    followup_result: FollowUpRouteResult | None = None
-    final_answer_context: FinalAnswerEvidenceContext | None = None
-    final_answer: MultiAgentDiagnosisAnswer
-    runtime_status: RuntimeStatus
-    notes: list[str] = Field(default_factory=list)
-    runtime_events: list[RuntimeTraceEvent] = Field(default_factory=list)
-    trace_id: str
-    exported_files: dict[str, str] = Field(default_factory=dict)
-    custom_function_artifact: StoredCustomFunctionArtifact | None = None
-    custom_execution_result: CustomAnalysisExecutionResult | None = None
-    approval_required: bool = False
-    approval_request: ApprovalRequest | None = None
-    approval_decision: Literal["approve", "reject", "skip"] | None = None
-    action_execution_result: ActionExecutionResult | None = None
-    simulation_executed: bool = False
-    business_action_executed: bool = False
 
 
 async def run_process_intelligence_runtime(
@@ -108,6 +74,8 @@ async def run_process_intelligence_runtime(
     event_log_path: str | Path | None = None,
     documentation_path: str | Path | None = None,
     analysis_context: dict[str, Any] | None = None,
+    process_story_evidence_catalog: RuntimeEvidenceCatalog | dict[str, Any] | None = None,
+    response_language: Literal["English", "German"] = "English",
     model: str | None = None,
 ) -> ProcessIntelligenceRuntimeResult:
     agent_prompt_context = user_input
@@ -115,6 +83,10 @@ async def run_process_intelligence_runtime(
         raw_user_question if raw_user_question is not None else user_input
     )
     notes: list[str] = []
+    story_evidence_catalog = _validated_optional_evidence_catalog(
+        process_story_evidence_catalog,
+        warning="Selected Process Story evidence catalog could not be validated.",
+    )
     logger = runtime_logger or RuntimeEventLogger()
     runtime_started = logger.started(
         "Runtime started",
@@ -127,47 +99,36 @@ async def run_process_intelligence_runtime(
     )
 
     try:
-        flow_started = logger.started("Full MCP-backed flow started", parent_event_id=runtime_started.event_id)
-        flow_kwargs: dict[str, Any] = {
-            "question": agent_prompt_context,
-            "raw_user_question": effective_raw_user_question,
-            "model": model,
-        }
-        if event_log_path is not None:
-            flow_kwargs["event_log_path"] = str(event_log_path)
-        if documentation_path is not None:
-            flow_kwargs["documentation_path"] = str(documentation_path)
-        if analysis_context:
-            flow_kwargs["analysis_context"] = analysis_context
-        initial_flow_result = await run_full_process_improvement_flow(**flow_kwargs)
-        logger.completed(
-            "Full MCP-backed flow completed",
-            parent_event_id=flow_started.event_id,
-            output_summary=f"status={initial_flow_result.get('status')}",
-            metadata=_flow_metadata(initial_flow_result),
+        initial = ensure_initial_analysis_result(
+            await run_initial_analysis(
+                agent_prompt_context=agent_prompt_context,
+                raw_user_question=effective_raw_user_question,
+                event_log_path=(
+                    str(event_log_path) if event_log_path is not None else None
+                ),
+                documentation_path=(
+                    str(documentation_path) if documentation_path is not None else None
+                ),
+                analysis_context=analysis_context,
+                model=model,
+                runtime_logger=logger,
+                parent_event_id=runtime_started.event_id,
+            ),
+            raw_user_question=effective_raw_user_question,
         )
-        _log_mcp_evidence(logger, initial_flow_result, flow_started.event_id)
-        initial_answer = _enforce_followup_contract(
-            enforce_governance_and_consistency(
-                suppress_unrequested_action(
-                    _extract_initial_answer(initial_flow_result),
-                    raw_user_question=effective_raw_user_question,
-                )
-            )
+        initial_flow_result = initial.compatibility_dict()
+        base_evidence_catalog = merge_runtime_evidence_catalogs(
+            story_evidence_catalog,
+            initial.evidence_catalog,
         )
-        logger.completed(
-            "Initial answer extracted",
-            parent_event_id=flow_started.event_id,
-            agent_name="supervisor_agent",
-            output_summary=f"status={initial_answer.status}; next_step={_next_step(initial_answer).value}",
-        )
+        initial_answer = initial.normalized_answer
     except Exception as exc:
         answer = _failure_answer(
             effective_raw_user_question,
             f"Runtime failed before follow-up: {exc}",
         )
         logger.failed("Runtime failed", str(exc), parent_event_id=runtime_started.event_id)
-        return _result(
+        return assemble_runtime_result(
             logger=logger,
             export_trace_dir=export_trace_dir,
             user_input=effective_raw_user_question,
@@ -176,30 +137,6 @@ async def run_process_intelligence_runtime(
             final_answer=answer,
             runtime_status="failed",
             notes=[f"{type(exc).__name__}: {exc}"],
-        )
-
-    if initial_answer.status == "blocked_by_risk":
-        logger.completed(
-            "Action governance blocked",
-            parent_event_id=runtime_started.event_id,
-            route="blocked_by_risk",
-            output_summary="Missing risk assessment; approval and simulation skipped.",
-        )
-        logger.skipped(
-            "Follow-up route skipped",
-            parent_event_id=runtime_started.event_id,
-            route="blocked_by_risk",
-        )
-        logger.completed("Runtime completed", parent_event_id=runtime_started.event_id)
-        return _result(
-            logger=logger,
-            export_trace_dir=export_trace_dir,
-            user_input=effective_raw_user_question,
-            initial_flow_result=initial_flow_result,
-            initial_answer=initial_answer,
-            final_answer=initial_answer,
-            runtime_status="blocked",
-            notes=notes,
         )
 
     if force_web_followup:
@@ -211,49 +148,155 @@ async def run_process_intelligence_runtime(
             route="request_web_evidence",
         )
 
+    route = decide_runtime_route(
+        initial_answer,
+        allow_custom_analysis=allow_custom_function_generation,
+    )
     next_step = _next_step(initial_answer)
+    logger.completed(
+        "Route selected",
+        parent_event_id=runtime_started.event_id,
+        route=route,
+    )
 
-    if next_step == SupervisorNextStep.REQUEST_HUMAN_APPROVAL:
+    return await _execute_runtime_route(
+        route=route,
+        next_step=next_step,
+        logger=logger,
+        runtime_started_event_id=runtime_started.event_id,
+        export_trace_dir=export_trace_dir,
+        raw_user_question=effective_raw_user_question,
+        initial_flow_result=initial_flow_result,
+        initial_answer=initial_answer,
+        base_evidence_catalog=base_evidence_catalog,
+        notes=notes,
+        response_language=response_language,
+        model=model,
+        proposal_store_path=proposal_store_path,
+        web_evidence_provider=web_evidence_provider,
+        custom_function_generation_decision=custom_function_generation_decision,
+        custom_function_generation_decision_provider=custom_function_generation_decision_provider,
+        auto_register_readonly_custom_function=auto_register_readonly_custom_function,
+        execute_registered_custom_function_once=execute_registered_custom_function_once,
+        custom_function_artifact_root=custom_function_artifact_root,
+        event_log_path=event_log_path,
+        analysis_context=analysis_context,
+    )
+
+
+async def _execute_runtime_route(
+    *,
+    route: RuntimeRoute,
+    next_step: SupervisorNextStep,
+    logger: RuntimeEventLogger,
+    runtime_started_event_id: str,
+    export_trace_dir: Path | None,
+    raw_user_question: str,
+    initial_flow_result: dict[str, Any],
+    initial_answer: MultiAgentDiagnosisAnswer,
+    base_evidence_catalog: RuntimeEvidenceCatalog,
+    notes: list[str],
+    response_language: Literal["English", "German"],
+    model: str | None,
+    proposal_store_path: Path,
+    web_evidence_provider: WebEvidenceProvider | None,
+    custom_function_generation_decision: RuntimeDecision | None,
+    custom_function_generation_decision_provider: Callable[
+        [CustomFunctionGenerationDecisionPrompt], RuntimeDecision
+    ] | None,
+    auto_register_readonly_custom_function: bool,
+    execute_registered_custom_function_once: bool,
+    custom_function_artifact_root: Path,
+    event_log_path: str | Path | None,
+    analysis_context: dict[str, Any] | None,
+) -> ProcessIntelligenceRuntimeResult:
+    if route == "approval_handoff":
         return _build_approval_pending_result(
             logger=logger,
             export_trace_dir=export_trace_dir,
-            runtime_started_event_id=runtime_started.event_id,
-            raw_user_question=effective_raw_user_question,
+            runtime_started_event_id=runtime_started_event_id,
+            raw_user_question=raw_user_question,
             initial_flow_result=initial_flow_result,
             initial_answer=initial_answer,
             notes=notes,
+            evidence_catalog=base_evidence_catalog,
+            response_language=response_language,
         )
 
-    if next_step == SupervisorNextStep.ANSWER_NOW:
+    if route in {"answer_now", "blocked"}:
+        final_answer_context = build_final_answer_evidence_context(
+            initial_answer=initial_answer,
+            evidence_catalog=base_evidence_catalog,
+            response_language=response_language,
+        )
+        try:
+            resolution = await _compose_grounded_runtime_answer(
+                context=final_answer_context,
+                model=model,
+                logger=logger,
+                parent_event_id=runtime_started_event_id,
+                notes=notes,
+            )
+        except Exception as exc:
+            logger.failed(
+                "Final answer composer failed",
+                str(exc),
+                parent_event_id=runtime_started_event_id,
+                agent_name="grounded_claim_composer_agent",
+            )
+            logger.failed(
+                "Runtime failed",
+                str(exc),
+                parent_event_id=runtime_started_event_id,
+            )
+            return assemble_runtime_result(
+                logger=logger,
+                export_trace_dir=export_trace_dir,
+                user_input=raw_user_question,
+                initial_flow_result=initial_flow_result,
+                initial_answer=initial_answer,
+                final_answer_context=final_answer_context,
+                final_answer=initial_answer,
+                runtime_status="failed",
+                notes=[*notes, f"{type(exc).__name__}: {exc}"],
+            )
+        final_answer = resolution.final_answer
         logger.skipped(
             "Follow-up route skipped",
-            parent_event_id=runtime_started.event_id,
+            parent_event_id=runtime_started_event_id,
             route="none",
-            output_summary="Initial answer is final.",
+            output_summary="Initial answer required no follow-up route.",
         )
-        logger.completed("Runtime completed", parent_event_id=runtime_started.event_id)
-        return _result(
+        runtime_status: RuntimeStatus = "answered_without_followup"
+        if final_answer.status == "blocked_by_risk":
+            runtime_status = "blocked"
+            logger.completed(
+                "Action governance blocked",
+                parent_event_id=runtime_started_event_id,
+                route="blocked_by_risk",
+                output_summary="Missing risk assessment; approval and simulation skipped.",
+            )
+        logger.completed("Runtime completed", parent_event_id=runtime_started_event_id)
+        return assemble_runtime_result(
             logger=logger,
             export_trace_dir=export_trace_dir,
-            user_input=effective_raw_user_question,
+            user_input=raw_user_question,
             initial_flow_result=initial_flow_result,
             initial_answer=initial_answer,
-            final_answer=initial_answer,
-            runtime_status="answered_without_followup",
+            final_answer_context=final_answer_context,
+            final_answer=final_answer,
+            runtime_status=runtime_status,
             notes=notes,
         )
 
-    if next_step not in {
-        SupervisorNextStep.STORE_TOOL_PROPOSAL,
-        SupervisorNextStep.REQUEST_WEB_EVIDENCE,
-    }:
+    if route == "failure":
         notes.append(f"Unsupported follow-up next_step: {next_step}")
-        logger.skipped("Follow-up route skipped", parent_event_id=runtime_started.event_id, route=next_step.value)
-        logger.completed("Runtime completed", parent_event_id=runtime_started.event_id)
-        return _result(
+        logger.skipped("Follow-up route skipped", parent_event_id=runtime_started_event_id, route=next_step.value)
+        logger.completed("Runtime completed", parent_event_id=runtime_started_event_id)
+        return assemble_runtime_result(
             logger=logger,
             export_trace_dir=export_trace_dir,
-            user_input=effective_raw_user_question,
+            user_input=raw_user_question,
             initial_flow_result=initial_flow_result,
             initial_answer=initial_answer,
             final_answer=initial_answer,
@@ -263,17 +306,17 @@ async def run_process_intelligence_runtime(
 
     followup_started = logger.started(
         "Follow-up route started",
-        parent_event_id=runtime_started.event_id,
+        parent_event_id=runtime_started_event_id,
         route=next_step.value,
     )
-    if next_step == SupervisorNextStep.REQUEST_WEB_EVIDENCE:
+    if route == "web_followup":
         logger.completed(
             "Web evidence requested",
             parent_event_id=followup_started.event_id,
             route=next_step.value,
             evidence_type="external_web",
         )
-    if next_step == SupervisorNextStep.STORE_TOOL_PROPOSAL:
+    if route in {"tool_proposal", "custom_analysis"}:
         logger.completed(
             "Tool proposal requested",
             parent_event_id=followup_started.event_id,
@@ -288,11 +331,11 @@ async def run_process_intelligence_runtime(
     _log_followup_result(logger, followup_result, followup_started.event_id)
 
     if followup_result.status == "pending":
-        logger.pending("Runtime completed", parent_event_id=runtime_started.event_id)
-        return _result(
+        logger.pending("Runtime completed", parent_event_id=runtime_started_event_id)
+        return assemble_runtime_result(
             logger=logger,
             export_trace_dir=export_trace_dir,
-            user_input=effective_raw_user_question,
+            user_input=raw_user_question,
             initial_flow_result=initial_flow_result,
             initial_answer=initial_answer,
             followup_result=followup_result,
@@ -302,11 +345,11 @@ async def run_process_intelligence_runtime(
         )
 
     if followup_result.status == "failed":
-        logger.failed("Runtime failed", followup_result.message, parent_event_id=runtime_started.event_id)
-        return _result(
+        logger.failed("Runtime failed", followup_result.message, parent_event_id=runtime_started_event_id)
+        return assemble_runtime_result(
             logger=logger,
             export_trace_dir=export_trace_dir,
-            user_input=effective_raw_user_question,
+            user_input=raw_user_question,
             initial_flow_result=initial_flow_result,
             initial_answer=initial_answer,
             followup_result=followup_result,
@@ -318,31 +361,32 @@ async def run_process_intelligence_runtime(
     final_answer_context = build_final_answer_evidence_context(
         initial_answer=initial_answer,
         followup_result=followup_result,
+        evidence_catalog=base_evidence_catalog,
+        response_language=response_language,
     )
-    logger.completed(
-        "Final answer context built",
-        parent_event_id=followup_started.event_id,
-        evidence_type="external_web" if final_answer_context.external_web_evidence else None,
-        metadata={"external_web_items": _web_item_count(followup_result)},
-    )
-
-    if next_step == SupervisorNextStep.REQUEST_WEB_EVIDENCE:
-        compose_started = logger.started("Final answer composer started", parent_event_id=followup_started.event_id, agent_name="final_answer_agent")
+    if route == "web_followup":
+        _log_final_answer_context(
+            logger=logger,
+            parent_event_id=followup_started.event_id,
+            followup_result=followup_result,
+            context=final_answer_context,
+        )
         try:
-            final_answer = await _compose_final_answer(final_answer_context, model)
-            logger.completed(
-                "Final answer composer completed",
-                parent_event_id=compose_started.event_id,
-                agent_name="final_answer_agent",
-                output_summary=f"status={final_answer.status}",
+            resolution = await _compose_grounded_runtime_answer(
+                context=final_answer_context,
+                model=model,
+                logger=logger,
+                parent_event_id=followup_started.event_id,
+                notes=notes,
             )
+            final_answer = resolution.final_answer
         except Exception as exc:
-            logger.failed("Final answer composer failed", str(exc), parent_event_id=compose_started.event_id, agent_name="final_answer_agent")
-            logger.failed("Runtime failed", str(exc), parent_event_id=runtime_started.event_id)
-            return _result(
+            logger.failed("Final answer composer failed", str(exc), parent_event_id=followup_started.event_id, agent_name="grounded_claim_composer_agent")
+            logger.failed("Runtime failed", str(exc), parent_event_id=runtime_started_event_id)
+            return assemble_runtime_result(
                 logger=logger,
                 export_trace_dir=export_trace_dir,
-                user_input=effective_raw_user_question,
+                user_input=raw_user_question,
                 initial_flow_result=initial_flow_result,
                 initial_answer=initial_answer,
                 followup_result=followup_result,
@@ -352,17 +396,17 @@ async def run_process_intelligence_runtime(
                 notes=[*notes, f"{type(exc).__name__}: {exc}"],
             )
     else:
-        final_answer = initial_answer
+        final_answer = _tool_proposal_control_answer(initial_answer, response_language)
         notes.append("Tool proposal was stored for review only; no tool was registered or executed.")
         custom_artifact = None
         custom_execution_result = None
-        if allow_custom_function_generation:
+        if route == "custom_analysis":
             custom_function_generation_decision = _custom_generation_decision(
                 followup_result=followup_result,
                 decision=custom_function_generation_decision,
                 provider=custom_function_generation_decision_provider,
             )
-            custom_artifact, custom_execution_result = await _handle_custom_function_lifecycle(
+            custom_artifact, custom_execution_result = await execute_custom_analysis_followup(
                 logger=logger,
                 parent_event_id=followup_started.event_id,
                 followup_result=followup_result,
@@ -374,44 +418,70 @@ async def run_process_intelligence_runtime(
                 event_log_path=event_log_path,
                 model=model,
             )
-            if custom_execution_result and custom_execution_result.executed_once:
-                followup_result.metadata["custom_execution_result"] = custom_execution_result.model_dump(mode="json")
-                final_answer_context = build_final_answer_evidence_context(
-                    initial_answer=initial_answer,
-                    followup_result=followup_result,
+            if custom_execution_result is not None:
+                followup_result.metadata["custom_execution_result"] = (
+                    custom_execution_result.model_dump(mode="python")
                 )
-                compose_started = logger.started(
-                    "Final answer composer started",
+            custom_catalog = build_custom_analysis_evidence_catalog(
+                execution_result=custom_execution_result,
+                implementation_sha256=(
+                    custom_artifact.implementation_sha256
+                    if custom_artifact is not None
+                    else None
+                ),
+                analysis_context=analysis_context,
+            )
+            final_answer_context = build_final_answer_evidence_context(
+                initial_answer=initial_answer,
+                followup_result=followup_result,
+                evidence_catalog=merge_runtime_evidence_catalogs(
+                    final_answer_context.evidence_catalog,
+                    custom_catalog,
+                ),
+                response_language=response_language,
+            )
+            if custom_catalog.records:
+                resolution = await _compose_grounded_runtime_answer(
+                    context=final_answer_context,
+                    model=model,
+                    logger=logger,
                     parent_event_id=followup_started.event_id,
-                    agent_name="final_answer_agent",
+                    notes=notes,
                 )
-                final_answer = await _compose_final_answer(final_answer_context, model)
-                logger.completed(
-                    "Final answer composer completed",
-                    parent_event_id=compose_started.event_id,
-                    agent_name="final_answer_agent",
-                    output_summary=f"status={final_answer.status}",
-                )
+                final_answer = resolution.final_answer
                 notes.append("Custom read-only function executed once as event_log evidence.")
             elif custom_function_generation_decision == "reject":
                 notes.append("Custom function generation was rejected; proposal remained stored only.")
             else:
                 notes.append("Custom function generation was skipped or failed; proposal remained stored only.")
+        if final_answer.status == "needs_tool_proposal":
+            final_answer_context = build_final_answer_evidence_context(
+                initial_answer=final_answer,
+                followup_result=followup_result,
+                evidence_catalog=base_evidence_catalog,
+                response_language=response_language,
+            )
+        _log_final_answer_context(
+            logger=logger,
+            parent_event_id=followup_started.event_id,
+            followup_result=followup_result,
+            context=final_answer_context,
+        )
 
     runtime_status = "answered_after_followup"
     if final_answer.status == "blocked_by_risk":
         runtime_status = "blocked"
         logger.completed(
             "Action governance blocked",
-            parent_event_id=runtime_started.event_id,
+            parent_event_id=runtime_started_event_id,
             route="blocked_by_risk",
             output_summary="Final answer action lacked a risk assessment.",
         )
-    logger.completed("Runtime completed", parent_event_id=runtime_started.event_id)
-    return _result(
+    logger.completed("Runtime completed", parent_event_id=runtime_started_event_id)
+    return assemble_runtime_result(
         logger=logger,
         export_trace_dir=export_trace_dir,
-        user_input=effective_raw_user_question,
+        user_input=raw_user_question,
         initial_flow_result=initial_flow_result,
         initial_answer=initial_answer,
         followup_result=followup_result,
@@ -433,6 +503,8 @@ def _build_approval_pending_result(
     initial_flow_result: dict[str, Any],
     initial_answer: MultiAgentDiagnosisAnswer,
     notes: list[str],
+    evidence_catalog: RuntimeEvidenceCatalog,
+    response_language: Literal["English", "German"],
 ) -> ProcessIntelligenceRuntimeResult:
     logger.completed(
         "Action proposal detected",
@@ -453,376 +525,162 @@ def _build_approval_pending_result(
         route=SupervisorNextStep.REQUEST_HUMAN_APPROVAL.value,
         output_summary="Application-layer approval handoff required.",
     )
-    final_answer = _answer_with_action_note(
-        initial_answer,
-        "Human approval is required before the proposed simulation. No simulation or real business action has been executed.",
-        status="approval_pending",
-        next_step=SupervisorNextStep.REQUEST_HUMAN_APPROVAL,
-        final_answer_ready=False,
-    )
+    final_answer = _approval_control_answer(initial_answer, response_language)
     notes.append("Approval handoff required; no approval request has been stored by the core runtime.")
     logger.pending("Runtime completed", parent_event_id=runtime_started_event_id)
-    return _result(
+    return assemble_runtime_result(
         logger=logger,
         export_trace_dir=export_trace_dir,
         user_input=raw_user_question,
         initial_flow_result=initial_flow_result,
         initial_answer=initial_answer,
         final_answer_context=FinalAnswerEvidenceContext(
-            initial_answer=initial_answer,
+            initial_answer=final_answer,
+            evidence_catalog=evidence_catalog,
             ready_for_final_answer=False,
             missing_items=["human approval request"],
+            response_language=response_language,
         ),
         final_answer=final_answer,
         runtime_status="approval_pending",
         notes=notes,
         approval_required=True,
         approval_request=None,
-        approval_decision="skip",
+        approval_decision=None,
     )
 
 
-async def _handle_custom_function_lifecycle(
+async def _resolve_final_answer(
+    context: FinalAnswerEvidenceContext,
+    model: str | None,
+) -> GroundedFinalAnswerResolution:
+    if model:
+        return await resolve_grounded_final_answer_from_context(context, model=model)
+    return await resolve_grounded_final_answer_from_context(context)
+
+
+async def _compose_grounded_runtime_answer(
+    *,
+    context: FinalAnswerEvidenceContext,
+    model: str | None,
+    logger: RuntimeEventLogger,
+    parent_event_id: str,
+    notes: list[str],
+) -> GroundedFinalAnswerResolution:
+    compose_started = logger.started(
+        "Final answer composer started",
+        parent_event_id=parent_event_id,
+        agent_name="grounded_claim_composer_agent",
+    )
+    resolution = await _resolve_final_answer(context, model)
+    _append_grounding_notes(notes, resolution)
+    logger.completed(
+        "Final answer composer completed",
+        parent_event_id=compose_started.event_id,
+        agent_name="grounded_claim_composer_agent",
+        output_summary=f"status={resolution.final_answer.status}",
+        metadata=_grounding_resolution_metadata(resolution),
+    )
+    return resolution
+
+
+def _append_grounding_notes(
+    notes: list[str],
+    resolution: GroundedFinalAnswerResolution,
+) -> None:
+    markers = [grounding_outcome_note(resolution.mode)]
+    if resolution.failure_code is not None:
+        markers.append(grounding_failure_note(resolution.failure_code))
+    for marker in markers:
+        if marker not in notes:
+            notes.append(marker)
+
+
+def _grounding_resolution_metadata(
+    resolution: GroundedFinalAnswerResolution,
+) -> dict[str, Any]:
+    return {
+        "grounding_outcome": resolution.mode,
+        "claim_count": resolution.generated_claim_count,
+        "accepted_claim_count": resolution.accepted_claim_count,
+        "rejected_claim_count": resolution.rejected_claim_count,
+        "grounding_issue_count": resolution.grounding_issue_count,
+        "grounding_failure_code": resolution.failure_code,
+        "composer_agent_call_count": resolution.composer_agent_call_count,
+    }
+
+
+def _validated_optional_evidence_catalog(
+    value: RuntimeEvidenceCatalog | dict[str, Any] | None,
+    *,
+    warning: str,
+) -> RuntimeEvidenceCatalog:
+    if value is None:
+        return RuntimeEvidenceCatalog()
+    if isinstance(value, RuntimeEvidenceCatalog):
+        return value.model_copy(deep=True)
+    try:
+        return RuntimeEvidenceCatalog.model_validate(value)
+    except Exception:
+        return RuntimeEvidenceCatalog(warnings=[warning])
+
+
+def _evidence_catalog_counts(
+    catalog: RuntimeEvidenceCatalog,
+) -> dict[str, int]:
+    return {
+        "event_log_record_count": sum(
+            record.reference.source_type == "event_log" for record in catalog.records
+        ),
+        "process_documentation_record_count": sum(
+            record.reference.source_type == "process_documentation"
+            for record in catalog.records
+        ),
+        "external_web_record_count": sum(
+            record.reference.source_type == "external_web" for record in catalog.records
+        ),
+        "process_story_record_count": sum(
+            record.origin == "process_story" for record in catalog.records
+        ),
+        "custom_analysis_record_count": sum(
+            record.origin == "custom_analysis" for record in catalog.records
+        ),
+    }
+
+
+def _log_final_answer_context(
     *,
     logger: RuntimeEventLogger,
     parent_event_id: str,
     followup_result: FollowUpRouteResult,
-    proposal_store_path: Path,
-    artifact_root: Path,
-    decision: RuntimeDecision,
-    auto_register: bool,
-    execute_once: bool,
-    event_log_path: str | Path | None,
-    model: str | None,
-) -> tuple[StoredCustomFunctionArtifact | None, CustomAnalysisExecutionResult | None]:
-    proposal_id = followup_result.metadata.get("proposal_id")
-    if not proposal_id:
-        logger.failed("Custom function generation failed", "Missing proposal_id", parent_event_id=parent_event_id)
-        return None, None
-
-    logger.completed(
-        "Custom function generation approval requested",
-        parent_event_id=parent_event_id,
-        proposal_id=proposal_id,
-    )
-    if decision != "approve":
-        activity = "Custom function generation rejected" if decision == "reject" else "Custom function registration skipped"
-        logger.skipped(activity, parent_event_id=parent_event_id, proposal_id=proposal_id)
-        return None, None
-
-    logger.completed(
-        "Custom function generation approved",
-        parent_event_id=parent_event_id,
-        proposal_id=proposal_id,
-    )
-    stored = ToolProposalStore(proposal_store_path).get_proposal(proposal_id)
-    request = CustomFunctionGenerationRequest(
-        proposal_id=proposal_id,
-        proposed_tool_name=stored.proposal.name,
-        purpose=stored.proposal.description,
-        user_visible_generation_plan=(
-            "Generate one read-only Python event-log analysis function, validate it, "
-            "sandbox-test it, and optionally register it in the custom read-only registry."
-        ),
-        input_schema=stored.proposal.input_schema,
-        output_schema=stored.proposal.output_schema,
-    )
-
-    implementation_started = logger.started(
-        "Custom function implementation started",
-        parent_event_id=parent_event_id,
-        agent_name="custom_function_implementation_agent",
-        proposal_id=proposal_id,
-    )
-    try:
-        if model:
-            generated = await generate_custom_function_implementation(request, model=model)
-        else:
-            generated = await generate_custom_function_implementation(request)
-        logger.completed(
-            "Custom function implementation generated",
-            parent_event_id=implementation_started.event_id,
-            agent_name="custom_function_implementation_agent",
-            proposal_id=proposal_id,
-            tool_name=generated.entry_function_name,
-        )
-
-        validation_started = logger.started(
-            "Custom function static validation started",
-            parent_event_id=parent_event_id,
-            proposal_id=proposal_id,
-        )
-        validation_report = validate_generated_custom_function(generated)
-        logger.completed(
-            "Custom function static validation completed",
-            parent_event_id=validation_started.event_id,
-            proposal_id=proposal_id,
-            output_summary=f"valid={validation_report.is_valid}",
-        )
-        artifact_store = CustomFunctionArtifactStore(artifact_root)
-        if not validation_report.is_valid:
-            artifact = artifact_store.store(
-                proposal_id=proposal_id,
-                metadata=request.model_dump(mode="json"),
-                generated=generated,
-                validation_report=validation_report,
-            )
-            logger.failed("Custom function generation failed", "; ".join(validation_report.issues), parent_event_id=parent_event_id, proposal_id=proposal_id)
-            logger.completed("Custom function artifact stored", parent_event_id=parent_event_id, proposal_id=proposal_id)
-            return artifact, None
-
-        sandbox_started = logger.started(
-            "Custom function sandbox test started",
-            parent_event_id=parent_event_id,
-            proposal_id=proposal_id,
-        )
-        sandbox_result = run_generated_function_sandbox(generated)
-        logger.completed(
-            "Custom function sandbox test completed",
-            parent_event_id=sandbox_started.event_id,
-            proposal_id=proposal_id,
-            output_summary=f"passed={sandbox_result.passed}",
-            metadata={
-                "timeout": sandbox_result.timed_out,
-                "duration_ms": sandbox_result.duration_ms,
-                "output_size_chars": sandbox_result.output_size_chars,
-                "error_summary": sandbox_result.error,
-            },
-        )
-        if not sandbox_result.passed:
-            artifact = artifact_store.store(
-                proposal_id=proposal_id,
-                metadata=request.model_dump(mode="json"),
-                generated=generated,
-                validation_report=validation_report,
-                sandbox_result=sandbox_result,
-            )
-            logger.failed("Custom function generation failed", sandbox_result.error or "sandbox failed", parent_event_id=parent_event_id, proposal_id=proposal_id)
-            logger.completed("Custom function artifact stored", parent_event_id=parent_event_id, proposal_id=proposal_id)
-            return artifact, None
-
-        registration = None
-        execution_result = None
-        if auto_register:
-            handler = load_generated_function(generated)
-            registration = RegisteredCustomAnalysisTool(
-                proposal_id=proposal_id,
-                name=generated.proposed_tool_name,
-                description=generated.purpose,
-                entry_function_name=generated.entry_function_name,
-                input_schema=generated.input_schema,
-                output_schema=generated.output_schema,
-            )
-            registry = CustomAnalysisRegistry()
-            try:
-                registry.register(
-                    registration,
-                    handler,
-                    validation_report=validation_report,
-                    sandbox_result=sandbox_result,
-                )
-            except Exception as exc:
-                artifact = artifact_store.store(
-                    proposal_id=proposal_id,
-                    metadata=request.model_dump(mode="json"),
-                    generated=generated,
-                    validation_report=validation_report,
-                    sandbox_result=sandbox_result,
-                )
-                logger.failed("Custom read-only function registration failed", str(exc), parent_event_id=parent_event_id, proposal_id=proposal_id)
-                logger.completed("Custom function artifact stored", parent_event_id=parent_event_id, proposal_id=proposal_id)
-                return artifact, None
-            logger.completed(
-                "Custom read-only function registered",
-                parent_event_id=parent_event_id,
-                proposal_id=proposal_id,
-                tool_name=registration.name,
-            )
-            if execute_once:
-                execution_started = logger.started(
-                    "Custom read-only function execution started",
-                    parent_event_id=parent_event_id,
-                    proposal_id=proposal_id,
-                    tool_name=registration.name,
-                    evidence_type="event_log",
-                )
-                execution_result = registry.call_tool(
-                    registration.name,
-                    _current_event_log_records(event_log_path),
-                )
-                execution_result = execution_result.model_copy(
-                    update={
-                        "validation_status": validation_report.status,
-                        "sandbox_status": sandbox_result.status,
-                        "registration_status": registration.registration_status,
-                        "registered_readonly": registration.registered_readonly,
-                    }
-                )
-                if execution_result.executed_once:
-                    logger.completed(
-                        "Custom read-only function execution completed",
-                        parent_event_id=execution_started.event_id,
-                        proposal_id=proposal_id,
-                        tool_name=registration.name,
-                        evidence_type="event_log",
-                        output_summary="executed_as_event_log_evidence",
-                        metadata={
-                            "timeout": execution_result.timed_out,
-                            "duration_ms": execution_result.duration_ms,
-                            "output_size_chars": execution_result.output_size_chars,
-                            "output_summary": execution_result.output_summary,
-                        },
-                    )
-                else:
-                    logger.failed(
-                        "Custom read-only function execution completed",
-                        execution_result.error or "execution failed",
-                        parent_event_id=execution_started.event_id,
-                        proposal_id=proposal_id,
-                        tool_name=registration.name,
-                        metadata={
-                            "timeout": execution_result.timed_out,
-                            "duration_ms": execution_result.duration_ms,
-                            "output_size_chars": execution_result.output_size_chars,
-                            "error_summary": execution_result.error,
-                        },
-                    )
-        else:
-            logger.skipped("Custom function registration skipped", parent_event_id=parent_event_id, proposal_id=proposal_id)
-
-        artifact = artifact_store.store(
-            proposal_id=proposal_id,
-            metadata=request.model_dump(mode="json"),
-            generated=generated,
-            validation_report=validation_report,
-            sandbox_result=sandbox_result,
-            registration=registration,
-            execution_result=execution_result,
-        )
-        logger.completed("Custom function artifact stored", parent_event_id=parent_event_id, proposal_id=proposal_id)
-        return artifact, execution_result
-    except Exception as exc:
-        logger.failed("Custom function generation failed", str(exc), parent_event_id=parent_event_id, proposal_id=proposal_id)
-        return None, None
-
-
-async def generate_custom_function_implementation(
-    request: CustomFunctionGenerationRequest,
-    model: str | None = None,
-) -> GeneratedCustomFunction:
-    prompt = (
-        "Generate a safe read-only custom process-analysis function for this "
-        "approved proposal. Return GeneratedCustomFunction only.\n\n"
-        f"{request.model_dump_json(indent=2)}"
-    )
-    result = await Runner.run(agent_for_model(custom_function_implementation_agent, model), prompt)
-    output = result.final_output
-    if isinstance(output, GeneratedCustomFunction):
-        return output
-    return GeneratedCustomFunction.model_validate(output)
-
-
-async def _compose_final_answer(
     context: FinalAnswerEvidenceContext,
-    model: str | None,
-) -> MultiAgentDiagnosisAnswer:
-    if model:
-        return await compose_final_answer_from_context(context, model=model)
-    return await compose_final_answer_from_context(context)
-
-
-def _current_event_log_records(event_log_path: str | Path | None = None) -> list[dict[str, Any]]:
-    df = load_log(event_log_path).copy()
-    df["timestamp"] = df["timestamp"].astype(str)
-    return df.to_dict(orient="records")
-
-
-def _extract_initial_answer(flow_result: Any) -> MultiAgentDiagnosisAnswer:
-    if isinstance(flow_result, dict):
-        raw_answer = flow_result.get("agentic_answer") or flow_result.get("final_answer")
-    else:
-        raw_answer = getattr(flow_result, "agentic_answer", None) or getattr(
-            flow_result, "final_answer", None
-        )
-
-    if raw_answer is None:
-        raise ValueError("Initial flow result did not contain an agentic answer.")
-
-    if isinstance(raw_answer, MultiAgentDiagnosisAnswer):
-        return raw_answer
-
-    if isinstance(raw_answer, dict) and raw_answer.get("next_step") == {}:
-        raw_answer = {**raw_answer, "next_step": SupervisorNextStep.ANSWER_NOW}
-
-    return MultiAgentDiagnosisAnswer.model_validate(raw_answer)
+) -> None:
+    prompt_evidence = build_final_answer_prompt_payload(context)["evidence_catalog"]
+    logger.completed(
+        "Final answer context built",
+        parent_event_id=parent_event_id,
+        evidence_type="external_web" if context.external_web_evidence else None,
+        metadata={
+            "external_web_items": _web_item_count(followup_result),
+            "evidence_record_count": len(context.evidence_catalog.records),
+            **_evidence_catalog_counts(context.evidence_catalog),
+            "evidence_warning_count": len(context.evidence_catalog.warnings),
+            "prompt_evidence_record_count": prompt_evidence["included_record_count"],
+            "prompt_evidence_truncated": (
+                prompt_evidence["omitted_record_count"] > 0
+                or any(
+                    record["payload_truncated"]
+                    for record in prompt_evidence["records"]
+                )
+            ),
+        },
+    )
 
 
 def _next_step(answer: MultiAgentDiagnosisAnswer) -> SupervisorNextStep:
     if isinstance(answer.next_step, SupervisorNextStep):
         return answer.next_step
     return SupervisorNextStep(answer.next_step)
-
-
-def _enforce_followup_contract(answer: MultiAgentDiagnosisAnswer) -> MultiAgentDiagnosisAnswer:
-    policy = answer.specialist_outputs.policy_retrieval
-    process = answer.specialist_outputs.process_analysis
-    needs_web = (
-        answer.status == "needs_web_evidence"
-        or (
-            policy is not None
-            and policy.web_evidence_request.needs_web_evidence
-        )
-        or (
-            not answer.final_answer_ready
-            and any(_missing_item_requests_external_evidence(item) for item in answer.missing_items)
-        )
-    )
-    needs_tool_proposal = (
-        process is not None
-        and (
-            process.status == "needs_new_tool"
-            or (
-                process.tool_gap.is_tool_gap
-                and process.tool_gap.proposed_tool_draft is not None
-            )
-        )
-    )
-    if needs_web and _next_step(answer) != SupervisorNextStep.REQUEST_WEB_EVIDENCE:
-        missing_items = list(answer.missing_items)
-        if not missing_items:
-            missing_items.append("external web evidence")
-        return answer.model_copy(
-            update={
-                "status": "needs_web_evidence",
-                "next_step": SupervisorNextStep.REQUEST_WEB_EVIDENCE,
-                "final_answer_ready": False,
-                "missing_items": missing_items,
-            }
-        )
-    if needs_tool_proposal and _next_step(answer) != SupervisorNextStep.STORE_TOOL_PROPOSAL:
-        missing_items = list(answer.missing_items)
-        if not missing_items:
-            missing_items.append("missing process-analysis capability")
-        return answer.model_copy(
-            update={
-                "status": "needs_tool_proposal",
-                "next_step": SupervisorNextStep.STORE_TOOL_PROPOSAL,
-                "final_answer_ready": False,
-                "missing_items": missing_items,
-            }
-        )
-    if (
-        answer_requires_human_approval(answer)
-        and _next_step(answer) != SupervisorNextStep.REQUEST_HUMAN_APPROVAL
-    ):
-        return answer.model_copy(
-            update={
-                "status": "approval_required",
-                "next_step": SupervisorNextStep.REQUEST_HUMAN_APPROVAL,
-                "final_answer_ready": False,
-            }
-        )
-    return answer
 
 
 def _custom_generation_decision(
@@ -855,23 +713,54 @@ def _custom_generation_decision(
     )
 
 
-def _answer_with_action_note(
+def _approval_control_answer(
     answer: MultiAgentDiagnosisAnswer,
-    note: str,
-    *,
-    status: str,
-    next_step: SupervisorNextStep,
-    final_answer_ready: bool,
+    response_language: Literal["English", "German"],
 ) -> MultiAgentDiagnosisAnswer:
-    summary = answer.summary.rstrip()
-    if note not in summary:
-        summary = f"{summary}\n\nAction approval: {note}"
+    summary = (
+        "Vor der vorgeschlagenen Simulation ist eine Freigabe erforderlich. "
+        "Es wurde weder eine Simulation noch eine Produktivaktion ausgeführt."
+        if response_language == "German"
+        else "Human approval is required before the proposed simulation. "
+        "No simulation or production action has been executed."
+    )
     return answer.model_copy(
         update={
-            "status": status,
+            "status": "approval_pending",
             "summary": summary,
-            "next_step": next_step,
-            "final_answer_ready": final_answer_ready,
+            "process_finding": None,
+            "policy_finding": None,
+            "recommended_next_check": None,
+            "next_step": SupervisorNextStep.REQUEST_HUMAN_APPROVAL,
+            "final_answer_ready": False,
+        }
+    )
+
+
+def _tool_proposal_control_answer(
+    answer: MultiAgentDiagnosisAnswer,
+    response_language: Literal["English", "German"],
+) -> MultiAgentDiagnosisAnswer:
+    summary = (
+        "Die vorhandenen schreibgeschützten Analysefunktionen reichen für diese Frage "
+        "nicht aus. Ein Vorschlag wurde zur Prüfung gespeichert. Es wurde kein Code "
+        "erzeugt und die Analyse nicht erneut ausgeführt."
+        if response_language == "German"
+        else "The current read-only analysis capabilities are not sufficient to answer "
+        "this question. A capability proposal was saved for review. No code was generated "
+        "and the analysis was not rerun."
+    )
+    return answer.model_copy(
+        update={
+            "status": "needs_tool_proposal",
+            "summary": summary,
+            "process_finding": None,
+            "policy_finding": None,
+            "recommended_next_check": None,
+            "proposed_action": None,
+            "risk_assessment": None,
+            "next_step": SupervisorNextStep.STORE_TOOL_PROPOSAL,
+            "final_answer_ready": False,
         }
     )
 
@@ -900,54 +789,6 @@ def _failure_answer(raw_user_question: str, reason: str) -> MultiAgentDiagnosisA
         next_step=SupervisorNextStep.ANSWER_NOW,
         final_answer_ready=True,
     )
-
-
-def _missing_item_requests_external_evidence(item: str) -> bool:
-    item_lower = item.lower()
-    return "external" in item_lower or "web evidence" in item_lower
-
-
-def _result(
-    *,
-    logger: RuntimeEventLogger,
-    export_trace_dir: Path | None,
-    **kwargs: Any,
-) -> ProcessIntelligenceRuntimeResult:
-    exported_files = logger.write_all(export_trace_dir) if export_trace_dir else {}
-    return ProcessIntelligenceRuntimeResult(
-        **kwargs,
-        trace_id=logger.trace_id,
-        runtime_events=logger.events,
-        exported_files=exported_files,
-    )
-
-
-def _flow_metadata(flow_result: dict[str, Any]) -> dict[str, Any]:
-    evidence = flow_result.get("deterministic_state", {}).get("collected_evidence", {})
-    return {
-        "mcp_tools_called": _mcp_tools_called(evidence),
-        "evidence_types": _evidence_types(evidence),
-        "approval_required": flow_result.get("approval_required"),
-    }
-
-
-def _log_mcp_evidence(logger: RuntimeEventLogger, flow_result: dict[str, Any], parent_event_id: str) -> None:
-    evidence = flow_result.get("deterministic_state", {}).get("collected_evidence", {})
-    for tool_name in _mcp_tools_called(evidence):
-        logger.completed(
-            "MCP tool called",
-            parent_event_id=parent_event_id,
-            actor="mcp_client",
-            tool_name=tool_name,
-        )
-    for evidence_type in _evidence_types(evidence):
-        activity = "RAG policy retrieved" if evidence_type == "process_documentation" else "MCP evidence collection completed"
-        logger.completed(
-            activity,
-            parent_event_id=parent_event_id,
-            actor="evidence_collector",
-            evidence_type=evidence_type,
-        )
 
 
 def _log_followup_result(logger: RuntimeEventLogger, followup_result: FollowUpRouteResult, parent_event_id: str) -> None:
@@ -992,37 +833,6 @@ def _log_followup_result(logger: RuntimeEventLogger, followup_result: FollowUpRo
             parent_event_id=parent_event_id,
             route=followup_result.route,
         )
-
-
-def _mcp_tools_called(evidence: dict[str, Any]) -> list[str]:
-    tools: list[str] = []
-    if "transition_candidates" in evidence:
-        tools.append("find_transitions")
-    if "activity_statistics" in evidence:
-        tools.append("get_activity_statistics")
-    if "average_waiting_times" in evidence:
-        tools.append("get_average_waiting_times")
-    if "rework_loops" in evidence:
-        tools.append("detect_rework_loops")
-    if "case_durations" in evidence:
-        tools.append("get_case_durations")
-    if "documentation_evidence" in evidence:
-        tools.append("retrieve_process_policy")
-    return tools
-
-
-def _evidence_types(evidence: dict[str, Any]) -> list[str]:
-    types: list[str] = []
-    if (
-        "activity_statistics" in evidence
-        or "average_waiting_times" in evidence
-        or "case_durations" in evidence
-        or "rework_loops" in evidence
-    ):
-        types.append("event_log")
-    if "documentation_evidence" in evidence:
-        types.append("process_documentation")
-    return types
 
 
 def _web_item_count(followup_result: FollowUpRouteResult | None) -> int:

@@ -5,10 +5,6 @@ from agents import Runner
 
 from pi_agents.multi_agent_agents import build_supervisor_agent
 
-from orchestration.action_governance import (
-    enforce_governance_and_consistency,
-    suppress_unrequested_action,
-)
 from orchestration.trace_logger import to_jsonable
 
 async def run_agentic_supervisor(
@@ -19,7 +15,6 @@ async def run_agentic_supervisor(
         trace_id: str,
         analysis_context: Dict[str, Any] | None = None,
         model: str | None = None,
-        raw_user_question: str | None = None,
 ):
     payload = {
         "user_input": user_input,
@@ -64,12 +59,6 @@ async def run_agentic_supervisor(
     )
 
     answer = result.final_output
-    if raw_user_question is not None:
-        answer = suppress_unrequested_action(
-            answer,
-            raw_user_question=raw_user_question,
-        )
-    answer = enforce_governance_and_consistency(answer)
     evidence_keys = [
         key for key in collected_evidence
         if key not in {"tool_source", "mcp_server_url", "collection_notes", "analysis_plan", "tool_calls"}

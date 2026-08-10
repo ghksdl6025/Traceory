@@ -82,16 +82,8 @@ def validate_agent_tool_plan(
         )
         seen.add(name)
 
-    if not any(step.tool_name != "retrieve_process_policy" for step in plan.steps):
-        evidence_key, purpose = STEP_DEFINITIONS["get_activity_statistics"]
-        plan.steps.insert(
-            0,
-            AnalysisStep(
-                tool_name="get_activity_statistics",
-                evidence_key=evidence_key,
-                purpose=purpose,
-            ),
-        )
+    if not plan.steps:
+        plan.planning_notes.append("Planner produced no usable registered tool steps.")
     plan.recommended_tools = [step.tool_name for step in plan.steps]
     plan.required_evidence = [step.evidence_key for step in plan.steps]
     return plan

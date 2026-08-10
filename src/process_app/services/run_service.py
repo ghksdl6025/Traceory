@@ -1,6 +1,5 @@
 import json
 from datetime import UTC, datetime
-from pathlib import Path
 from time import perf_counter
 from typing import Any
 from uuid import uuid4
@@ -13,13 +12,15 @@ from process_app.schemas.api_runs import (
     RunRecord,
     RunResultResponse,
 )
+from process_app.services.artifact_service import ArtifactService
 from process_app.storage.file_store import write_json_atomic
 from process_app.storage.paths import ensure_app_dirs
 
 
 class RunService:
-    def __init__(self) -> None:
+    def __init__(self, artifact_service: ArtifactService | None = None) -> None:
         ensure_app_dirs()
+        self.artifact_service = artifact_service or ArtifactService()
         self._started_perf: dict[str, float] = {}
 
     def create_run(self, *, log_id: str, question: str, options: dict) -> RunRecord:
@@ -51,7 +52,10 @@ class RunService:
     def complete_run(self, run_id: str, result: dict) -> RunResultResponse:
         run = self._require_run(run_id)
         run.duration_ms = self._duration_ms(run_id)
-        normalized = normalize_runtime_result(run, result)
+        artifacts = self.artifact_service.index_exported_files(
+            run_id, result.get("exported_files") or {}
+        )
+        normalized = normalize_runtime_result(run, result, artifacts=artifacts)
         run.lifecycle_status = "completed"
         run.completed_at = normalized.completed_at
         run.updated_at = normalized.completed_at or _now()
@@ -60,11 +64,6 @@ class RunService:
 
         self._write_json(run_id, "result.json", normalized.model_dump(mode="json"))
         self._write_events(run_id, result.get("runtime_events") or [])
-        self._write_json(
-            run_id,
-            "artifacts.json",
-            [artifact.model_dump(mode="json") for artifact in normalized.artifacts],
-        )
         self._write_run(run)
         return normalized
 
@@ -97,7 +96,7 @@ class RunService:
         )
         self._write_json(run_id, "result.json", result.model_dump(mode="json"))
         self._write_events(run_id, [])
-        self._write_json(run_id, "artifacts.json", [])
+        self.artifact_service.write_empty_index_if_missing(run_id)
         return result
 
     def get_run(self, run_id: str) -> RunRecord | None:
@@ -107,7 +106,11 @@ class RunService:
     def get_run_result(self, run_id: str) -> RunResultResponse | None:
         payload = self._read_json(run_id, "result.json")
         if payload:
-            return RunResultResponse.model_validate(payload)
+            result = RunResultResponse.model_validate(payload)
+            listing = self.artifact_service.list_artifacts(run_id)
+            return result.model_copy(
+                update={"artifacts": listing.artifacts if listing else []}
+            )
         run = self.get_run(run_id)
         return self._result_from_run(run) if run else None
 
@@ -182,12 +185,16 @@ class RunService:
         return RunResultResponse(**run.model_dump(mode="json"))
 
 
-def normalize_runtime_result(run: RunRecord, payload: dict) -> RunResultResponse:
+def normalize_runtime_result(
+    run: RunRecord,
+    payload: dict,
+    *,
+    artifacts: list[RunArtifact] | None = None,
+) -> RunResultResponse:
     final_answer = payload.get("final_answer") or {}
     approval = payload.get("approval_request") or {}
     followup = payload.get("followup_result") or {}
     metadata = followup.get("metadata") or {}
-    artifacts = _artifacts(run.run_id, payload.get("exported_files") or {})
     completed_at = _now()
 
     data = run.model_dump(mode="json")
@@ -205,27 +212,10 @@ def normalize_runtime_result(run: RunRecord, payload: dict) -> RunResultResponse
             "has_tool_proposal": bool(metadata.get("proposal_id")),
             "approval_id": approval.get("approval_id") or metadata.get("approval_id"),
             "tool_proposal_id": metadata.get("proposal_id"),
-            "artifacts": artifacts,
+            "artifacts": artifacts or [],
         }
     )
     return RunResultResponse(**data)
-
-
-def _artifacts(run_id: str, files: dict[str, str]) -> list[RunArtifact]:
-    return [
-        RunArtifact(
-            artifact_id=name,
-            run_id=run_id,
-            kind="other",
-            filename=Path(path).name,
-            relative_path=path,
-            content_type="application/octet-stream",
-            size_bytes=0,
-            created_at=_now(),
-        )
-        for name, path in files.items()
-    ]
-
 
 def _now() -> str:
     return datetime.now(UTC).isoformat()
