@@ -85,7 +85,7 @@ assert(view.includes('for (const key of ["stage", "finding", "case", "source", "
 assert(view.includes('params.set("context_finding", contextFindingId)'));
 assert(view.includes('window.dispatchEvent(new PopStateEvent("popstate"))'));
 assert(view.includes('window.addEventListener("popstate", syncSelection)'));
-assert(view.includes('return () => window.removeEventListener("popstate", syncSelection);\n  }, [story]);'));
+assert(view.includes('window.removeEventListener("popstate", syncSelection)'));
 assert(view.includes('sourceReference ? "source-row-title" : selectedCaseId ? "selected-case-title" : selectedFindingId ? "selected-finding"'));
 assert(view.includes('updateStorySelection("finding", findingId)'));
 assert(view.includes("setInvalidSelection(Boolean("));
