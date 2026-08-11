@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, CircleHelp, Clock3, Home, Plus, Route, Settings as SettingsIcon } from "lucide-react";
+import { ChevronDown, CircleHelp, Clock3, FileSpreadsheet, Home, Plus, Route, Settings as SettingsIcon } from "lucide-react";
 import { buildJourney, getLogProcessStory, getProcessStory } from "../../api/journeys";
 import { getLog, getLogProfile } from "../../api/logs";
 import { getHealth, type HealthResponse } from "../../api/health";
 import { getAppLocale, setAppLocale, tr, type AppLocale } from "../../locale";
 import { readRunIdFromUrl } from "../../navigation/runUrl";
 import { rememberLastOpenedLog } from "../../navigation/recentAnalysis";
+import { navigateInApp } from "../../navigation/appNavigation";
 import type { LogProfileResponse, LogUploadResponse } from "../../types/api";
 import { HeaderLanguageMenu, inputTypeLabel, MoreNavigation, StatusPill } from "../../workbench/WorkbenchUi";
 import { GuidedTour, startInteractiveWalkthrough, type GuidedTourStep } from "../../workbench/GuidedTour";
@@ -80,7 +81,7 @@ function pendingBuild(journeyId: string): PendingJourneyBuild | null {
 
 function readStoryLocation(): StoryLocation {
   const params = new URLSearchParams(window.location.search);
-  const screen = params.get("story_screen");
+  const screen = params.get("screen") ?? params.get("story_screen");
   const journeyId = params.get("journey");
   const logId = params.get("log_id");
   return {
@@ -92,9 +93,10 @@ function readStoryLocation(): StoryLocation {
 
 function updateStoryScreen(nextScreen: StoryScreen): void {
   const params = new URLSearchParams(window.location.search);
-  params.set("experience", "story");
-  params.set("story_screen", nextScreen);
-  window.history.pushState({}, "", `${window.location.pathname}?${params.toString()}${window.location.hash}`);
+  params.delete("experience");
+  params.delete("story_screen");
+  params.set("screen", nextScreen);
+  navigateInApp(`${window.location.pathname}?${params.toString()}${window.location.hash}`);
 }
 
 function formatReceiptDate(value: string | null, locale: AppLocale): string {
@@ -268,7 +270,7 @@ export function ProcessStoryShell() {
       ? tr("Different for each file", "Je Datei unterschiedlich")
       : tr("Not available", "Nicht verfügbar");
   function workbenchHref(nextScreen: "map" | "agent" | "cases" | "logs" | "settings" | "artifacts"): string {
-    const params = new URLSearchParams({ experience: "workbench", screen: nextScreen });
+    const params = new URLSearchParams({ screen: nextScreen });
     const storyParams = new URLSearchParams(window.location.search);
     if (story?.generatedLogId) params.set("log_id", story.generatedLogId);
     const currentRunId = readRunIdFromUrl();
@@ -283,6 +285,11 @@ export function ProcessStoryShell() {
       if (story) params.set("priority_source", story.priority.source);
     }
     return `/?${params.toString()}`;
+  }
+
+  function openWorkbench(nextScreen: "map" | "agent" | "cases" | "logs" | "settings" | "artifacts" | "import") {
+    const href = nextScreen === "import" ? "/?screen=import" : workbenchHref(nextScreen);
+    navigateInApp(href);
   }
 
   function changeLocale(nextLocale: AppLocale) {
@@ -314,7 +321,7 @@ export function ProcessStoryShell() {
         </div>
         {legacyNavigation ? (
           <>
-            <a className="nav-item button-link" href="/?experience=workbench&screen=import">{tr("Import", "Import")}</a>
+            <a className="nav-item button-link" href="/?screen=import">{tr("Import", "Import")}</a>
             <span className="nav-item button-link active" aria-current="page">{tr("Story", "Story")}</span>
             <a className="nav-item button-link" href={workbenchHref("map")}>{tr("Advanced", "Erweitert")}</a>
             <a className="nav-item button-link" href={workbenchHref("agent")}>{tr("Agent", "Agent")}</a>
@@ -324,21 +331,17 @@ export function ProcessStoryShell() {
           <>
             <button className={screen === "home" ? "nav-item active" : "nav-item"} onClick={() => navigate("home")} type="button"><Home aria-hidden="true" size={19} /><span>{tr("Home", "Start")}</span></button>
             <button className={screen === "process" ? "nav-item active" : "nav-item"} onClick={() => navigate("process")} type="button"><Route aria-hidden="true" size={19} /><span>{tr("Process", "Prozess")}</span></button>
+            <div className="nav-section-label">{tr("More", "Mehr")}</div>
+            <button className={screen === "files" ? "nav-item active" : "nav-item"} onClick={() => navigate("files")} type="button"><FileSpreadsheet aria-hidden="true" size={19} /><span>{tr("Files & data", "Dateien & Daten")}</span></button>
           </>
         )}
-        <MoreNavigation active={screen === "files"} legacy={legacyNavigation} onLegacyChange={changeLegacyNavigation}>
+        <MoreNavigation active={false} legacy={legacyNavigation} onLegacyChange={changeLegacyNavigation}>
           {!legacyNavigation && (
             <>
-              <button onClick={() => navigate("files")} type="button">{tr("Files and data trust", "Dateien und Datenstatus")}</button>
-              <a href={workbenchHref("map")}>{tr("Advanced analysis", "Erweiterte Analyse")}</a>
-              <a href={workbenchHref("cases")}>{tr("Find an item", "Vorgang suchen")}</a>
-              <a
-                aria-label={tr("Open run audit files", "Prüfdateien der Analyse öffnen")}
-                href={workbenchHref("artifacts")}
-                onClick={(event) => { event.currentTarget.href = workbenchHref("artifacts"); }}
-                title={tr("Open run audit files", "Prüfdateien der Analyse öffnen")}
-              >{tr("Export", "Export")}</a>
-              <a href={workbenchHref("settings")}>{tr("Settings", "Einstellungen")}</a>
+              <button onClick={() => openWorkbench("map")} type="button">{tr("Advanced analysis", "Erweiterte Analyse")}</button>
+              <button onClick={() => openWorkbench("cases")} type="button">{tr("Find a work item", "Vorgang suchen")}</button>
+              <button onClick={() => openWorkbench("agent")} type="button">{tr("Ask Traceory", "Traceory fragen")}</button>
+              <button onClick={() => openWorkbench("artifacts")} type="button">{tr("Results", "Ergebnisse")}</button>
             </>
           )}
         </MoreNavigation>
@@ -357,9 +360,9 @@ export function ProcessStoryShell() {
           </div>
           <div className="status-row">
             {(journeyId || logId) && (
-              <a className="button-link header-new-action" href="/?experience=workbench&screen=import" title={tr("Start a new analysis", "Neue Analyse starten")}><Plus aria-hidden="true" size={17} /><span>{tr("New analysis", "Neue Analyse")}</span></a>
+              <button className="header-new-action" onClick={() => openWorkbench("import")} title={tr("Start a new analysis", "Neue Analyse starten")} type="button"><Plus aria-hidden="true" size={17} /><span>{tr("New analysis", "Neue Analyse")}</span></button>
             )}
-            <button aria-label={tr("History", "Verlauf")} className="ghost header-utility-action" onClick={() => { window.location.href = workbenchHref("logs"); }} title={tr("History", "Verlauf")} type="button"><Clock3 aria-hidden="true" size={17} /><span className="header-action-label">{tr("History", "Verlauf")}</span></button>
+            <button aria-label={tr("History", "Verlauf")} className="ghost header-utility-action" onClick={() => openWorkbench("logs")} title={tr("History", "Verlauf")} type="button"><Clock3 aria-hidden="true" size={17} /><span className="header-action-label">{tr("History", "Verlauf")}</span></button>
             <span aria-hidden="true" className="header-actions-divider" />
             <details className={`header-status-menu ${headerStatusTone}`}>
               <summary aria-label={tr(`Status: ${headerStatusLabel}`, `Status: ${headerStatusLabel}`)}><i /><span>{headerStatusLabel}</span><ChevronDown aria-hidden="true" size={15} /></summary>
@@ -370,7 +373,7 @@ export function ProcessStoryShell() {
             </details>
             <HeaderLanguageMenu locale={locale} onChange={changeLocale} />
             <button aria-label={tr("Guide to this page", "Anleitung zu dieser Seite")} className="ghost icon-button header-guide-action" onClick={() => setTourReplay((value) => value + 1)} title={tr("Guide to this page", "Anleitung zu dieser Seite")} type="button"><CircleHelp aria-hidden="true" size={18} /></button>
-            <button aria-label={tr("Settings", "Einstellungen")} className="ghost icon-button header-guide-action" onClick={() => { window.location.href = workbenchHref("settings"); }} title={tr("Settings", "Einstellungen")} type="button"><SettingsIcon aria-hidden="true" size={18} /></button>
+            <button aria-label={tr("Settings", "Einstellungen")} className="ghost icon-button header-guide-action" onClick={() => openWorkbench("settings")} title={tr("Settings", "Einstellungen")} type="button"><SettingsIcon aria-hidden="true" size={18} /></button>
           </div>
         </header>
 
@@ -458,9 +461,9 @@ export function ProcessStoryShell() {
             <>
               <h2 id="story-home-title">{tr("Start with your work files", "Beginnen Sie mit Ihren Arbeitsdateien")}</h2>
               <p>{tr("Traceory finds problems in confirmed spreadsheet data. AI is optional.", "Traceory findet Probleme in bestätigten Tabellendaten. KI ist optional.")}</p>
-              <a className="primary-button button-link" href="/?experience=workbench&screen=import">
+              <button className="primary-button" onClick={() => openWorkbench("import")} type="button">
                 {tr("Add work files", "Arbeitsdateien hinzufügen")}
-              </a>
+              </button>
             </>
           )}
         </section>
@@ -545,16 +548,16 @@ export function ProcessStoryShell() {
                   </li>
                 )})}
               </ul>
-              <a className="ghost button-link" href="/?experience=workbench&screen=import">
+              <button className="ghost" onClick={() => openWorkbench("import")} type="button">
                 {tr("Add or replace files", "Dateien hinzufügen oder ersetzen")}
-              </a>
+              </button>
             </>
           ) : (
             <>
               <p>{tr("No source file is connected to this Journey yet.", "Mit dieser Journey ist noch keine Quelldatei verbunden.")}</p>
-              <a className="primary-button button-link" href="/?experience=workbench&screen=import">
+              <button className="primary-button" onClick={() => openWorkbench("import")} type="button">
                 {tr("Add work files", "Arbeitsdateien hinzufügen")}
-              </a>
+              </button>
             </>
           )}
         </section>

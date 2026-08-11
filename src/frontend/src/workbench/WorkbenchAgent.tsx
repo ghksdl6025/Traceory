@@ -63,8 +63,8 @@ export function AgentScreen() {
           <div className="agent-identity">
             <span className="agent-avatar"><Bot size={22} strokeWidth={1.8} /></span>
             <div>
-              <span>{tr("PROCESS COPILOT", "PROZESS-COPILOT")}</span>
-              <h2>{tr("Process Analyst", "Prozessanalyst")}</h2>
+              <span>TRACEORY</span>
+              <h2>{tr("Ask Traceory", "Traceory fragen")}</h2>
               <p>{tr("Answers grounded in the current work file", "Antworten auf Grundlage der aktuellen Arbeitsdatei")}</p>
             </div>
           </div>
@@ -74,9 +74,9 @@ export function AgentScreen() {
               {cases ? `${cases.filtered_cases.toLocaleString(localeTag())} ${tr("items in scope", "Vorgänge im Umfang")}` : tr("Loading scope", "Umfang wird geladen")}
             </span>
             {activeRun && (
-              <button className="ghost compact-icon-button" onClick={() => setScreen("artifacts")} title={tr("Open run audit files", "Prüfdateien der Analyse öffnen")} type="button">
+              <button className="ghost compact-icon-button" onClick={() => setScreen("artifacts")} title={tr("Open results", "Ergebnisse öffnen")} type="button">
                 <FolderOpen aria-hidden="true" size={17} />
-                {tr("Run audit files", "Prüfdateien")}
+                {tr("Results", "Ergebnisse")}
               </button>
             )}
           </div>
@@ -106,7 +106,7 @@ export function AgentScreen() {
             <div className={`agent-message-row ${message.role}`} key={`${message.role}-${index}-${message.runId ?? ""}`}>
               {message.role === "assistant" && <span className="message-avatar"><Bot size={17} /></span>}
               <article className="agent-message">
-                <span className="message-author">{message.role === "user" ? tr("You", "Sie") : tr("Process Analyst", "Prozessanalyst")}</span>
+                <span className="message-author">{message.role === "user" ? tr("You", "Sie") : "Traceory"}</span>
                 <p>{message.text}</p>
                 {message.role === "assistant" && message.runOutcome && <RunOutcomeBadge run={message.runOutcome} />}
               </article>
@@ -255,9 +255,9 @@ export function ArtifactsScreen() {
     <div className="screen-grid">
       <section className="panel">
         <PageIntro
-          title={tr("Run audit files", "Prüfdateien der Analyse")}
+          title={tr("Results", "Ergebnisse")}
           description={tr(
-            "Review the files Traceory generated while processing this question. Source-row evidence remains available in Items.",
+            "Review the files Traceory created for this question. Source-row evidence remains available under Work items.",
             "Prüfen Sie die Dateien, die Traceory bei der Verarbeitung dieser Frage erzeugt hat. Die Nachweise aus den Quelldaten bleiben unter „Fälle“ verfügbar.",
           )}
         />

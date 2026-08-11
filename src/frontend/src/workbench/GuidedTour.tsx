@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { MousePointer2, X } from "lucide-react";
 import { tr } from "../locale";
+import { navigateInApp } from "../navigation/appNavigation";
 
 export type GuidedTourStep = {
   title: string;
@@ -199,11 +200,11 @@ export function InteractiveWalkthrough() {
     const logId = params.get("log_id");
     const findingId = params.get("finding");
     if (!logId) return finish();
-    const target = new URLSearchParams({ experience: "story", log_id: logId, story_screen: "process" });
+    const target = new URLSearchParams({ log_id: logId, screen: "process" });
     if (findingId) target.set("finding", findingId);
     window.sessionStorage.removeItem(WALKTHROUGH_KEY);
     window.sessionStorage.removeItem(WALKTHROUGH_START_KEY);
-    window.location.assign(`/?${target.toString()}`);
+    navigateInApp(`/?${target.toString()}`);
   }
 
   if (!step) return null;

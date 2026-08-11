@@ -613,7 +613,6 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
 
   function findingDestinationHref(screen: "map" | "cases", finding: NonNullable<typeof selectedFinding>): string {
     const params = new URLSearchParams({
-      experience: "workbench",
       screen,
       log_id: story!.generatedLogId,
       finding: finding.findingId,
@@ -832,7 +831,6 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
       replaceCurrentRunUrl({
         runId: submitted.run_id,
         logId: story.generatedLogId,
-        experience: "story",
       });
     } catch (error) {
       setRuntimeError(error instanceof Error ? error.message : "Traceory could not start this question.");

@@ -3,6 +3,7 @@ import { ArrowRight, FileSpreadsheet, RefreshCw } from "lucide-react";
 import { confirmLogStructure, getMilestonePreview, saveColumnMapping, saveProcessContext } from "../api/logs";
 import { tr } from "../locale";
 import { readLastOpenedLogId } from "../navigation/recentAnalysis";
+import { navigateInApp } from "../navigation/appNavigation";
 import type {
   LogColumnMapping,
   LogUploadResponse,
@@ -237,7 +238,7 @@ function SingleLogImportScreen() {
         timestamp_column: "timestamp",
         resource_column: "resource",
       });
-      window.location.assign(`/?experience=story&log_id=${encodeURIComponent(log.log_id)}&story_screen=home`);
+      navigateInApp(`/?log_id=${encodeURIComponent(log.log_id)}&screen=home`);
     } catch (error) {
       setSampleError(readUiError(error));
     }
@@ -630,7 +631,7 @@ export function LogsScreen() {
   const earlierGroups = groupedLogs.filter((group) => group !== featuredGroup);
 
   function openStory(logId: string) {
-    window.location.assign(`/?experience=story&log_id=${encodeURIComponent(logId)}&story_screen=home`);
+    navigateInApp(`/?log_id=${encodeURIComponent(logId)}&screen=home`);
   }
 
   async function deleteGroup(group: LogGroup) {
@@ -755,7 +756,7 @@ export function LogsScreen() {
           <div className="analysis-history-file-icon"><FileSpreadsheet aria-hidden="true" size={26} /></div>
           <h2>{tr("No analyses yet", "Noch keine Analysen")}</h2>
           <p>{tr("Add a work file or try the sample to see your first analysis here.", "Fügen Sie eine Arbeitsdatei hinzu oder testen Sie das Beispiel.")}</p>
-          <a className="button-link primary-button" href="/?experience=workbench&screen=import">{tr("Start new analysis", "Neue Analyse starten")}</a>
+          <a className="button-link primary-button" href="/?screen=import">{tr("Start new analysis", "Neue Analyse starten")}</a>
         </section>
       )}
     </section>

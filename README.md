@@ -10,35 +10,35 @@
   Find delays, repeated steps, and the records behind them.
 </p>
 
-## 0.6.6 Preview
+## 0.7.0 Preview
 
 > **Public preview:** Try Traceory with real data, but do not use it as a production service yet. Report unclear workflows, incorrect results, and  installation problems through [GitHub Issues](https://github.com/ghksdl6025/Traceory/issues).
 
-- Opens large Process Atlas views faster.
-- Starts with Process Story. Open the full map, cases, and variants when needed.
-- Summarizes Journey logs without AI.
+- Uses one consistent Home, Process, and Files & data workspace.
+- Resumes the last analysis, or starts with a work file or sample data.
+- Connects each problem to affected work items, exact source rows, and the next useful action.
 
 <p align="center">
   <img alt="Windows" src="https://img.shields.io/badge/Windows-x64-2f80ed?style=flat-square">
-  <img alt="Release" src="https://img.shields.io/badge/release-v0.6.6_preview-39b98a?style=flat-square">
+  <img alt="Release" src="https://img.shields.io/badge/release-v0.7.0_preview-39b98a?style=flat-square">
   <img alt="License" src="https://img.shields.io/badge/license-MIT-f28b66?style=flat-square">
 </p>
 
 <p align="center">
   <strong>
-    <a href="https://github.com/ghksdl6025/Traceory/releases/download/v0.6.6/Traceory-Setup-0.6.6.exe">
+    <a href="https://github.com/ghksdl6025/Traceory/releases/download/v0.7.0/Traceory-Setup-0.7.0.exe">
       🪟 Download for Windows
     </a>
   </strong>
   &nbsp; | &nbsp;
-  <a href="https://github.com/ghksdl6025/Traceory/releases/download/v0.6.6/Traceory-Setup-0.6.6.exe.sha256">SHA-256</a>
+  <a href="https://github.com/ghksdl6025/Traceory/releases/download/v0.7.0/Traceory-Setup-0.7.0.exe.sha256">SHA-256</a>
   &nbsp; | &nbsp;
   <a href="https://github.com/ghksdl6025/Traceory/releases">All releases</a>
 </p>
 
 ## ✨ What it does
 
-Import a CSV or Excel log. Review the process, check unusual waits or repeated steps, and trace each finding to its source rows. No ERP or process-mining training required.
+Import the CSV or Excel file you already use to manage work. Traceory checks how the file is organized, shows the first problem worth reviewing, and connects it to the affected work items and source rows. No ERP or process-mining training required.
 
 Traceory plans a read-only analysis, collects deterministic evidence, and then
 checks the answer against that evidence. Answers are marked as grounded,
@@ -48,11 +48,11 @@ evidence, safe custom analysis, and external web context remain separate.
 
 | View | Use it to |
 | --- | --- |
-| 🗺️ Process Story | See the main flow and the signals worth checking |
-| 🔎 Cases and source rows | Check affected items and the records behind them |
-| 📊 Advanced analysis | Compare paths, frequency, waiting time, and variants |
-| 💬 Optional AI | Ask follow-up questions about the current evidence |
-| 📚 Process documents | Add PDF, Markdown, or text policies as context |
+| 🏠 Home | Check what Traceory read and open the first problem |
+| 🗺️ Process | Review problems, evidence, and practical next steps |
+| 📄 Files & data | Check file coverage, column matching, and data quality |
+| 📊 More tools | Open advanced maps, measures, work items, and saved results |
+| 💬 Ask Traceory | Ask optional AI follow-up questions about the current evidence |
 
 ## 🎬 See it in action
 
@@ -63,28 +63,29 @@ evidence, safe custom analysis, and external web context remain separate.
 <details>
 <summary><strong>More screenshots</strong></summary>
 
-### Import a file
+### Start a new analysis
 
 <img src="src/resources/traceory-import.png" alt="Traceory work-file import screen">
 
-### Review a signal on the map
+### Review the first problem
 
-<img src="src/resources/traceory-process-map.png" alt="Traceory process story with the selected wait highlighted on the map">
+<img src="src/resources/traceory-process-map.png" alt="Traceory Process screen with a selected wait, evidence, and finding actions">
 
-### Check the affected item and source row
+### Trace the problem to an exact source row
 
-<img src="src/resources/traceory-agent-answer.png" alt="Traceory affected-item timeline, event attributes, and source row evidence">
+<img src="src/resources/traceory-agent-answer.png" alt="Traceory source-row evidence with the original work-file values">
 
 </details>
 
 ## 🚀 Getting started
 
 1. Download and install Traceory for Windows.
-2. Import a `.csv` or `.xlsx` log.
-3. Check the case ID, activity, and timestamp columns.
-4. Open **Process** and review the signals and map.
-5. Select a signal to inspect affected items and source rows.
-6. Add an OpenAI API key only if you want AI follow-up.
+2. Choose a language and whether to use optional AI.
+3. Import a `.csv` or `.xlsx` work file, or start with the sample.
+4. Confirm which columns identify the work item, what happened, and when it happened.
+5. Use **Home** to check the file summary and open the first problem.
+6. Use **Process** to review the evidence, affected work items, and source rows.
+7. Open **More tools** only when you need the full map, measures, or saved results.
 
 Create an [OpenAI API key](https://platform.openai.com/api-keys) and add it in **Settings**. OpenAI bills API usage separately from ChatGPT.
 
@@ -92,7 +93,7 @@ Choose English or German from the app header. AI answers use the selected langua
 
 Updates can be checked, verified, and installed in the app.
 
-> 💡 **No API key?** Import, maps, findings, variants, and cases still work.
+> 💡 **No API key?** File checks, Home, Process, findings, maps, work items, and source rows still work.
 
 ## Safety and review controls
 

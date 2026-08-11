@@ -29,6 +29,7 @@ import {
 } from "../api/journeys";
 import { confirmLogStructure, uploadLog } from "../api/logs";
 import { tr } from "../locale";
+import { navigateInApp } from "../navigation/appNavigation";
 import type {
   JourneyRecipeCompatibility,
   JourneyRecord,
@@ -190,11 +191,10 @@ export function ProcessFirstJourneyBuilder() {
         steps: activeCandidate.stages,
       }));
       const params = new URLSearchParams({
-        experience: "story",
         journey: draft.journey_id,
-        story_screen: "process",
+        screen: "process",
       });
-      window.location.assign(`${window.location.pathname}?${params.toString()}`);
+      navigateInApp(`${window.location.pathname}?${params.toString()}`);
     } catch (nextError) {
       setError(readUiError(nextError));
       setStatus("ready");

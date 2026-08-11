@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, CircleHelp, Clock3, Home, Plus, Route, Settings as SettingsIcon } from "lucide-react";
+import { ChevronDown, CircleHelp, Clock3, FileSpreadsheet, Home, Plus, Route, Settings as SettingsIcon } from "lucide-react";
 import { getHealth, type HealthResponse } from "../api/health";
 import { getLogProcessStory, getProcessStory } from "../api/journeys";
 import {
@@ -22,20 +22,21 @@ import { HeaderLanguageMenu, MoreNavigation, StatusPill, readUiError } from "./W
 import { useWorkbench } from "./WorkbenchProvider";
 import { type ScreenId, type StoryDestinationContext } from "./workbenchTypes";
 import { GuidedTour, startInteractiveWalkthrough, type GuidedTourStep } from "./GuidedTour";
+import { navigateInApp } from "../navigation/appNavigation";
 
 const legacyPrimaryScreens: ScreenId[] = ["map", "agent", "cases"];
 const LEGACY_NAVIGATION_KEY = "traceory:legacy-primary-navigation";
 
 function screenName(screen: ScreenId): string {
   const labels: Partial<Record<ScreenId, [string, string]>> = {
-    import: ["Import", "Import"],
+    import: ["New analysis", "Neue Analyse"],
     map: ["Advanced", "Erweitert"],
     statistics: ["Advanced", "Erweitert"],
-    agent: ["Agent", "Agent"],
-    cases: ["Items", "Vorgänge"],
+    agent: ["Ask Traceory", "Traceory fragen"],
+    cases: ["Work items", "Vorgänge"],
     logs: ["History", "Verlauf"],
     settings: ["Settings", "Einstellungen"],
-    artifacts: ["Run audit files", "Prüfdateien der Analyse"],
+    artifacts: ["Results", "Ergebnisse"],
   };
   const [english, german] = labels[screen] ?? ["Traceory", "Traceory"];
   return tr(english, german);
@@ -76,7 +77,7 @@ function workbenchTour(screen: ScreenId): GuidedTourStep[] {
 }
 
 function storyContextBackHref(logId: string, journeyId: string | null, params: URLSearchParams): string {
-  const target = new URLSearchParams({ experience: "story", story_screen: "process" });
+  const target = new URLSearchParams({ screen: "process" });
   target.set(journeyId ? "journey" : "log_id", journeyId ?? logId);
   for (const key of ["stage", "finding", "case", "source", "context_finding"]) {
     const value = params.get(key);
@@ -118,7 +119,7 @@ export function WorkbenchApp() {
   const mainRef = useRef<HTMLElement>(null);
   const previousScreenRef = useRef(screen);
   const storyHref = (storyScreen: "home" | "process" | "files") => activeLog
-    ? `/?experience=story&${journeyId ? `journey=${encodeURIComponent(journeyId)}` : `log_id=${encodeURIComponent(activeLog.log_id)}`}&story_screen=${storyScreen}`
+    ? `/?${journeyId ? `journey=${encodeURIComponent(journeyId)}` : `log_id=${encodeURIComponent(activeLog.log_id)}`}&screen=${storyScreen}`
     : null;
   const processHref = activeLog
     ? storyContext && storyContext.status !== "invalid"
@@ -137,6 +138,11 @@ export function WorkbenchApp() {
   function changeLocale(nextLocale: AppLocale) {
     setAppLocale(nextLocale);
     setLocale(nextLocale);
+  }
+
+  function openStory(nextScreen: "home" | "process" | "files") {
+    const href = storyHref(nextScreen);
+    if (href) navigateInApp(href);
   }
 
   function changeLegacyNavigation(enabled: boolean) {
@@ -251,7 +257,8 @@ export function WorkbenchApp() {
   useEffect(() => {
     const url = new URL(window.location.href);
     if (!activeLog && url.searchParams.has("log_id")) return;
-    url.searchParams.set("experience", "workbench");
+    url.searchParams.delete("experience");
+    url.searchParams.delete("story_screen");
     url.searchParams.set("screen", screen);
     if (activeLog) url.searchParams.set("log_id", activeLog.log_id);
     window.history.replaceState(null, "", url);
@@ -325,22 +332,24 @@ export function WorkbenchApp() {
           </>
         ) : (
           <>
-            {storyHref("home") ? <a className="nav-item button-link" href={storyHref("home")!}><Home aria-hidden="true" size={19} /><span>{tr("Home", "Start")}</span></a> : <button className={screen === "import" ? "nav-item active" : "nav-item"} onClick={() => setScreen("import")} type="button"><Home aria-hidden="true" size={19} /><span>{tr("Home", "Start")}</span></button>}
-            {processHref ? <a className="nav-item button-link" href={processHref}><Route aria-hidden="true" size={19} /><span>{tr("Process", "Prozess")}</span></a> : <button className="nav-item" disabled type="button"><Route aria-hidden="true" size={19} /><span>{tr("Process", "Prozess")}</span></button>}
+            {storyHref("home") ? <button className="nav-item" onClick={() => openStory("home")} type="button"><Home aria-hidden="true" size={19} /><span>{tr("Home", "Start")}</span></button> : <button className={screen === "import" ? "nav-item active" : "nav-item"} onClick={() => setScreen("import")} type="button"><Home aria-hidden="true" size={19} /><span>{tr("Home", "Start")}</span></button>}
+            {processHref ? <button className="nav-item" onClick={() => navigateInApp(processHref)} type="button"><Route aria-hidden="true" size={19} /><span>{tr("Process", "Prozess")}</span></button> : <button aria-describedby="process-nav-help" className="nav-item" disabled title={tr("Add a work file first", "Fügen Sie zuerst eine Arbeitsdatei hinzu")} type="button"><Route aria-hidden="true" size={19} /><span>{tr("Process", "Prozess")}</span></button>}
+            <span className="sr-only" id="process-nav-help">{tr("Add a work file to open the process.", "Fügen Sie eine Arbeitsdatei hinzu, um den Prozess zu öffnen.")}</span>
+            <div className="nav-section-label">{tr("More", "Mehr")}</div>
+            {storyHref("files") ? <button className="nav-item" onClick={() => openStory("files")} type="button"><FileSpreadsheet aria-hidden="true" size={19} /><span>{tr("Files & data", "Dateien & Daten")}</span></button> : <button className="nav-item" disabled title={tr("Add a work file first", "Fügen Sie zuerst eine Arbeitsdatei hinzu")} type="button"><FileSpreadsheet aria-hidden="true" size={19} /><span>{tr("Files & data", "Dateien & Daten")}</span></button>}
           </>
         )}
         <MoreNavigation
-          active={!legacyNavigation && ["map", "statistics", "cases", "artifacts", "settings"].includes(screen)}
+          active={!legacyNavigation && ["map", "statistics", "cases", "agent", "artifacts"].includes(screen)}
           legacy={legacyNavigation}
           onLegacyChange={changeLegacyNavigation}
         >
           {!legacyNavigation && (
             <>
-              {storyHref("files") && <a href={storyHref("files")!}>{tr("Files and data trust", "Dateien und Datenstatus")}</a>}
               <button disabled={!imported} onClick={() => setScreen("map")} type="button">{tr("Advanced analysis", "Erweiterte Analyse")}</button>
-              <button disabled={!imported} onClick={() => setScreen("cases")} type="button">{tr("Find an item", "Vorgang suchen")}</button>
-              <button disabled={!imported} onClick={() => setScreen("artifacts")} title={tr("Open run audit files", "Prüfdateien der Analyse öffnen")} type="button">{tr("Export", "Export")}</button>
-              <button onClick={() => setScreen("settings")} type="button">{tr("Settings", "Einstellungen")}</button>
+              <button disabled={!imported} onClick={() => setScreen("cases")} type="button">{tr("Find a work item", "Vorgang suchen")}</button>
+              <button disabled={!imported} onClick={() => setScreen("agent")} type="button">{tr("Ask Traceory", "Traceory fragen")}</button>
+              <button disabled={!activeRun} onClick={() => setScreen("artifacts")} title={tr("Open saved results", "Gespeicherte Ergebnisse öffnen")} type="button">{tr("Results", "Ergebnisse")}</button>
             </>
           )}
         </MoreNavigation>
@@ -368,7 +377,7 @@ export function WorkbenchApp() {
               <span className={`pill approval-${approvalPresentation.tone}`}>{approvalPresentation.statusLabel}</span>
             )}
             {activeLog && screen !== "import" && (
-              <a className="button-link header-new-action" href="/?experience=workbench&screen=import" title={tr("Start a new analysis", "Neue Analyse starten")}><Plus aria-hidden="true" size={17} /><span>{tr("New analysis", "Neue Analyse")}</span></a>
+              <button className="header-new-action" onClick={() => setScreen("import")} title={tr("Start a new analysis", "Neue Analyse starten")} type="button"><Plus aria-hidden="true" size={17} /><span>{tr("New analysis", "Neue Analyse")}</span></button>
             )}
             <button aria-current={screen === "logs" ? "page" : undefined} aria-label={tr("History", "Verlauf")} className={`ghost header-utility-action${screen === "logs" ? " active" : ""}`} onClick={() => setScreen("logs")} title={tr("History", "Verlauf")} type="button"><Clock3 aria-hidden="true" size={17} /><span className="header-action-label">{tr("History", "Verlauf")}</span></button>
             <span aria-hidden="true" className="header-actions-divider" />
@@ -385,7 +394,7 @@ export function WorkbenchApp() {
           </div>
         </header>
 
-        <main className={`workbench-content${screen === "import" ? " import-content" : ""}${screen === "logs" ? " history-content" : ""}${screen === "cases" && storyContext?.status === "valid" && storyContext.findingId ? " cohort-content" : ""}`} id="workbench-main" ref={mainRef} tabIndex={-1}>
+        <main className={`workbench-content${screen === "import" ? " import-content" : ""}${screen === "logs" ? " history-content" : ""}${screen === "map" && storyContext ? " map-context-content" : ""}${screen === "cases" && storyContext?.status === "valid" && storyContext.findingId ? " cohort-content" : ""}`} id="workbench-main" ref={mainRef} tabIndex={-1}>
           {storyContext && !(["import", "logs", "settings"] as ScreenId[]).includes(screen) && (
             <section aria-label={tr("Selected problem", "Ausgewähltes Problem")} className={`story-context-bar ${storyContext.status}`} aria-live="polite">
               <a href={storyContext.backHref}>{tr("← Process", "← Prozess")}</a>

@@ -97,7 +97,7 @@ export function MoreNavigation({
       }}
       ref={detailsRef}
     >
-      <summary className={active ? "nav-item active" : "nav-item"}>{tr("More", "Mehr")}</summary>
+      <summary className={active ? "nav-item active" : "nav-item"}>{legacy ? tr("More", "Mehr") : tr("More tools", "Weitere Werkzeuge")}</summary>
       <div className="nav-more-menu" onClick={() => detailsRef.current?.removeAttribute("open")}>
         {children}
         <button className="nav-more-rollback" onClick={() => onLegacyChange(!legacy)} type="button">

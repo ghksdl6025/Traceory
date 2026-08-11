@@ -1,7 +1,6 @@
 export type RunUrlContext = {
   runId: string | null;
   logId?: string | null;
-  experience?: "workbench" | "story";
   screen?: string | null;
 };
 
@@ -13,7 +12,6 @@ export function buildRunUrl(currentHref: string, context: RunUrlContext): string
   const url = new URL(currentHref, "http://localhost");
   updateParameter(url.searchParams, "run_id", context.runId);
   if (context.logId !== undefined) updateParameter(url.searchParams, "log_id", context.logId);
-  if (context.experience !== undefined) url.searchParams.set("experience", context.experience);
   if (context.screen !== undefined) updateParameter(url.searchParams, "screen", context.screen);
   return `${url.pathname}${url.search}${url.hash}`;
 }

@@ -23,6 +23,7 @@ import { useRunPolling } from "../hooks/useRunPolling";
 import { useApprovalResource } from "../features/approval/useApprovalResource";
 import { useToolProposalResource } from "../features/tool-proposal/useToolProposalResource";
 import { readRunIdFromUrl, replaceCurrentRunUrl } from "../navigation/runUrl";
+import { navigateInApp } from "../navigation/appNavigation";
 import { forgetLastOpenedLog, rememberLastOpenedLog } from "../navigation/recentAnalysis";
 import { tr } from "../locale";
 import type {
@@ -336,7 +337,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
 
   async function openUploadedLog(logId: string) {
     resetRunState(true);
-    replaceCurrentRunUrl({ runId: null, logId, experience: "workbench" });
+    replaceCurrentRunUrl({ runId: null, logId });
     await loadExistingLog(logId, new URLSearchParams());
   }
 
@@ -363,7 +364,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
       const log = await saveColumnMapping(activeLog.log_id, mapping);
       setActiveLog(log);
       setMappingStatus("loaded");
-      window.location.assign(`/?experience=story&log_id=${encodeURIComponent(log.log_id)}&story_screen=home`);
+      navigateInApp(`/?log_id=${encodeURIComponent(log.log_id)}&screen=home`);
     } catch (error) {
       setMappingStatus("error");
       setMappingError(readError(error));
@@ -379,7 +380,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
       const log = await convertMilestones(activeLog.log_id, request);
       setActiveLog(log);
       setMappingStatus("loaded");
-      window.location.assign(`/?experience=story&log_id=${encodeURIComponent(log.log_id)}&story_screen=home`);
+      navigateInApp(`/?log_id=${encodeURIComponent(log.log_id)}&screen=home`);
     } catch (error) {
       setMappingStatus("error");
       setMappingError(readError(error));
@@ -690,7 +691,6 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
       replaceCurrentRunUrl({
         runId: submitted.run_id,
         logId: activeLog.log_id,
-        experience: "workbench",
         screen: "agent",
       });
     } catch (error) {
