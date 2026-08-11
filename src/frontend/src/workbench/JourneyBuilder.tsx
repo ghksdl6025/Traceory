@@ -904,7 +904,7 @@ function JourneyBuilderStart() {
               <h4>{tr("Possible connections", "Mögliche Verbindungen")}</h4>
               {suggestions.unsafe_suggestions.length > 0 && (
                 <p className="relationship-warning">{tr(
-                  `${suggestions.unsafe_suggestions.length} possible connection(s) are hidden because they could duplicate cases.`,
+                  `${suggestions.unsafe_suggestions.length} possible connection(s) are hidden because they could duplicate items.`,
                   `${suggestions.unsafe_suggestions.length} mögliche Verbindung(en) sind ausgeblendet, weil sie Fälle duplizieren könnten.`,
                 )}</p>
               )}

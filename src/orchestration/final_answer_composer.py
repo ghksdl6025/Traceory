@@ -65,6 +65,15 @@ class GroundedFinalAnswerResolution:
 
 def build_grounded_claim_prompt(context: FinalAnswerEvidenceContext) -> str:
     payload = build_final_answer_prompt_payload(context)
+    language_style = (
+        "Write the claim text for a non-technical operations owner in plain German. "
+        "Use Vorgang/Vorgänge instead of Fall/Fälle or case, Arbeitsdatei instead of Upload-Log or event log, "
+        "describe waits as 'zwischen Schritt X und Schritt Y' instead of Transition or Übergang, "
+        "use größte Verzögerung instead of Bottleneck, Webquellen instead of Web Evidence, and Zeile instead of row. "
+        "Keep filenames, original column names, and recorded activity values unchanged and identify them as source values. "
+        if context.response_language == "German"
+        else "Write the claim text in plain English for a non-technical operations owner. "
+    )
     return (
         "Compose concise grounded claims from the bounded evidence context. Return "
         "GroundedClaimSet only. Every non-limitation claim must cite only evidence IDs "
@@ -77,7 +86,8 @@ def build_grounded_claim_prompt(context: FinalAnswerEvidenceContext) -> str:
         "business context, priority reason, and suggested actions are not factual proof. "
         "Do not add unsupported numbers, treat external context as current-process proof, "
         "or claim any production action or Tool Proposal implementation occurred. Use no more "
-        "than 12 claims. Any example evidence ID is a placeholder, not an ID to copy.\n\n"
+        "than 12 claims. Any example evidence ID is a placeholder, not an ID to copy. "
+        f"{language_style}\n\n"
         "Evidence context JSON:\n"
         f"{json.dumps(payload, indent=2)}"
     )

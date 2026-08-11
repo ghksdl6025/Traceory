@@ -108,13 +108,6 @@ class SuggestedQuestion(BaseModel):
     stage_id: str | None = None
 
 
-class SuggestedAction(BaseModel):
-    label: str
-    reason: str
-    requires_approval: bool
-    simulation_only: bool = True
-
-
 class Limitation(BaseModel):
     code: str
     message: str

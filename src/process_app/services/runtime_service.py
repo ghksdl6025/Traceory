@@ -10,7 +10,7 @@ from process_app.schemas.api_runtime import (
     RuntimeQueryRequest,
     RuntimeQueryResponse,
 )
-from process_app.schemas.api_runs import RunFailureCode, RunResultResponse
+from process_app.schemas.api_runs import RunResultResponse
 from process_app.services.conversation_service import ConversationService
 from process_app.services.app_settings_service import AppSettingsService
 from process_app.services.log_service import LogService
@@ -19,6 +19,11 @@ from process_app.services.document_service import DocumentService
 from process_app.services.process_story_service import ProcessStoryError, ProcessStoryService
 from process_app.services.runtime_story_evidence import (
     build_selected_story_evidence_catalog,
+)
+from process_app.services.runtime_failure import (
+    classify_runtime_failure,
+    classify_runtime_failure_payload,
+    runtime_failure_presentation,
 )
 from process_app.services.run_service import RunService
 from process_app.services.approval_service import ApprovalService
@@ -188,10 +193,11 @@ class RuntimeService:
                     status=payload.get("runtime_status"),
                 )
         except Exception as exc:
-            failure_code = _classify_runtime_failure(type(exc).__name__, str(exc))
-            user_message, inference_status = _runtime_failure_presentation(
-                request,
+            failure_code = classify_runtime_failure(type(exc).__name__, str(exc))
+            user_message, inference_status = runtime_failure_presentation(
                 failure_code,
+                language=request.options.response_language,
+                fallback=_deterministic_runtime_fallback(request),
             )
             self.run_service.fail_run(
                 run_id,
@@ -247,8 +253,12 @@ def _user_safe_runtime_payload(
         }[grounding_outcome]
         return payload
 
-    failure_code = _classify_runtime_failure_payload(payload)
-    user_message, inference_status = _runtime_failure_presentation(request, failure_code)
+    failure_code = classify_runtime_failure_payload(payload)
+    user_message, inference_status = runtime_failure_presentation(
+        failure_code,
+        language=request.options.response_language,
+        fallback=_deterministic_runtime_fallback(request),
+    )
     payload["final_answer"] = {
         **(payload.get("final_answer") or {}),
         "summary": user_message,
@@ -257,76 +267,6 @@ def _user_safe_runtime_payload(
     payload["failure_code"] = failure_code
     payload["user_message"] = user_message
     return payload
-
-
-def _runtime_failure_presentation(
-    request: RuntimeQueryRequest,
-    failure_code: RunFailureCode,
-) -> tuple[str, str | None]:
-    fallback_message, fallback_status = _deterministic_runtime_fallback(request)
-    if fallback_status == "deterministic_fallback":
-        return fallback_message, fallback_status
-
-    messages = {
-        "agent_output_validation_failed": (
-            "Traceory found process evidence, but could not process the AI response. "
-            "The verified Process Story is still available.",
-            "Traceory hat Prozessnachweise gefunden, konnte die KI-Antwort aber nicht verarbeiten. "
-            "Die überprüfte Process Story bleibt verfügbar.",
-        ),
-        "provider_failed": (
-            "The AI service did not respond. The verified Process Story is still available.",
-            "Der KI-Dienst hat nicht geantwortet. Die überprüfte Process Story bleibt verfügbar.",
-        ),
-        "runtime_failed": (
-            "The analysis stopped because of a processing error. "
-            "The verified Process Story is still available.",
-            "Die Analyse wurde wegen eines Verarbeitungsfehlers beendet. "
-            "Die überprüfte Process Story bleibt verfügbar.",
-        ),
-    }
-    english, german = messages[failure_code]
-    return _runtime_fallback_text(request, english=english, german=german), None
-
-
-def _classify_runtime_failure_payload(payload: dict[str, Any]) -> RunFailureCode:
-    final_answer = payload.get("final_answer") or {}
-    details = " ".join(
-        [
-            *(str(note) for note in payload.get("notes") or []),
-            str(final_answer.get("summary") or ""),
-        ]
-        + [
-            str(event.get("error"))
-            for event in payload.get("runtime_events") or []
-            if isinstance(event, dict) and event.get("error")
-        ]
-    )
-    return _classify_runtime_failure("", details)
-
-
-def _classify_runtime_failure(error_type: str, details: str) -> RunFailureCode:
-    normalized = f"{error_type} {details}".casefold()
-    if any(
-        marker in normalized
-        for marker in (
-            "invalid json when parsing",
-            "pydantic validation",
-            "validation error",
-        )
-    ):
-        return "agent_output_validation_failed"
-    if any(
-        marker in normalized
-        for marker in (
-            "apiconnectionerror",
-            "apitimeouterror",
-            "authenticationerror",
-            "ratelimiterror",
-        )
-    ):
-        return "provider_failed"
-    return "runtime_failed"
 
 
 def _deterministic_runtime_fallback(
@@ -583,6 +523,14 @@ def _question_with_context(
         )
     if response_language in {"English", "German"}:
         context.append(f"Respond in {response_language}.")
+    if response_language == "German":
+        context.append(
+            "Write for a non-technical operations owner in plain German. Say Vorgang/Vorgänge instead of case/Fall, "
+            "Arbeitsdatei instead of Upload-Log or event log, describe a wait as 'zwischen Schritt X und Schritt Y' "
+            "instead of Transition, say größte Verzögerung instead of Bottleneck, and say Webquellen instead of "
+            "Web Evidence. Use Zeile instead of row. Keep filenames, original column names, and recorded activity "
+            "values unchanged, and clearly present them as source values."
+        )
     context.append(f"Current question: {question}")
     return "\n".join(context)
 

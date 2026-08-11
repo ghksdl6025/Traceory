@@ -56,6 +56,7 @@ assert(provider.includes("if (activeRun) await loadArtifacts(activeRun.run_id)")
 assert(storyShell.includes("readRunIdFromUrl()"));
 assert(storyShell.includes('params.set("run_id", currentRunId)'));
 assert(storyShell.includes('workbenchHref("artifacts")'));
+assert(storyShell.includes('event.currentTarget.href = workbenchHref("artifacts")'));
 assert(client.includes("/api/runs/${runId}/artifacts/${artifactId}"));
 for (const forbidden of ["approval_id", "tool_proposal_id", "artifact_id"]) {
   assert(!storyShell.slice(storyShell.indexOf("function workbenchHref"), storyShell.indexOf("function changeLocale")).includes(forbidden));

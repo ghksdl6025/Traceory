@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict
 
 
 TRACE_DIR = Path("logs")
@@ -60,29 +60,4 @@ def append_jsonl(record: Dict[str, Any], path: Path = TRACE_PATH) -> None:
     with path.open("a", encoding="utf-8") as f:
         f.write(json.dumps(to_jsonable(record), ensure_ascii=False, default=str))
         f.write("\n")
-
-
-def log_multi_agent_run(
-    trace_id: str,
-    user_input: str,
-    evidence_policy: Dict[str, Any],
-    tool_plan: Dict[str, Any],
-    collected_evidence: Dict[str, Any],
-    deterministic_trace_events: List[Any],
-    final_answer: Any,
-    path: Path = TRACE_PATH,
-) -> None:
-    """Log one full main process-improvement run."""
-    record = {
-        "timestamp": utc_now_iso(),
-        "trace_id": trace_id,
-        "user_input": user_input,
-        "evidence_policy": to_jsonable(evidence_policy),
-        "tool_plan": to_jsonable(tool_plan),
-        "collected_evidence_keys": list(to_jsonable(collected_evidence).keys()),
-        "deterministic_trace_events": to_jsonable(deterministic_trace_events),
-        "final_answer": to_jsonable(final_answer),
-    }
-
-    append_jsonl(record, path=path)
 

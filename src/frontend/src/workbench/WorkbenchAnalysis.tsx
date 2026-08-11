@@ -132,7 +132,7 @@ export function MapScreen({ storyContext }: { storyContext?: StoryDestinationCon
                 {activeLog.process_context?.summary
                   ?? (uiProfile
                     ? tr(
-                        `We found ${uiProfile.activityCount} activities across ${uiProfile.caseCount} cases. AI can add a plain-language process description.`,
+                        `We found ${uiProfile.activityCount} steps across ${uiProfile.caseCount} items. AI can add a plain-language description.`,
                         `Wir haben ${uiProfile.activityCount} Aktivitäten in ${uiProfile.caseCount} Fällen gefunden. Die KI kann eine verständliche Prozessbeschreibung ergänzen.`,
                       )
                     : tr("The process summary will appear after the work file is ready.", "Die Prozessübersicht erscheint, sobald die Arbeitsdatei bereit ist."))}

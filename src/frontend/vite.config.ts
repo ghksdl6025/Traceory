@@ -6,8 +6,10 @@ export default defineConfig({
   build: {
     rollupOptions: {
       output: {
-        manualChunks: {
-          "process-map": ["@xyflow/react", "dagre"],
+        manualChunks(id) {
+          if (id.includes("node_modules/@xyflow") || id.includes("node_modules/dagre")) return "process-map";
+          if (id.includes("node_modules/lucide-react")) return "icons";
+          if (id.includes("node_modules/react") || id.includes("node_modules/scheduler")) return "react-vendor";
         },
       },
     },

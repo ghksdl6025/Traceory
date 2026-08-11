@@ -70,7 +70,7 @@ class LogProfileService:
             return cached
 
         df = self.log_service.read_frame(log)
-        mapping = log.column_mapping or _detect_mapping(list(df.columns))
+        mapping = log.column_mapping or detect_log_mapping(list(df.columns))
         issues = _validate(df, mapping, log.source_row_offset)
         diagnosis = _diagnose_input(df, mapping, issues)
         valid = not any(issue.severity == "error" for issue in issues)
@@ -107,7 +107,7 @@ class LogProfileService:
         if log is None:
             return None
         df = self.log_service.read_frame(log)
-        mapping = log.column_mapping or _detect_mapping(list(df.columns))
+        mapping = log.column_mapping or detect_log_mapping(list(df.columns))
         diagnosis = _diagnose_input(df, mapping, _validate(df, mapping))
         case_column = request.case_id_column or diagnosis.candidate_case_id_column
         milestone_columns = request.milestone_columns or diagnosis.candidate_milestone_columns
@@ -232,7 +232,7 @@ class LogProfileService:
         if cached is not None:
             return cached
         df = self.log_service.read_frame(log)
-        mapping = log.column_mapping or _detect_mapping(list(df.columns))
+        mapping = log.column_mapping or detect_log_mapping(list(df.columns))
         work = _case_work(df, mapping)
         summaries = _case_summaries(work, mapping)
         suggested_filters = log.process_context.suggested_case_filters if log.process_context else []
@@ -258,7 +258,7 @@ class LogProfileService:
         if log is None:
             return None
         df = self.log_service.read_frame(log)
-        mapping = log.column_mapping or _detect_mapping(list(df.columns))
+        mapping = log.column_mapping or detect_log_mapping(list(df.columns))
         work = _case_work(df, mapping)
         case_df = work[work[mapping.case_id_column].astype(str) == case_id]
         if case_df.empty:
@@ -322,7 +322,7 @@ class LogProfileService:
         if cached is not None:
             return cached
         df = self.log_service.read_frame(log)
-        mapping = log.column_mapping or _detect_mapping(list(df.columns))
+        mapping = log.column_mapping or detect_log_mapping(list(df.columns))
         work = _case_work(df, mapping)
         if filter_context:
             suggested_filters = log.process_context.suggested_case_filters if log.process_context else []
@@ -349,7 +349,7 @@ class LogProfileService:
         if log is None:
             return None
         df = self.log_service.read_frame(log)
-        mapping = log.column_mapping or _detect_mapping(list(df.columns))
+        mapping = log.column_mapping or detect_log_mapping(list(df.columns))
         work = _case_work(df, mapping)
         suggested_filters = log.process_context.suggested_case_filters if log.process_context else []
         return _apply_case_filter_context(work, mapping, filter_context, suggested_filters), mapping
@@ -365,7 +365,7 @@ class LogProfileService:
         if log is None:
             return None
         df = self.log_service.read_frame(log)
-        mapping = log.column_mapping or _detect_mapping(list(df.columns))
+        mapping = log.column_mapping or detect_log_mapping(list(df.columns))
         work = _case_work(df, mapping)
         summaries = _case_summaries(work, mapping)
         durations = pd.Series([
@@ -441,7 +441,7 @@ class LogProfileService:
         if log is None:
             return None
         df = self.log_service.read_frame(log)
-        mapping = log.column_mapping or _detect_mapping(list(df.columns))
+        mapping = log.column_mapping or detect_log_mapping(list(df.columns))
         summaries = _case_summaries(_case_work(df, mapping), mapping)
         left_cases = [case for case in summaries if case.variant == left_variant]
         right_cases = [case for case in summaries if case.variant == right_variant]
@@ -471,7 +471,7 @@ class LogProfileService:
         )
 
 
-def _detect_mapping(columns: list[str]) -> LogColumnMapping:
+def detect_log_mapping(columns: list[str]) -> LogColumnMapping:
     return LogColumnMapping(
         case_id_column=detect_case_column(columns),
         activity_column=_first(columns, ACTIVITY_CANDIDATES),

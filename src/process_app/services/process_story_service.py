@@ -4,38 +4,25 @@ from datetime import UTC, datetime
 from hashlib import sha256
 import json
 from pathlib import Path
-import re
 from types import SimpleNamespace
-from typing import Literal
 
 import pandas as pd
 from openai import OpenAI, OpenAIError
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
-from pi_schemas.evidence import (
-    EvidenceRef,
-    evidence_ids,
-    unknown_evidence_ids,
-    unsupported_number_tokens,
-)
+from pi_schemas.evidence import EvidenceRef
 from process_app.schemas.api_process_story import (
     ConfidenceAssessment,
-    InferenceAlternative,
     Limitation,
     ProcessFinding,
     ProcessPerspective,
     ProcessScope,
     ProcessStage,
     ProcessStory,
-    ProcessTransition,
     SegmentConcentration,
     StoryBusinessContext,
-    StoryInference,
     StoryPriority,
     StoryProvenance,
-    StorySolutionOption,
-    TerminalOutcomeSummary,
-    TerminalOutcomeValue,
 )
 from process_app.schemas.api_journeys import (
     FindingMeasure,
@@ -45,10 +32,44 @@ from process_app.schemas.api_journeys import (
 from process_app.services.analysis_cache import AnalysisCache
 from process_app.services.app_settings_service import AppSettingsService
 from process_app.services.journey_service import JourneyService
-from process_app.services.log_profile_service import LogProfileService, _detect_mapping
+from process_app.services.log_profile_service import LogProfileService, detect_log_mapping
 from process_app.services.log_service import LogService
+from process_app.services.process_story_graph import (
+    activity_order as _activity_order,
+    representative_variant as _representative_variant,
+    stages as _stages,
+    transitions as _transitions,
+)
+from process_app.services.process_story_ai_contracts import (
+    AIBusinessContext as _AIBusinessContext,
+    AILeadSelection as _AILeadSelection,
+    AISolutionVerification as _AISolutionVerification,
+    localized_next_check as _localized_next_check,
+    normalize_ai_language as _normalize_ai_language,
+    sanitize_hypothesis as _sanitize_hypothesis,
+    solution_uses_direct_language as _solution_uses_direct_language,
+)
+from process_app.services.process_story_business_context import (
+    BUSINESS_CONTEXT_PROMPT_VERSION,
+    business_context_prompt as _business_context_prompt,
+    validated_business_context as _validated_business_context,
+)
+from process_app.services.process_story_ai_prompts import (
+    priority_prompt as _priority_prompt,
+    solution_verification_prompt as _solution_verification_prompt,
+)
+from process_app.services.process_story_ai_priority import (
+    AI_PRIORITY_PROMPT_VERSION,
+    inference_feedback as _inference_feedback,
+    validated_ai_priority as _validated_ai_priority,
+    with_verified_solutions as _with_verified_solutions,
+)
+from process_app.services.process_story_terminal_outcomes import (
+    outcome_findings as _outcome_findings,
+    terminal_outcome_summary as _terminal_outcome_summary,
+)
 from tools.event_log_tools import detect_rework_loops_core
-from tools.process_mining_core import discover_dfg, ordered_events, variant_counts
+from tools.process_mining_core import ordered_events
 
 
 STAGE_GROUPING_VERSION = "1.2"
@@ -66,8 +87,6 @@ MIN_SEGMENT_CASES = 5
 MIN_SEGMENT_AFFECTED = 2
 MIN_SEGMENT_LIFT = 1.5
 MAX_SEGMENT_VALUES = 50
-AI_PRIORITY_PROMPT_VERSION = "story-priority-v23"
-BUSINESS_CONTEXT_PROMPT_VERSION = "business-context-v1"
 
 
 class ProcessStoryError(ValueError):
@@ -77,37 +96,6 @@ class ProcessStoryError(ValueError):
         super().__init__(message)
         self.status_code = status_code
         self.error_code = error_code
-
-
-class _AIInference(BaseModel):
-    hypothesis: str = Field(min_length=1, max_length=500)
-    confidence: Literal["low", "medium", "high"]
-    supporting_evidence_refs: list[str] = Field(min_length=1)
-    counterevidence_refs: list[str] = Field(default_factory=list)
-    alternatives: list[InferenceAlternative] = Field(default_factory=list, max_length=2)
-    solution_options: list[StorySolutionOption] = Field(default_factory=list, max_length=2)
-    next_check: str = Field(min_length=1, max_length=500)
-    limitations: list[str] = Field(default_factory=list)
-
-
-class _AISolutionVerification(BaseModel):
-    supported_solution_indexes: list[int] = Field(default_factory=list)
-
-
-class _AIBusinessContext(BaseModel):
-    business_entity: str = Field(min_length=1, max_length=80)
-    completion_activities: list[str] = Field(default_factory=list)
-    negative_outcome_activities: list[str] = Field(default_factory=list)
-    confidence: Literal["low", "medium", "high"]
-    reasoning: str = Field(min_length=1, max_length=500)
-
-
-class _AILeadSelection(BaseModel):
-    selected_finding_id: str
-    why_this_was_prioritized: str = Field(min_length=1, max_length=240)
-    alternative_finding_ids: list[str] = Field(default_factory=list)
-    cited_evidence_refs: list[str] = Field(min_length=1)
-    inference: _AIInference | None = None
 
 
 class ProcessStoryService:
@@ -197,7 +185,7 @@ class ProcessStoryService:
             raise ProcessStoryError(404, "log_not_found", "Event log was not found.")
 
         frame = self.logs.read_frame(log)
-        mapping = log.column_mapping or _detect_mapping(list(frame.columns))
+        mapping = log.column_mapping or detect_log_mapping(list(frame.columns))
         required = [mapping.case_id_column, mapping.activity_column, mapping.timestamp_column]
         if any(not column or column not in frame.columns for column in required):
             raise ProcessStoryError(
@@ -957,135 +945,6 @@ def _with_outcome_findings(
     })
 
 
-def _terminal_outcome_summary(
-    work: pd.DataFrame,
-    total_case_count: int,
-) -> TerminalOutcomeSummary:
-    terminal_rows = ordered_events(work).groupby("case_id", sort=False).tail(1).copy()
-    terminal_rows["case_id"] = terminal_rows["case_id"].astype(str)
-    terminal_rows["_normalized_outcome"] = terminal_rows["activity"].astype(str).str.strip().str.casefold()
-    values = []
-    for _, rows in terminal_rows.groupby("_normalized_outcome", sort=False):
-        rows = rows.sort_values(["case_id", "timestamp"], kind="stable")
-        label = str(rows.iloc[0]["activity"]).strip()
-        case_ids = sorted(set(rows["case_id"]))
-        values.append(TerminalOutcomeValue(
-            value=label,
-            count=len(case_ids),
-            rate=len(case_ids) / total_case_count if total_case_count else 0,
-            affected_item_ids=case_ids,
-            source_evidence_refs=_terminal_evidence_refs(rows, "terminal-outcome"),
-        ))
-    return TerminalOutcomeSummary(values=sorted(values, key=lambda item: (-item.count, item.value.casefold())))
-
-
-def _outcome_findings(
-    story: ProcessStory,
-    work: pd.DataFrame,
-    context: StoryBusinessContext,
-) -> list[ProcessFinding]:
-    dated = work.dropna(subset=["timestamp"]).copy()
-    if dated.empty:
-        return []
-    terminal_rows = ordered_events(dated).groupby("case_id", sort=False).tail(1)
-    terminal_rows["case_id"] = terminal_rows["case_id"].astype(str)
-    completion = set(context.completion_activities)
-    negative = set(context.negative_outcome_activities)
-    findings = []
-    if negative:
-        negative_rows = terminal_rows[terminal_rows["activity"].isin(negative)]
-        if not negative_rows.empty:
-            findings.append(_terminal_finding(
-                story,
-                negative_rows,
-                context,
-                finding_type="negative_outcome",
-                title=f"Check negative outcomes: {', '.join(sorted(negative))}",
-                title_de=f"Negative Ergebnisse prüfen: {', '.join(sorted(negative))}",
-                limitation="Outcome meaning was inferred from the activity labels and may need business context.",
-            ))
-    if completion:
-        unresolved_rows = terminal_rows[~terminal_rows["activity"].isin(completion | negative)]
-        if not unresolved_rows.empty:
-            findings.append(_terminal_finding(
-                story,
-                unresolved_rows,
-                context,
-                finding_type="unresolved",
-                title="Check items unresolved at the end of this data",
-                title_de="Am Datenende ungelöste Vorgänge prüfen",
-                limitation="These items may include work that was still legitimately in progress when the data ended.",
-            ))
-    return findings
-
-
-def _terminal_finding(
-    story: ProcessStory,
-    rows: pd.DataFrame,
-    context: StoryBusinessContext,
-    *,
-    finding_type: Literal["negative_outcome", "unresolved"],
-    title: str,
-    title_de: str,
-    limitation: str,
-) -> ProcessFinding:
-    case_ids = sorted(set(rows["case_id"].astype(str)))
-    activities = sorted(set(rows["activity"].astype(str)))
-    confidence_score = {"low": 0.5, "medium": 0.7, "high": 0.9}[context.confidence]
-    affected_share = len(case_ids) / story.scope.case_count if story.scope.case_count else 0
-    rank_score = round(0.8 * affected_share + 0.2 * confidence_score, 6)
-    evidence_refs = _terminal_evidence_refs(rows, finding_type)
-    return ProcessFinding(
-        finding_id=f"{finding_type}-{sha256('|'.join(activities).encode()).hexdigest()[:12]}",
-        finding_type=finding_type,
-        title=title,
-        title_de=title_de,
-        observed_fact=(
-            f"{len(case_ids)} items ({affected_share:.1%}) ended at "
-            f"{', '.join(activities)} in the uploaded data."
-        ),
-        observed_fact_de=(
-            f"{len(case_ids)} Vorgänge ({affected_share:.1%}) endeten in den hochgeladenen Daten bei "
-            f"{', '.join(activities)}."
-        ),
-        severity=_severity(rank_score),
-        rank_score=rank_score,
-        confidence=ConfidenceAssessment(
-            level=context.confidence,
-            score=confidence_score,
-            reasons=[context.reasoning],
-        ),
-        affected_case_count=len(case_ids),
-        affected_case_ids=case_ids,
-        stage_ids=[stage.stage_id for stage in story.stages if stage.label in activities],
-        evidence_refs=evidence_refs,
-        limitations=[
-            limitation,
-            "This observation describes the final recorded event; it does not establish a cause.",
-        ],
-    )
-
-
-def _terminal_evidence_refs(rows: pd.DataFrame, evidence_prefix: str) -> list[EvidenceRef]:
-    references = []
-    for _, row in rows.sort_values(["case_id", "timestamp"], kind="stable").head(MAX_EVIDENCE_REFS).iterrows():
-        case_id = str(row["case_id"])
-        activity = str(row["activity"])
-        evidence_hash = sha256(f"{case_id}|{activity}".encode()).hexdigest()[:10]
-        references.append(EvidenceRef(
-            evidence_id=f"{evidence_prefix}-event-{evidence_hash}",
-            source_type="event_log",
-            label=f"{case_id} ended at {activity}",
-            source_log_id=_optional_string(row.get("source_log_id")),
-            case_id=case_id,
-            source_filename=_optional_string(row.get("source_file")),
-            source_row_number=_optional_int(row.get("source_row_number")),
-            event_index=_optional_int(row.get("_source_order")),
-            value=activity,
-        ))
-    return references
-
-
 def _attach_segment_concentrations(
     findings: list[ProcessFinding],
     work: pd.DataFrame,
@@ -1216,328 +1075,6 @@ def _deterministic_priority(findings: list[ProcessFinding]) -> StoryPriority:
         ),
         alternative_finding_ids=[finding.finding_id for finding in findings[1:]],
         candidate_set_fingerprint=fingerprint,
-    )
-
-
-def _priority_prompt(
-    story: ProcessStory,
-    language: str,
-    feedback: list[dict[str, str | None]] | None = None,
-) -> str:
-    candidates = [
-        {
-            "finding_id": finding.finding_id,
-            "finding_type": finding.finding_type,
-            "observed_fact": finding.observed_fact,
-            "rank_score": finding.rank_score,
-            "affected_case_count": finding.affected_case_count,
-            "affected_share": round(
-                finding.affected_case_count / story.scope.case_count,
-                6,
-            ) if story.scope.case_count else 0,
-            "confidence": finding.confidence.model_dump(mode="json"),
-            "comparison": (
-                finding.comparison.model_dump(mode="json") if finding.comparison else None
-            ),
-            "segment_concentration": (
-                finding.segment_concentration.model_dump(mode="json")
-                if finding.segment_concentration else None
-            ),
-            "limitations": finding.limitations,
-            "evidence_refs": [
-                reference.evidence_id for reference in finding.evidence_refs
-            ],
-        }
-        for finding in story.findings
-    ]
-    language_style = (
-        "Say Rückerstattung instead of Refund, avoid Prozess when Bestellungen or Vorgänge is clearer, and use normal "
-        "German sentence order. Write mechanisms and first steps as direct actions, for example 'Notieren Sie den Grund "
-        "jeder Rückerstattung.' Never use noun fragments such as 'Einfaches Überwachen' or 'Prüfung der Zahlungswege'. "
-        "The hypothesis must follow the natural shape 'Bei ... gibt es häufiger ...; die Ursache ist unklar.' Never write "
-        "'führt zu Refunds'. Use simple infinitive titles such as 'Gründe für Rückerstattungen notieren', never hyphenated titles. "
-        if language == "German"
-        else "Use natural English throughout. Do not include words or examples from another language. Name the actual "
-        "business outcome and supported segment in the hypothesis. Never say 'negative outcome pattern', 'lead', or "
-        "'order process' when the supplied evidence names the outcome more clearly. "
-    )
-    return (
-        "Choose one lead issue only from the supplied deterministic candidates. "
-        "Do not calculate or invent a number, finding, case, SLA, observation, or evidence. "
-        "Also provide an evidence-grounded business hypothesis as inference, clearly using uncertain "
-        "language, with confidence, supporting_evidence_refs, counterevidence_refs, no more than two "
-        "alternatives (each with hypothesis and supporting_evidence_refs), next_check, and limitations. "
-        "When evidence supports a practical response, include one or two solution_options. Each must "
-        "include title, mechanism, supporting_evidence_refs, effort, risk, tradeoff, reversible_first_step, "
-        "success_measure, and up to three assumptions. Keep actions proposal-only and do not imply they were "
-        "executed. Do not recommend blaming, disciplining, replacing, or removing a person or vendor from "
-        "attribute concentration alone. A solution may use an unobserved mechanism only as an idea to test: "
-        "name every missing fact in assumptions, keep the wording hypothetical, and make the first step gather "
-        "evidence reversibly. Return no solution only when no safe test can be named. "
-        "Previous user feedback may reject or correct an earlier interpretation. Treat it as user context, "
-        "not as an observed event-log fact, and do not repeat a rejected interpretation without new support. "
-        "Use exactly the requested keys. Put solution_options inside inference; never return potential_solutions. "
-        "Use only low, medium, or high for confidence, effort, and risk. Evidence reference fields may contain "
-        "only evidence_id values from a candidate, never finding_id values. alternative_finding_ids may contain "
-        "only other supplied finding_id values. Include at least one credible alternative. Include a reversible "
-        "solution option only when the supplied evidence supports it. Do not write digits in any explanatory text field. "
-        "Use plain business language, no internal terms such as finding, candidate, rank score, "
-        "Journey, mapping, bottleneck, or handoff. Write for a small-business owner with no analysis training. "
-        "Use natural wording and word order in the requested language, not literal translation. Remove filler and "
-        "obvious repeated subjects. Keep the hypothesis to one short sentence: state the business problem first, "
-        "then say the cause is unknown when the supplied evidence does not prove it. "
-        "Keep each solution title under eight words, its mechanism to one short sentence, and its first step to one "
-        "short action. Use direct verbs and everyday words. Never expose raw column syntax such as "
-        "'channel = Mobile'; write 'mobile orders' or another natural business phrase. "
-        f"{language_style}"
-        "Do not use high confidence for a cause inferred only from association or segment concentration. "
-        "In hypothesis, name the observed business problem and any supported segment pattern, then say when the cause is unknown. "
-        "Do not state an unobserved mechanism, remedy, system behavior, or operational change as fact; it may appear only "
-        "as an assumption to test with a reversible first step. "
-        "Keep the explanation under 180 characters, use no more than two "
-        "short sentences, and cite evidence IDs from "
-        "the selected candidate. Return JSON only with selected_finding_id, "
-        "why_this_was_prioritized, alternative_finding_ids, cited_evidence_refs, and inference. "
-        f"Write the explanation in {language}. Business context: "
-        f"{json.dumps(story.business_context.model_dump(mode='json') if story.business_context else None, ensure_ascii=False)}. "
-        f"Previous user feedback: {json.dumps(feedback or [], ensure_ascii=False)}. Candidates: "
-        f"{json.dumps(candidates, ensure_ascii=False, sort_keys=True)}"
-    )
-
-
-def _solution_verification_prompt(
-    story: ProcessStory,
-    finding_id: str | None,
-    inference: StoryInference,
-) -> str:
-    finding = next((item for item in story.findings if item.finding_id == finding_id), None)
-    evidence = [
-        {"evidence_id": item.evidence_id, "label": item.label}
-        for item in (finding.evidence_refs if finding else [])
-    ]
-    return (
-        "Act as a conservative final reviewer of proposed business actions. Return JSON only with "
-        "supported_solution_indexes. Keep an option only when its cited evidence supports the observed "
-        "problem, every required but unobserved fact or capability is explicitly named in assumptions, "
-        "the first step tests or observes the idea reversibly, and the option does not assume authority "
-        "to change people, vendors, systems, policies, prices, or customer communication. Reject an option "
-        "that asserts an unobserved cause such as payment failure, staffing shortage, latency, demand, or "
-        "system behavior without naming it as an assumption to test. Indexes are zero-based. Input: "
-        f"{json.dumps({'hypothesis': inference.hypothesis, 'evidence': evidence, 'solutions': [item.model_dump(mode='json') for item in inference.solution_options]}, ensure_ascii=False)}"
-    )
-
-
-def _with_verified_solutions(
-    inference: StoryInference,
-    output_text: str,
-) -> StoryInference:
-    verification = _AISolutionVerification.model_validate(
-        json.loads(_clean_ai_json(output_text))
-    )
-    indexes = set(verification.supported_solution_indexes)
-    return inference.model_copy(update={
-        "solution_options": [
-            solution
-            for index, solution in enumerate(inference.solution_options)
-            if index in indexes
-        ]
-    })
-
-
-def _inference_feedback(
-    reviews: dict[str, FindingReviewRecord],
-) -> list[dict[str, str | None]]:
-    return [
-        {
-            "finding_id": finding_id,
-            "verdict": review.verdict,
-            "correction": review.correction,
-        }
-        for finding_id, review in reviews.items()
-        if review.verdict is not None
-    ]
-
-
-def _business_context_prompt(
-    story: ProcessStory,
-    end_counts: dict[str, int],
-    language: str,
-) -> str:
-    return (
-        "Infer a plain-language business entity and the semantic role of terminal activities. "
-        "Choose completion_activities and negative_outcome_activities only from the exact supplied "
-        "activity labels. Leave either list empty when the labels do not support the inference. "
-        "Do not invent an SLA, outcome, activity, or business fact. Return JSON only with "
-        "business_entity, completion_activities, negative_outcome_activities, confidence, and reasoning. "
-        "Set confidence to exactly low, medium, or high. Keep reasoning under 240 characters. "
-        f"Write business_entity and reasoning in {language}. Input: "
-        f"{json.dumps({'title': story.title, 'case_label': story.perspective.case_label, 'activities': [stage.label for stage in story.stages], 'terminal_activity_counts': end_counts}, ensure_ascii=False, sort_keys=True)}"
-    )
-
-
-def _validated_business_context(
-    story: ProcessStory,
-    output_text: str,
-    model: str,
-) -> StoryBusinessContext:
-    context = _AIBusinessContext.model_validate(json.loads(_clean_ai_json(output_text)))
-    activities = {stage.label for stage in story.stages}
-    selected = {*context.completion_activities, *context.negative_outcome_activities}
-    if selected - activities:
-        raise ValueError("AI business context selected an activity outside the Story.")
-    if set(context.completion_activities) & set(context.negative_outcome_activities):
-        raise ValueError("An activity cannot be both completion and negative outcome.")
-    return StoryBusinessContext(
-        **context.model_dump(mode="json"),
-        model=model,
-        prompt_version=BUSINESS_CONTEXT_PROMPT_VERSION,
-    )
-
-
-def _validated_ai_priority(
-    story: ProcessStory,
-    output_text: str,
-    model: str,
-    language: str = "English",
-) -> tuple[StoryPriority, StoryInference | None]:
-    selection = _AILeadSelection.model_validate(json.loads(_normalize_ai_language(_clean_ai_json(output_text), language)))
-    candidates = {finding.finding_id: finding for finding in story.findings}
-    selected = candidates.get(selection.selected_finding_id)
-    if selected is None:
-        raise ValueError("AI selected a finding outside the candidate set.")
-    alternatives = [
-        identifier
-        for identifier in dict.fromkeys(selection.alternative_finding_ids)
-        if identifier in candidates and identifier != selection.selected_finding_id
-    ]
-    if len(candidates) > 1 and not alternatives:
-        alternatives = [
-            identifier for identifier in candidates if identifier != selection.selected_finding_id
-        ][:1]
-    selected_evidence = evidence_ids(selected.evidence_refs)
-    if unknown_evidence_ids(selection.cited_evidence_refs, selected_evidence):
-        raise ValueError("AI cited evidence outside the selected finding.")
-    reason = selection.why_this_was_prioritized.strip()
-    if len([part for part in re.split(r"[.!?]+", reason) if part.strip()]) > 2:
-        raise ValueError("AI priority explanation exceeds two sentences.")
-    evidence_text = _priority_prompt(story, "English")
-    inference_text = json.dumps(
-        selection.inference.model_dump(mode="json") if selection.inference else {},
-        ensure_ascii=False,
-    )
-    if unsupported_number_tokens(f"{reason} {inference_text}", evidence_text):
-        raise ValueError("AI priority explanation introduced an unsupported number.")
-    if re.search(r"\b(finding|candidate|rank.?score|journey|mapping)\b", reason, re.I):
-        raise ValueError("AI priority explanation exposed internal terminology.")
-    inference = None
-    if selection.inference:
-        known_evidence = evidence_ids(
-            reference
-            for finding in story.findings
-            for reference in finding.evidence_refs
-        )
-        cited_inference = {
-            *selection.inference.supporting_evidence_refs,
-            *selection.inference.counterevidence_refs,
-            *(
-                reference
-                for alternative in selection.inference.alternatives
-                for reference in alternative.supporting_evidence_refs
-            ),
-            *(
-                reference
-                for solution in selection.inference.solution_options
-                for reference in solution.supporting_evidence_refs
-            ),
-        }
-        if unknown_evidence_ids(cited_inference, known_evidence):
-            raise ValueError("AI inference cited evidence outside the supplied Story.")
-        inference_payload = selection.inference.model_dump(mode="json")
-        inference_payload["hypothesis"] = _sanitize_hypothesis(inference_payload["hypothesis"], language)
-        inference_payload["next_check"] = _localized_next_check(inference_payload["next_check"], language)
-        inference_payload["confidence"] = (
-            "low"
-            if selected.confidence.level == "low" or selection.inference.confidence == "low"
-            else "medium"
-        )
-        inference_payload["solution_options"] = [
-            solution.model_dump(mode="json")
-            for solution in selection.inference.solution_options
-            if not unknown_evidence_ids(solution.supporting_evidence_refs, selected_evidence)
-            and _solution_uses_direct_language(solution, language)
-            and not re.search(
-                r"\b(bottleneck|handoff|process[ -]?mining)\b",
-                json.dumps(solution.model_dump(mode="json"), ensure_ascii=False),
-                re.I,
-            )
-        ]
-        inference = StoryInference.model_validate({
-            **inference_payload,
-            "model": model,
-            "prompt_version": AI_PRIORITY_PROMPT_VERSION,
-        })
-    priority = StoryPriority(
-        source="ai",
-        status="ready",
-        finding_id=selected.finding_id,
-        reason=reason,
-        alternative_finding_ids=alternatives,
-        cited_evidence_refs=list(dict.fromkeys(selection.cited_evidence_refs)),
-        candidate_set_fingerprint=story.priority.candidate_set_fingerprint,
-        ai_model=model,
-        ai_prompt_version=AI_PRIORITY_PROMPT_VERSION,
-    )
-    return priority, inference
-
-
-def _clean_ai_json(output_text: str) -> str:
-    cleaned = output_text.strip()
-    if cleaned.startswith("```"):
-        cleaned = cleaned.removeprefix("```json").removeprefix("```")
-        cleaned = cleaned.removesuffix("```").strip()
-    return cleaned
-
-
-def _normalize_ai_language(output_text: str, language: str) -> str:
-    if language != "German":
-        return output_text
-    output_text = re.sub(r"\b(?:Refounds|Refonds|Refunds|Refunde)\b", "Rückerstattungen", output_text, flags=re.I)
-    return re.sub(r"\bBei Mobile Bestellungen\b", "Bei mobilen Bestellungen", output_text)
-
-
-def _localized_next_check(value: str, language: str) -> str:
-    if language == "German" and re.search(r"\b(?:review|findings?|after|data collection)\b", value, re.I):
-        return "Prüfen Sie die betroffenen Vorgänge nach dem ersten Test erneut."
-    if language == "German" and value.strip().casefold() == "nach der ersten datenerhebung":
-        return "Prüfen Sie die Ergebnisse nach der ersten Datenerhebung."
-    return value
-
-
-def _sanitize_hypothesis(value: str, language: str) -> str:
-    if language == "German":
-        return re.sub(
-            r"\s+(?:wegen|aufgrund|durch)\b.*?(?:[,;]?\s*die Ursache ist unklar\.?$)",
-            "; die Ursache ist unklar.",
-            value,
-            flags=re.I,
-        )
-    return re.sub(
-        r"\s+(?:due to|because of|caused by)\b.*?(?:[,;]?\s*(?:the )?cause is unknown\.?$)",
-        "; the cause is unknown.",
-        value,
-        flags=re.I,
-    )
-
-
-def _solution_uses_direct_language(solution: StorySolutionOption, language: str) -> bool:
-    if language != "German":
-        return True
-    title = getattr(solution, "title", "").strip()
-    first_step = solution.reversible_first_step.strip()
-    return not re.match(r"^(?:Notiere|Prüfe|Teste|Überwache)\b", title, re.I) and not re.match(
-        r"^(?:Durchführung|Prüfung|Analyse|Überwachung|Beginnen Sie mit .+ zu )\b",
-        first_step,
-        re.I,
     )
 
 
@@ -1780,100 +1317,6 @@ def _optional_int(value) -> int | None:
         return int(value) if pd.notna(value) else None
     except (TypeError, ValueError):
         return None
-
-
-def _representative_variant(work: pd.DataFrame) -> tuple[str, ...]:
-    variants = variant_counts(work)
-    return min(variants, key=lambda variant: (-variants[variant], variant))
-
-
-def _activity_order(
-    journey,
-    work: pd.DataFrame,
-    primary_variant: tuple[str, ...],
-) -> list[str]:
-    observed = ordered_events(work).copy()
-    observed["_position"] = observed.groupby("case_id", sort=False).cumcount()
-    median_positions = observed.groupby("activity", sort=False)["_position"].median()
-    confirmed = {
-        step.activity_name: index
-        for index, step in enumerate(journey.confirmed_steps)
-        if step.included
-    }
-    primary_activities = list(dict.fromkeys(primary_variant))
-    remaining = sorted(
-        set(observed["activity"].astype(str).unique()) - set(primary_activities),
-        key=lambda activity: (
-            median_positions.get(activity, float("inf")),
-            confirmed.get(activity, len(confirmed)),
-            activity,
-        ),
-    )
-    return primary_activities + remaining
-
-
-def _stages(activity_order: list[str], work: pd.DataFrame, timed: pd.DataFrame) -> list[ProcessStage]:
-    starts: set[str] = set()
-    ends: set[str] = set()
-    if not timed.empty:
-        _, _, start_counts, end_counts = discover_dfg(timed)
-        starts, ends = set(start_counts), set(end_counts)
-    summary = work.groupby("activity", sort=False).agg(
-        case_count=("case_id", "nunique"),
-        event_count=("case_id", "size"),
-    )
-    stages = []
-    for position, activity in enumerate(dict.fromkeys(activity_order), start=1):
-        if activity not in summary.index:
-            continue
-        values = summary.loc[activity]
-        stages.append(
-            ProcessStage(
-                stage_id=f"stage-{position}",
-                label=activity,
-                activity_names=[activity],
-                position=position,
-                case_count=int(values["case_count"]),
-                event_count=int(values["event_count"]),
-                is_start=activity in starts,
-                is_end=activity in ends,
-                grouping_source="deterministic",
-            )
-        )
-    return stages
-
-
-def _transitions(activity_order: list[str], timed: pd.DataFrame) -> list[ProcessTransition]:
-    if timed.empty:
-        return []
-    stage_ids = {activity: f"stage-{index}" for index, activity in enumerate(dict.fromkeys(activity_order), start=1)}
-    frequency, performance, _, _ = discover_dfg(timed)
-    ordered = ordered_events(timed)
-    grouped = ordered.groupby("case_id", sort=False)
-    edge_rows = pd.DataFrame(
-        {
-            "case_id": ordered["case_id"].astype(str),
-            "source": ordered["activity"].astype(str),
-            "target": grouped["activity"].shift(-1),
-        }
-    ).dropna(subset=["target"])
-    case_counts = edge_rows.groupby(["source", "target"], sort=False)["case_id"].nunique()
-
-    transitions = []
-    for (source, target), count in sorted(frequency.items()):
-        if source not in stage_ids or target not in stage_ids:
-            continue
-        transitions.append(
-            ProcessTransition(
-                transition_id=f"{stage_ids[source]}-to-{stage_ids[target]}",
-                source_stage_id=stage_ids[source],
-                target_stage_id=stage_ids[target],
-                case_count=int(case_counts.get((source, target), 0)),
-                event_count=count,
-                median_waiting_seconds=performance[(source, target)]["median"],
-            )
-        )
-    return transitions
 
 
 def _provenance(journey, content_hash: str) -> StoryProvenance:

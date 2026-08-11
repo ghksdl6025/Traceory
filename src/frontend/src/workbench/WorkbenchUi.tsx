@@ -394,7 +394,7 @@ export function VariantTable({ variants, limit = 5 }: { variants: VariantListRes
         <span className="muted">{visibleRows.length} of {variants.total_variants.toLocaleString()} variants shown</span>
       </div>
       <table className="variants-table">
-        <thead><tr><th>ID</th><th>Sequence</th><th>Cases</th><th>Share</th><th>Avg</th></tr></thead>
+        <thead><tr><th>ID</th><th>Sequence</th><th>Items</th><th>Share</th><th>Avg</th></tr></thead>
         <tbody>
           {visibleRows.map((variant) => (
             <tr key={variant.variant_id}>
@@ -487,7 +487,7 @@ export function VariantComparisonCard({
   return (
     <article className="variant-comparison-card">
       <span>{label}</span>
-      <strong>{side.case_count.toLocaleString()} cases · {side.percentage.toFixed(1)}%</strong>
+      <strong>{side.case_count.toLocaleString()} items · {side.percentage.toFixed(1)}%</strong>
       <p>Average duration: {formatSeconds(side.average_duration_seconds)}</p>
       <div className="variant-path-preview">{side.activity_sequence.map((activity, index) => <span key={`${activity}-${index}`}>{activity}</span>)}</div>
       <p className="muted">Unique activities: {unique.length ? unique.join(", ") : "None"}</p>

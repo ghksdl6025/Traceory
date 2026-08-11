@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChevronDown, CircleHelp, Clock3, Home, Plus, Route, Settings as SettingsIcon } from "lucide-react";
 import { getHealth, type HealthResponse } from "../api/health";
 import { getLogProcessStory, getProcessStory } from "../api/journeys";
@@ -32,7 +32,7 @@ function screenName(screen: ScreenId): string {
     map: ["Advanced", "Erweitert"],
     statistics: ["Advanced", "Erweitert"],
     agent: ["Agent", "Agent"],
-    cases: ["Cases", "Fälle"],
+    cases: ["Items", "Vorgänge"],
     logs: ["History", "Verlauf"],
     settings: ["Settings", "Einstellungen"],
     artifacts: ["Run audit files", "Prüfdateien der Analyse"],
@@ -115,6 +115,8 @@ export function WorkbenchApp() {
   const [legacyNavigation, setLegacyNavigation] = useState(
     () => window.localStorage.getItem(LEGACY_NAVIGATION_KEY) === "true",
   );
+  const mainRef = useRef<HTMLElement>(null);
+  const previousScreenRef = useRef(screen);
   const storyHref = (storyScreen: "home" | "process" | "files") => activeLog
     ? `/?experience=story&${journeyId ? `journey=${encodeURIComponent(journeyId)}` : `log_id=${encodeURIComponent(activeLog.log_id)}`}&story_screen=${storyScreen}`
     : null;
@@ -156,6 +158,11 @@ export function WorkbenchApp() {
     setUpdateInfo(nextUpdate);
     return nextUpdate;
   }
+
+  useEffect(() => {
+    if (previousScreenRef.current !== screen) mainRef.current?.focus();
+    previousScreenRef.current = screen;
+  }, [screen]);
 
   useEffect(() => {
     void refreshHealth();
@@ -295,7 +302,7 @@ export function WorkbenchApp() {
   return (
     <div className="workbench-shell">
       <a className="skip-link" href="#workbench-main">{tr("Skip to main content", "Zum Hauptinhalt springen")}</a>
-      <aside className="nav-rail">
+      <nav aria-label={tr("Primary navigation", "Hauptnavigation")} className="nav-rail">
         <div className="brand-lockup">
           <img className="brand-mark" src="/traceory-icon.png" alt="" />
           <span>Traceory</span>
@@ -337,7 +344,7 @@ export function WorkbenchApp() {
             </>
           )}
         </MoreNavigation>
-      </aside>
+      </nav>
 
       <div className="workbench-main">
         <header className="workbench-header">
@@ -378,37 +385,23 @@ export function WorkbenchApp() {
           </div>
         </header>
 
-        <main className={`workbench-content${screen === "import" ? " import-content" : ""}${screen === "cases" && storyContext?.status === "valid" && storyContext.findingId ? " cohort-content" : ""}`} id="workbench-main" tabIndex={-1}>
+        <main className={`workbench-content${screen === "import" ? " import-content" : ""}${screen === "logs" ? " history-content" : ""}${screen === "cases" && storyContext?.status === "valid" && storyContext.findingId ? " cohort-content" : ""}`} id="workbench-main" ref={mainRef} tabIndex={-1}>
           {storyContext && !(["import", "logs", "settings"] as ScreenId[]).includes(screen) && (
-            <section className={`story-context-bar ${storyContext.status}`} aria-live="polite">
-              <a href={storyContext.backHref}>{tr("← Back to Process", "← Zurück zum Prozess")}</a>
+            <section aria-label={tr("Selected problem", "Ausgewähltes Problem")} className={`story-context-bar ${storyContext.status}`} aria-live="polite">
+              <a href={storyContext.backHref}>{tr("← Process", "← Prozess")}</a>
               {storyContext.status === "loading" ? (
                 <span>{tr("Restoring the selected Story context…", "Ausgewählten Story-Kontext wiederherstellen…")}</span>
               ) : storyContext.status === "invalid" ? (
                 <strong>{tr("This Story context is no longer available.", "Dieser Story-Kontext ist nicht mehr verfügbar.")}</strong>
               ) : (
-                <div>
-                  {storyContext.findingId && <span className="story-context-mode">{screen === "cases" ? tr("Filter active", "Filter aktiv") : screen === "map" ? tr("Highlighted finding", "Hervorgehobener Hinweis") : tr("Story context", "Story-Kontext")}</span>}
+                <div className="story-context-summary">
+                  <span className="story-context-label">{screen === "cases" ? tr("Affected items", "Betroffene Vorgänge") : tr("Selected problem", "Ausgewähltes Problem")}</span>
                   <strong>{storyContext.findingTitle ?? storyContext.stageLabel}</strong>
                   {storyContext.affectedCount != null && <span>{storyContext.affectedCount.toLocaleString()} {tr("affected items", "betroffene Vorgänge")}</span>}
                   {storyContext.caseId && <span>{tr("Item", "Vorgang")}: {storyContext.caseId}</span>}
-                  {storyContext.sourceLabel && <span>{tr("Source", "Quelle")}: {storyContext.sourceLabel}</span>}
-                  {storyContext.prioritySource && <span>{storyContext.prioritySource === "ai" ? tr("AI prioritized", "Von KI priorisiert") : tr("Deterministic fallback", "Deterministische Auswahl")}</span>}
-                  {storyContext.findingId && (
-                    <details className="story-context-details">
-                      <summary>{tr("Question and population", "Fragestellung und Grundgesamtheit")}</summary>
-                      <span><b>{tr("Question", "Fragestellung")}:</b> {storyContext.findingTitle}</span>
-                      <span><b>{tr("Metric", "Kennzahl")}:</b> {storyContext.metricDefinition}</span>
-                      <span><b>{tr("Population", "Grundgesamtheit")}:</b> {storyContext.affectedCount?.toLocaleString()} / {storyContext.populationCount?.toLocaleString()} {tr("work items", "Vorgänge")}</span>
-                      <span><b>{tr("View mode", "Ansichtsmodus")}:</b> {screen === "cases" ? tr("Affected items only", "Nur betroffene Vorgänge") : tr("Highlight only — all items remain visible", "Nur Hervorhebung — alle Vorgänge bleiben sichtbar")}</span>
-                      <span><b>{tr("Threshold source", "Schwellenquelle")}:</b> {storyContext.thresholdSource}</span>
-                      <span><b>{tr("Algorithm", "Algorithmus")}:</b> {storyContext.algorithmVersion}</span>
-                      {storyContext.exclusions?.map((limitation) => <span key={limitation}><b>{tr("Limitation", "Einschränkung")}:</b> {limitation}</span>)}
-                    </details>
-                  )}
                 </div>
               )}
-              <a href={storyContext.clearHref}>{tr("Clear context", "Kontext entfernen")}</a>
+              <a href={storyContext.clearHref}>{screen === "cases" ? tr("Show all items", "Alle Vorgänge anzeigen") : tr("Remove highlight", "Hervorhebung entfernen")}</a>
             </section>
           )}
           {screen === "import" && <ImportScreen />}

@@ -11,7 +11,7 @@ from process_app.schemas.api_process_map import (
     ProcessMapSummary,
 )
 from process_app.services.log_profile_service import (
-    _detect_mapping,
+    detect_log_mapping,
     _apply_case_filter_context,
 )
 from process_app.services.analysis_cache import AnalysisCache
@@ -47,7 +47,7 @@ class ProcessMapService:
         if cached is not None:
             return cached
         df = self.log_service.read_frame(log)
-        mapping = log.column_mapping or _detect_mapping(list(df.columns))
+        mapping = log.column_mapping or detect_log_mapping(list(df.columns))
         warnings = _mapping_warnings(df, mapping)
         if df.empty:
             warnings.append("empty_log")

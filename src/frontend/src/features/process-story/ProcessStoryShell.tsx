@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChevronDown, CircleHelp, Clock3, Home, Plus, Route, Settings as SettingsIcon } from "lucide-react";
 import { buildJourney, getLogProcessStory, getProcessStory } from "../../api/journeys";
 import { getLog, getLogProfile } from "../../api/logs";
@@ -128,6 +128,16 @@ export function ProcessStoryShell() {
     () => window.localStorage.getItem(LEGACY_NAVIGATION_KEY) === "true",
   );
   const { screen, journeyId, logId } = location;
+  const mainRef = useRef<HTMLElement>(null);
+  const previousScreenRef = useRef(screen);
+
+  useEffect(() => {
+    if (previousScreenRef.current !== screen) {
+      mainRef.current?.scrollTo({ top: 0 });
+      mainRef.current?.focus();
+    }
+    previousScreenRef.current = screen;
+  }, [screen]);
 
   useEffect(() => {
     getHealth().then((nextHealth) => {
@@ -297,7 +307,7 @@ export function ProcessStoryShell() {
   return (
     <div className="workbench-shell">
       <a className="skip-link" href="#process-story-main">{tr("Skip to process story", "Zur Prozessübersicht springen")}</a>
-      <aside className="nav-rail">
+      <nav aria-label={tr("Primary navigation", "Hauptnavigation")} className="nav-rail">
         <div className="brand-lockup">
           <img className="brand-mark" src="/traceory-icon.png" alt="" />
           <span>Traceory</span>
@@ -325,13 +335,14 @@ export function ProcessStoryShell() {
               <a
                 aria-label={tr("Open run audit files", "Prüfdateien der Analyse öffnen")}
                 href={workbenchHref("artifacts")}
+                onClick={(event) => { event.currentTarget.href = workbenchHref("artifacts"); }}
                 title={tr("Open run audit files", "Prüfdateien der Analyse öffnen")}
               >{tr("Export", "Export")}</a>
               <a href={workbenchHref("settings")}>{tr("Settings", "Einstellungen")}</a>
             </>
           )}
         </MoreNavigation>
-      </aside>
+      </nav>
 
       <div className="workbench-main">
         <header className="workbench-header">
@@ -363,7 +374,7 @@ export function ProcessStoryShell() {
           </div>
         </header>
 
-        <main className="workbench-content process-story-shell" id="process-story-main" tabIndex={-1}>
+        <main className="workbench-content process-story-shell" id="process-story-main" ref={mainRef} tabIndex={-1}>
 
       {screen === "process" && (
         <ProcessStoryView
@@ -406,6 +417,13 @@ export function ProcessStoryShell() {
             <>
               <h2 id="story-home-title">{tr(`${storyName} is ready`, `${storyName} ist bereit`)}</h2>
               <p>{tr("Check what Traceory read before opening the first problem.", "Prüfen Sie, was Traceory gelesen hat, bevor Sie das erste Problem öffnen.")}</p>
+              {priorityFinding && (
+                <div className="process-story-home-finding">
+                  <span className="eyebrow">{tr("Check this first", "Zuerst prüfen")}</span>
+                  <strong>{tr(priorityFinding.title, priorityFinding.titleDe ?? priorityFinding.title)}</strong>
+                  <p>{tr(priorityFinding.observedFact, priorityFinding.observedFactDe ?? priorityFinding.observedFact)}</p>
+                </div>
+              )}
               <div className="process-story-home-scope" aria-label={tr("Analysis summary", "Übersicht der Analyse")}>
                 <span><small>{tr("Work items", "Vorgänge")}</small><strong>{formatReceiptNumber(story.scope.caseCount, locale)}</strong></span>
                 <span><small>{tr("Recorded steps", "Aufgezeichnete Schritte")}</small><strong>{formatReceiptNumber(story.scope.eventCount, locale)}</strong></span>
@@ -430,13 +448,6 @@ export function ProcessStoryShell() {
                   <div><dt>{tr("Data check", "Datenprüfung")}</dt><dd>{sourceState === "failed" ? tr("Could not check", "Prüfung nicht möglich") : sourceState !== "loaded" ? tr("Checking…", "Wird geprüft…") : sourceIssueCount > 0 ? tr(`${sourceIssueCount} items need review`, `${sourceIssueCount} Hinweise prüfen`) : tr("No blocking issues found", "Keine blockierenden Probleme")}</dd></div>
                 </dl>
               </details>
-              {priorityFinding && (
-                <div className="process-story-home-finding">
-                  <span className="eyebrow">{tr("Check this first", "Zuerst prüfen")}</span>
-                  <strong>{tr(priorityFinding.title, priorityFinding.titleDe ?? priorityFinding.title)}</strong>
-                  <p>{tr(priorityFinding.observedFact, priorityFinding.observedFactDe ?? priorityFinding.observedFact)}</p>
-                </div>
-              )}
               <div className="process-story-screen-actions">
                 <button className="primary-button" data-tour="continue-story" onClick={() => navigate("process")} type="button">
                   {tr("View first problem", "Erstes Problem ansehen")}

@@ -22,7 +22,7 @@ import { readRunIdFromUrl, replaceCurrentRunUrl } from "../../navigation/runUrl"
 import { localeTag, tr } from "../../locale";
 import type { CaseDetailResponse, FindingRemeasureResponse, FindingReviewRecord, FindingReviewRequest, LogUploadResponse, ProcessMapMetric, ProcessMapResponse, RunEvent, RunResultResponse, SourceRowResponse, VariantListResponse } from "../../types/api";
 import type { ProcessStoryViewModel } from "./adapter";
-import { phaseStatus, type AskPhase } from "./runPhase";
+import { phaseStatus, type AskPhase, type AskPhaseStatus } from "./runPhase";
 import { StoryError, StoryMessage } from "./StoryStates";
 import { StoryInterpretation } from "./StoryInterpretation";
 import { StoryConversation, type ConversationMessage } from "./StoryConversation";
@@ -56,6 +56,18 @@ function formatStoryDate(value: string | null): string {
   if (!value) return tr("Unavailable", "Nicht verfügbar");
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString(localeTag(), { dateStyle: "medium" });
+}
+
+function plainSegmentAttribute(value: string): string {
+  return value.trim().toLocaleLowerCase() === "outcome"
+    ? tr("Result", "Ergebnis")
+    : value.replaceAll("_", " ");
+}
+
+function plainSegmentValue(value: string): string {
+  if (value.trim().toLocaleLowerCase() === "true") return tr("Yes", "Ja");
+  if (value.trim().toLocaleLowerCase() === "false") return tr("No", "Nein");
+  return value;
 }
 
 type StorySelectionKind = "stage" | "finding" | "case" | "source";
@@ -830,6 +842,18 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
   const run = polledRun.run?.run_id === runtimeRunId ? polledRun.run : null;
   const isRunning = Boolean(runtimeRunId && (!run || (run.lifecycle_status !== "completed" && run.lifecycle_status !== "failed")));
   const phases: AskPhase[] = ["Plan", "Evidence", "Answer"];
+  const phaseLabels: Record<AskPhase, string> = {
+    Plan: tr("Plan", "Plan"),
+    Evidence: tr("Evidence", "Nachweise"),
+    Answer: tr("Answer", "Antwort"),
+  };
+  const phaseStatusLabels: Record<AskPhaseStatus, string> = {
+    waiting: tr("waiting", "wartet"),
+    active: tr("active", "aktiv"),
+    complete: tr("complete", "abgeschlossen"),
+    degraded: tr("degraded", "eingeschränkt"),
+    failed: tr("failed", "fehlgeschlagen"),
+  };
   const suggestedQuestions = selectedFinding
     ? [tr("Why are these affected?", "Warum sind diese Vorgänge betroffen?"), tr("What should I check first?", "Was sollte ich zuerst prüfen?"), tr("How do similar businesses solve this? Search the web and show sources.", "Wie lösen ähnliche Betriebe das? Im Web suchen und Quellen zeigen.")]
     : selectedStage
@@ -899,10 +923,12 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
         toolProposalResource={toolProposalResource}
       />
       {runtimeRunId && (
-        <div className="process-story-run-progress" aria-live="polite" aria-label="Analysis progress">
+        <div className="process-story-run-progress" aria-live="polite" aria-label={tr("Analysis progress", "Analysefortschritt")}>
           {phases.map((phase) => {
             const status = phaseStatus(phase, runtimeEvents, run);
-            return <span aria-label={`${phase}: ${status}`} className={status} key={phase} title={`${phase}: ${status}`}>{phase}</span>;
+            const label = phaseLabels[phase];
+            const statusLabel = phaseStatusLabels[status];
+            return <span aria-label={`${label}: ${statusLabel}`} className={status} key={phase} title={`${label}: ${statusLabel}`}>{label}</span>;
           })}
         </div>
       )}
@@ -924,8 +950,8 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
     </section>
   );
 
-  const outcomeItem = story.perspective.caseLabel.trim().toLocaleLowerCase() || "item";
-  const outcomeItems = outcomeItem.endsWith("s") ? outcomeItem : `${outcomeItem}s`;
+  const outcomeItem = "item";
+  const outcomeItems = "items";
 
   return (
     <section className="process-story" aria-label={localizedStoryTitle}>
@@ -1222,7 +1248,7 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
           <p className="process-story-finding-fact">{tr(selectedFinding.observedFact, selectedFinding.observedFactDe ?? selectedFinding.observedFact)}</p>
           {selectedFinding.segmentConcentration && (
             <p className="process-story-segment-signal">
-              <strong>{tr("Where it appears more often", "Wo es häufiger auftritt")}:</strong> {selectedFinding.segmentConcentration.attribute}: {selectedFinding.segmentConcentration.value}. {selectedFinding.segmentConcentration.affectedCaseCount.toLocaleString(localeTag())} {tr("of", "von")} {selectedFinding.segmentConcentration.segmentCaseCount.toLocaleString(localeTag())} {tr("were affected", "waren betroffen")} · {formatMeasure(selectedFinding.segmentConcentration.affectedRate, "share")} {tr("vs", "zu")} {formatMeasure(selectedFinding.segmentConcentration.baselineRate, "share")} {tr("overall", "insgesamt")}.
+              <strong>{tr("Where it appears more often", "Wo es häufiger auftritt")}:</strong> {plainSegmentAttribute(selectedFinding.segmentConcentration.attribute)}: {plainSegmentValue(selectedFinding.segmentConcentration.value)}. {selectedFinding.segmentConcentration.affectedCaseCount.toLocaleString(localeTag())} {tr("of", "von")} {selectedFinding.segmentConcentration.segmentCaseCount.toLocaleString(localeTag())} {tr("were affected", "waren betroffen")} · {formatMeasure(selectedFinding.segmentConcentration.affectedRate, "share")} {tr("vs", "zu")} {formatMeasure(selectedFinding.segmentConcentration.baselineRate, "share")} {tr("overall", "insgesamt")}.
             </p>
           )}
           <p className="process-story-panel-note">{tr(...findingReviewNotes[selectedFinding.findingType])}</p>
@@ -1438,7 +1464,7 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
                         {!sourceError && !sourceRow && <p>{tr("Loading source row…", "Quellzeile wird geladen…")}</p>}
                         {sourceRow && (
                           <>
-                            <p>{sourceRow.filename}, row {sourceRow.source_row_number}</p>
+                            <p>{sourceRow.filename}, {tr("row", "Zeile")} {sourceRow.source_row_number}</p>
                             <dl className="process-story-source-values">
                               {Object.entries(sourceRow.values).map(([column, value]) => <div key={column}><dt>{column}</dt><dd>{String(value ?? "")}</dd></div>)}
                             </dl>

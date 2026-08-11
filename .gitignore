@@ -38,6 +38,8 @@ src/frontend/*-review.png
 /docs/
 /*.md
 !/README.md
+!/DESIGN.md
+/.impeccable/
 /data/*
 !/data/sample_log.csv
 !/data/sample_log2.csv
