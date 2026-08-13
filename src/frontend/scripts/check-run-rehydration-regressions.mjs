@@ -54,12 +54,18 @@ assert(story.includes("toolProposalId: run.tool_proposal_id"));
 assert(story.includes("setSelectedApprovalId(run.approval_id ?? null)"));
 assert(story.includes("setSelectedToolProposalId(run.tool_proposal_id ?? null)"));
 assert(story.includes("setRuntimeRunId(run.run_id)"));
+assert(story.includes('typeof run.options.active_finding_id === "string"'));
+assert(story.includes("evidenceSummary: evidenceSummaryForFinding(runFindingId)"));
 assert(story.includes("getRunEvents(runtimeRunId)"));
 assert(!story.includes('experience: "story"'));
 assert(story.includes("Recovered saved analysis"));
 assert(story.includes("Earlier chat messages were not restored"));
 assert(story.indexOf("replaceCurrentRunUrl({ runId: null });", story.indexOf("async function askAboutSelection"))
   < story.indexOf("submitRuntimeQuery(", story.indexOf("async function askAboutSelection")));
+const recoverSelection = story.slice(story.indexOf("function recoverSelection()"), story.indexOf("function updateReviewTarget"));
+assert(recoverSelection.includes("replaceCurrentRunUrl({ runId: null })"));
+assert(recoverSelection.includes('setRuntimeError("")'));
+assert(recoverSelection.includes("setConversation([])"));
 
 assert(runAdapter.includes("export function runAssistantText"));
 assert(polling.includes("err instanceof ApiError && err.status === 404"));

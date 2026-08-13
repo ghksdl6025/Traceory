@@ -242,15 +242,18 @@ class LogService:
         serialized_mapping = mapping.model_dump(mode="json")
         if payload.get("column_mapping") != serialized_mapping:
             previous_context = payload.get("process_context") or {}
-            payload["process_context"] = {
-                **_guess_process_context(
-                    payload.get("original_filename", "event_log.csv"),
-                    payload.get("columns", []),
-                    [],
-                ),
-                "process_name": previous_context.get("process_name", ""),
-                "case_label": previous_context.get("case_label", ""),
-            }
+            if previous_context.get("source") in {"user", "ai"} and previous_context.get("summary"):
+                payload["process_context"] = previous_context
+            else:
+                payload["process_context"] = {
+                    **_guess_process_context(
+                        payload.get("original_filename", "event_log.csv"),
+                        payload.get("columns", []),
+                        [],
+                    ),
+                    "process_name": previous_context.get("process_name", ""),
+                    "case_label": previous_context.get("case_label", ""),
+                }
         payload["column_mapping"] = serialized_mapping
         self.store.set(log_id, payload)
         return self._replace_with_analysis_copy(log_id)
@@ -351,6 +354,14 @@ class LogService:
             "column_mapping": canonical_mapping.model_dump(mode="json"),
             "attribute_provenance": [*payload.get("attribute_provenance", []), *provenance],
         })
+        previous_context = updated.get("process_context") or {}
+        if previous_context.get("source") not in {"user", "ai"}:
+            activities = analysis["activity"].dropna().astype(str).value_counts().index.tolist()
+            updated["process_context"] = {
+                **_guess_process_context(current.original_filename, list(analysis.columns), activities),
+                "process_name": previous_context.get("process_name", ""),
+                "case_label": previous_context.get("case_label", ""),
+            }
         self.store.set(log_id, updated)
         if old_path != final_path:
             old_path.unlink(missing_ok=True)
@@ -512,7 +523,19 @@ def _file_sha256(path: Path) -> str:
 
 
 def _guess_process_context(filename: str, columns: list[str], activities: list[str]) -> dict:
+    labels = [" ".join(str(value).split()) for value in activities if str(value).strip()]
+    if labels:
+        shown = ", ".join(labels[:5])
+        return {
+            "summary": (
+                f"This file records work across {len(labels)} observed activities, including {shown}. "
+                "The description is based on recorded activity labels and can be corrected."
+            ),
+            "source": "unknown",
+            "suggested_kpis": [],
+        }
     return {
         "summary": "Process context has not been inferred yet. Ask AI to inspect the activity names, or describe the process manually.",
+        "source": "unknown",
         "suggested_kpis": [],
     }

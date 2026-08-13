@@ -209,6 +209,8 @@ class TerminalOutcomeSummary(BaseModel):
 
 class ProcessStory(BaseModel):
     schema_version: Literal["1.0"] = "1.0"
+    story_revision: str = ""
+    story_projection: Literal["base", "ai_priority"] = "base"
     journey_id: str
     generated_log_id: str
     title: str

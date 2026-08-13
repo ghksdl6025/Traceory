@@ -47,19 +47,17 @@ def clean_ai_json(output_text: str) -> str:
     return cleaned
 
 
-def normalize_ai_language(output_text: str, language: str) -> str:
-    if language != "German":
-        return output_text
-    output_text = re.sub(r"\b(?:Refounds|Refonds|Refunds|Refunde)\b", "Rückerstattungen", output_text, flags=re.I)
-    return re.sub(r"\bBei Mobile Bestellungen\b", "Bei mobilen Bestellungen", output_text)
-
-
-def localized_next_check(value: str, language: str) -> str:
-    if language == "German" and re.search(r"\b(?:review|findings?|after|data collection)\b", value, re.I):
-        return "Prüfen Sie die betroffenen Vorgänge nach dem ersten Test erneut."
-    if language == "German" and value.strip().casefold() == "nach der ersten datenerhebung":
-        return "Prüfen Sie die Ergebnisse nach der ersten Datenerhebung."
-    return value
+def output_uses_requested_language(values: list[str], language: str) -> bool:
+    """Reject clear language mismatches instead of rewriting specific model phrases."""
+    text = " ".join(values).casefold()
+    tokens = set(re.findall(r"[^\W_]+", text))
+    english = len(tokens & {"the", "and", "after", "before", "because", "with", "from", "should", "review"})
+    german = len(tokens & {"der", "die", "das", "und", "nach", "vor", "weil", "mit", "aus", "sollte", "prüfen"})
+    if language == "German":
+        return not (english >= 2 and german == 0)
+    if language == "English":
+        return not (german >= 2 and english == 0)
+    return True
 
 
 def sanitize_hypothesis(value: str, language: str) -> str:

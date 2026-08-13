@@ -1,18 +1,21 @@
 """Local event-log calculations exposed through function tools and MCP."""
 
+from difflib import SequenceMatcher
 from pathlib import Path
+import re
 from typing import List
 
 import pandas as pd
-from agents import function_tool
 
 from tools.event_log_io import read_event_log
 from tools.process_mining_core import ordered_events, variant_counts
 
-DEFAULT_EVENT_LOG_PATH = Path("data/sample_log2.csv")
-CASE_ID_CANDIDATES = ["case_id", "case:concept:name", "Case ID", "case", "id", "ID"]
+CASE_ID_CANDIDATES = [
+    "case_id", "case:concept:name", "Case ID", "order_id", "ticket_id", "case", "id", "ID"
+]
 ACTIVITY_CANDIDATES = ["activity", "activity_name", "concept:name", "Activity", "task"]
 TIMESTAMP_CANDIDATES = ["timestamp", "time:timestamp", "Timestamp", "Complete Timestamp", "completeTime"]
+_ACTIVITY_QUERY_STOPWORDS = {"activity", "process", "stage", "step", "task"}
 
 # =========================
 # Data loading
@@ -20,8 +23,9 @@ TIMESTAMP_CANDIDATES = ["timestamp", "time:timestamp", "Timestamp", "Complete Ti
 
 def load_log(event_log_path: str | Path | None = None) -> pd.DataFrame:
     """Load an event log and normalize required process-mining columns."""
-    path = DEFAULT_EVENT_LOG_PATH if event_log_path is None else event_log_path
-    df = read_event_log(path)
+    if event_log_path is None:
+        raise ValueError("event_log_path is required; no sample log is used implicitly.")
+    df = read_event_log(event_log_path)
     case_col = _find_column(df, CASE_ID_CANDIDATES)
     activity_col = _find_column(df, ACTIVITY_CANDIDATES)
     timestamp_col = _find_column(df, TIMESTAMP_CANDIDATES)
@@ -97,29 +101,20 @@ def get_case_durations_core(event_log_path: str | Path | None = None) -> List[di
 
 def get_average_waiting_times_core(event_log_path: str | Path | None = None) -> List[dict]:
     df = load_log(event_log_path).sort_values(["case_id", "timestamp"])
-
-    rows = []
-
-    for case_id, case_df in df.groupby("case_id"):
-        events = case_df.sort_values("timestamp").to_dict(orient="records")
-
-        for current, nxt in zip(events, events[1:]):
-            transition = f"{current['activity']} -> {nxt['activity']}"
-
-            waiting_hours = (
-                nxt["timestamp"] - current["timestamp"]
-            ).total_seconds() / 3600
-
-            rows.append({
-                "case_id": str(case_id),
-                "transition": transition,
-                "waiting_hours": waiting_hours,
-            })
-
-    wait_df = pd.DataFrame(rows)
+    grouped = df.groupby("case_id", sort=False)
+    wait_df = pd.DataFrame({
+        "case_id": df["case_id"],
+        "activity": df["activity"],
+        "next_activity": grouped["activity"].shift(-1),
+        "waiting_hours": (
+            grouped["timestamp"].shift(-1) - df["timestamp"]
+        ).dt.total_seconds() / 3600,
+    }).dropna(subset=["next_activity"])
 
     if wait_df.empty:
         return []
+
+    wait_df["transition"] = wait_df["activity"] + " -> " + wait_df["next_activity"]
 
     result = (
         wait_df.groupby("transition")
@@ -127,10 +122,18 @@ def get_average_waiting_times_core(event_log_path: str | Path | None = None) -> 
             waiting_hours=("waiting_hours", "mean"),
             count=("case_id", "size"),
             case_count=("case_id", "nunique"),
+            max_waiting_hours=("waiting_hours", "max"),
         )
         .reset_index()
         .sort_values("waiting_hours", ascending=False)
     )
+    valid_waits = wait_df.dropna(subset=["waiting_hours"])
+    if not valid_waits.empty:
+        longest_rows = valid_waits.loc[
+            valid_waits.groupby("transition")["waiting_hours"].idxmax(),
+            ["transition", "case_id"],
+        ].rename(columns={"case_id": "max_wait_case_id"})
+        result = result.merge(longest_rows, on="transition", how="left")
 
     return result.to_dict(orient="records")
 
@@ -186,9 +189,70 @@ def _two_step_loops(activities: list[str]) -> list[dict]:
         for (first, middle), count in sorted(loops.items())
     ]
 
+
+def resolve_activity_labels(keyword: str, activities: list[str]) -> list[str]:
+    """Resolve a business term against activity labels already present in the log."""
+    query_tokens = [
+        token
+        for token in _activity_tokens(keyword)
+        if token not in _ACTIVITY_QUERY_STOPWORDS
+    ]
+    if not query_tokens:
+        return []
+
+    matches = []
+    for activity in sorted(set(activities)):
+        activity_tokens = _activity_tokens(activity)
+        token_scores = [
+            max((_activity_token_score(query, token) for token in activity_tokens), default=0.0)
+            for query in query_tokens
+        ]
+        if token_scores and min(token_scores) >= 0.8:
+            matches.append((sum(token_scores) / len(token_scores), activity))
+    return [activity for _, activity in sorted(matches, key=lambda item: (-item[0], item[1]))]
+
+
+def activity_labels_mentioned(text: str, activities: list[str]) -> list[str]:
+    """Return activity labels whose meaningful tokens are present in free text."""
+    text_tokens = _activity_tokens(text)
+    matches = []
+    for activity in sorted(set(activities)):
+        label_tokens = [
+            token for token in _activity_tokens(activity)
+            if token not in _ACTIVITY_QUERY_STOPWORDS
+        ]
+        if label_tokens and all(
+            max((_activity_token_score(label, token) for token in text_tokens), default=0.0) >= 0.8
+            for label in label_tokens
+        ):
+            matches.append(activity)
+    return matches
+
+
+def _activity_tokens(value: str) -> list[str]:
+    return re.findall(r"[a-z0-9]+", value.casefold())
+
+
+def _activity_token_score(left: str, right: str) -> float:
+    if left == right:
+        return 1.0
+    shorter, longer = sorted((left, right), key=len)
+    if len(shorter) >= 3 and longer.startswith(shorter):
+        return 0.9
+    shared_prefix = 0
+    for a, b in zip(left, right):
+        if a != b:
+            break
+        shared_prefix += 1
+    if shared_prefix >= 5 and shared_prefix / len(shorter) >= 0.8:
+        return 0.85
+    if shared_prefix >= 4:
+        return SequenceMatcher(None, left, right).ratio()
+    return 0.0
+
 def find_transitions_by_keyword_core(keyword: str, event_log_path: str | Path | None = None) -> List[dict]:
     df = load_log(event_log_path).sort_values(["case_id", "timestamp"])
-    keyword_lower = keyword.lower().strip()
+    matched_activities = set(resolve_activity_labels(keyword, df["activity"].tolist()))
 
     rows = []
 
@@ -199,10 +263,7 @@ def find_transitions_by_keyword_core(keyword: str, event_log_path: str | Path | 
             from_activity = current["activity"]
             to_activity = nxt["activity"]
 
-            if (
-                keyword_lower in from_activity.lower()
-                or keyword_lower in to_activity.lower()
-            ):
+            if from_activity in matched_activities or to_activity in matched_activities:
                 waiting_hours = (
                     nxt["timestamp"] - current["timestamp"]
                 ).total_seconds() / 3600
@@ -217,7 +278,7 @@ def find_transitions_by_keyword_core(keyword: str, event_log_path: str | Path | 
 
     if not rows:
         return [{
-            "message": f"No transitions found containing keyword '{keyword}'."
+            "message": f"No transitions found matching business term '{keyword}'."
         }]
 
     transition_df = pd.DataFrame(rows)
@@ -255,12 +316,17 @@ def get_transition_waiting_times_core(
                     nxt["timestamp"] - current["timestamp"]
                 ).total_seconds() / 3600
 
-                rows.append({
+                row = {
                     "case_id": str(case_id),
                     "from_activity": from_activity,
                     "to_activity": to_activity,
                     "waiting_hours": waiting_hours,
-                })
+                }
+                if current.get("source_row_number") is not None:
+                    row["from_source_row_number"] = int(current["source_row_number"])
+                if nxt.get("source_row_number") is not None:
+                    row["to_source_row_number"] = int(nxt["source_row_number"])
+                rows.append(row)
 
     if not rows:
         return {
@@ -278,62 +344,4 @@ def get_transition_waiting_times_core(
         "max_waiting_hours": float(wait_df["waiting_hours"].max()),
         "number_of_cases": int(len(wait_df)),
         "per_case_waiting_times": rows,
-    }    
-
-# =========================
-# Agent tool wrappers
-# =========================
-
-@function_tool
-def get_activity_statistics() -> List[dict]:
-    """
-    Return the frequency of each activity in the event log.
-    Use this when the user asks about common activities, frequent activities,
-    or activity distribution.
-    """
-    return get_activity_statistics_core()
-
-
-@function_tool
-def get_case_durations() -> List[dict]:
-    """
-    Return the duration of each case in hours.
-    Use this when the user asks about slow cases, throughput time,
-    or case duration.
-    """
-    return get_case_durations_core()
-
-@function_tool
-def get_average_waiting_times() -> List[dict]:
-    """
-    Return average waiting time between directly-following activities.
-    Use this when the user asks about bottlenecks, delays, or where time is spent.
-    """
-    return get_average_waiting_times_core()
-
-
-@function_tool
-def detect_rework_loops() -> List[dict]:
-    """
-    Return cases that contain repeated activities, a simple rework-loop signal.
-    Use this when the user asks about loops, rework, or workaround patterns.
-    """
-    return detect_rework_loops_core()
-
-@function_tool
-def find_transitions_by_keyword(keyword: str) -> List[dict]:
-    """
-    Find directly-following transitions where either activity contains the given keyword.
-    Use this when the user refers to a business step ambiguously, such as approval,
-    shipment, invoice, payment, delivery, or review.
-    """
-    return find_transitions_by_keyword_core(keyword)
-
-@function_tool
-def get_transition_waiting_times(from_activity: str, to_activity: str) -> dict:
-    """
-    Return per-case waiting times for a specific directly-following transition.
-    Use this when the user asks whether a specific step is taking too long,
-    whether an SLA is violated, or whether there are outlier cases.
-    """
-    return get_transition_waiting_times_core(from_activity, to_activity)
+    }

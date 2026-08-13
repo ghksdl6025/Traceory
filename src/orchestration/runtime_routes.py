@@ -9,6 +9,8 @@ RuntimeRoute = Literal[
     "tool_proposal",
     "custom_analysis",
     "approval_handoff",
+    "clarification",
+    "partial",
     "blocked",
     "failure",
 ]
@@ -30,4 +32,8 @@ def decide_runtime_route(
         return "web_followup"
     if next_step == SupervisorNextStep.STORE_TOOL_PROPOSAL:
         return "custom_analysis" if allow_custom_analysis else "tool_proposal"
+    if next_step == SupervisorNextStep.ASK_CLARIFICATION:
+        return "clarification"
+    if next_step == SupervisorNextStep.STOP_LOW_CONFIDENCE:
+        return "partial"
     return "failure"

@@ -11,7 +11,7 @@ import { getCaseDetail } from "../../api/cases";
 import { clearFindingReview, createJourney, getJourney, getJourneyByGeneratedLog, remeasureFinding, saveFindingReview } from "../../api/journeys";
 import { getProcessMap, getSourceRow, listLogs } from "../../api/logs";
 import { submitRuntimeQuery } from "../../api/runtime";
-import { getRun, getRunEvents } from "../../api/runs";
+import { cancelRun, getRun, getRunEvents } from "../../api/runs";
 import { ApiError } from "../../api/client";
 import { getVariants } from "../../api/variants";
 import { useRunPolling } from "../../hooks/useRunPolling";
@@ -25,7 +25,7 @@ import type { ProcessStoryViewModel } from "./adapter";
 import { phaseStatus, type AskPhase, type AskPhaseStatus } from "./runPhase";
 import { StoryError, StoryMessage } from "./StoryStates";
 import { StoryInterpretation } from "./StoryInterpretation";
-import { StoryConversation, type ConversationMessage } from "./StoryConversation";
+import { StoryConversation, type ConversationEvidenceSummary, type ConversationMessage } from "./StoryConversation";
 
 export type ProcessStoryDisplayState = "ready" | "loading" | "empty" | "degraded" | "failed";
 
@@ -103,6 +103,8 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
   const [sourceRow, setSourceRow] = useState<SourceRowResponse | null>(null);
   const [sourceError, setSourceError] = useState("");
   const [question, setQuestion] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [useWebSources, setUseWebSources] = useState(false);
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [conversation, setConversation] = useState<ConversationMessage[]>([]);
   const [runtimeRunId, setRuntimeRunId] = useState<string | null>(null);
@@ -111,6 +113,7 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
   const [selectedToolProposalId, setSelectedToolProposalId] = useState<string | null>(null);
   const [runtimeEvents, setRuntimeEvents] = useState<RunEvent[]>([]);
   const [runtimeError, setRuntimeError] = useState("");
+  const [isCancelling, setIsCancelling] = useState(false);
   const [processMap, setProcessMap] = useState<ProcessMapResponse | null>(null);
   const [variants, setVariants] = useState<VariantListResponse | null>(null);
   const [processMapMetric, setProcessMapMetric] = useState<ProcessMapMetric>("frequency");
@@ -332,13 +335,16 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
           return;
         }
 
-        const terminal = run.lifecycle_status === "completed" || run.lifecycle_status === "failed";
+        const terminal = ["completed", "failed", "cancelled"].includes(run.lifecycle_status);
         const assistantText = runAssistantText(run, tr(
           "Traceory could not generate an interpretation. The verified Story is still available above.",
           "Traceory konnte keine Interpretation erstellen. Die überprüfte Story ist oben weiterhin verfügbar.",
         ));
         restoredRunKeyRef.current = key;
         setRuntimeRunId(run.run_id);
+        const runFindingId = typeof run.options.active_finding_id === "string"
+          ? run.options.active_finding_id
+          : null;
         setConversation((messages) => {
           const withQuestion = messages.some((message) => message.role === "user" && message.runId === run.run_id)
             ? messages
@@ -350,6 +356,7 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
                 text: assistantText,
                 runId: run.run_id,
                 runOutcome: snapshotRunOutcome(run),
+                evidenceSummary: evidenceSummaryForFinding(runFindingId),
                 ...(run.approval_id ? { approvalId: run.approval_id } : {}),
                 ...(run.tool_proposal_id ? { toolProposalId: run.tool_proposal_id } : {}),
               }];
@@ -396,7 +403,7 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
 
   useEffect(() => {
     const run = polledRun.run;
-    if (!run || run.run_id !== runtimeRunId || (run.lifecycle_status !== "completed" && run.lifecycle_status !== "failed")) return;
+    if (!run || run.run_id !== runtimeRunId || !["completed", "failed", "cancelled"].includes(run.lifecycle_status)) return;
     const text = runAssistantText(run, tr(
       "Traceory could not generate an interpretation. The verified Story is still available above.",
       "Traceory konnte keine Interpretation erstellen. Die überprüfte Story ist oben weiterhin verfügbar.",
@@ -410,10 +417,21 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
           text,
           runId: run.run_id,
           runOutcome: snapshotRunOutcome(run),
+          evidenceSummary: [...messages].reverse().find((message) => message.role === "user")?.evidenceSummary ?? null,
           ...(run.approval_id ? { approvalId: run.approval_id } : {}),
           ...(run.tool_proposal_id ? { toolProposalId: run.tool_proposal_id } : {}),
         }]);
   }, [polledRun.run, runtimeRunId]);
+
+  useEffect(() => {
+    const completedRun = polledRun.run;
+    if (completedRun?.run_id !== runtimeRunId || completedRun.runtime_status !== "needs_clarification") return;
+    window.requestAnimationFrame(() => {
+      const input = document.getElementById("process-story-question") as HTMLTextAreaElement | null;
+      input?.scrollIntoView({ behavior: "smooth", block: "center" });
+      input?.focus();
+    });
+  }, [polledRun.run?.runtime_status, polledRun.run?.run_id, runtimeRunId]);
 
   useEffect(() => {
     if (!sourceReference?.source_log_id || !sourceReference.source_row_number) {
@@ -677,6 +695,15 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
   }
 
   function recoverSelection() {
+    replaceCurrentRunUrl({ runId: null });
+    restoredRunKeyRef.current = null;
+    runRestoreRequestRef.current = null;
+    setRunRestoreStatus("idle");
+    setRuntimeRunId(null);
+    setRuntimeEvents([]);
+    setRuntimeError("");
+    setConversation([]);
+    setConversationId(null);
     if (selectedFindingId) updateStorySelection("finding", selectedFindingId);
     else if (selectedStageId) updateStorySelection("stage", selectedStageId);
     else updateStorySelection();
@@ -795,7 +822,8 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
 
   async function askAboutSelection() {
     const trimmedQuestion = question.trim();
-    if (!story || !trimmedQuestion || isRunning || runRestoreStatus === "loading") return;
+    if (!story || !trimmedQuestion || isRunning || isSubmitting || runRestoreStatus === "loading") return;
+    setIsSubmitting(true);
     replaceCurrentRunUrl({ runId: null });
     restoredRunKeyRef.current = null;
     runRestoreRequestRef.current = null;
@@ -807,7 +835,7 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
     toolProposalResource.reset();
     setRuntimeError("");
     setRuntimeEvents([]);
-    setConversation((messages) => [...messages, { role: "user", text: trimmedQuestion }]);
+    setConversation((messages) => [...messages, { role: "user", text: trimmedQuestion, evidenceSummary: answerEvidenceSummary }]);
     setQuestion("");
     try {
       const submitted = await submitRuntimeQuery(
@@ -817,12 +845,12 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
         {},
         {
           journeyId: story.journeyId,
+          storyRevision: story.storyRevision,
+          storyProjection: story.storyProjection,
           activeStageId: selectedStageId,
           activeFindingId: selectedFindingId,
           activeCaseId: selectedCaseId,
-          webEvidenceMode: /search the web|im web suchen/i.test(trimmedQuestion)
-            ? "required"
-            : "auto",
+          webEvidenceMode: useWebSources ? "required" : "auto",
         },
       );
       setConversationId(submitted.conversation_id ?? conversationId);
@@ -832,18 +860,41 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
         runId: submitted.run_id,
         logId: story.generatedLogId,
       });
+      setUseWebSources(false);
     } catch (error) {
+      setConversation((messages) => {
+        const last = messages.at(-1);
+        return last?.role === "user" && last.text === trimmedQuestion ? messages.slice(0, -1) : messages;
+      });
+      setQuestion(trimmedQuestion);
       setRuntimeError(error instanceof Error ? error.message : "Traceory could not start this question.");
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
+  async function stopAnalysis() {
+    if (!runtimeRunId || isCancelling) return;
+    setIsCancelling(true);
+    setRuntimeError("");
+    const lastQuestion = [...conversation].reverse().find((message) => message.role === "user")?.text ?? "";
+    try {
+      await cancelRun(runtimeRunId);
+      if (lastQuestion) setQuestion(lastQuestion);
+    } catch (error) {
+      setRuntimeError(error instanceof Error ? error.message : "Traceory could not stop this analysis.");
+    } finally {
+      setIsCancelling(false);
     }
   }
 
   const run = polledRun.run?.run_id === runtimeRunId ? polledRun.run : null;
-  const isRunning = Boolean(runtimeRunId && (!run || (run.lifecycle_status !== "completed" && run.lifecycle_status !== "failed")));
+  const isRunning = Boolean(runtimeRunId && (!run || !["completed", "failed", "cancelled"].includes(run.lifecycle_status)));
   const phases: AskPhase[] = ["Plan", "Evidence", "Answer"];
   const phaseLabels: Record<AskPhase, string> = {
-    Plan: tr("Plan", "Plan"),
-    Evidence: tr("Evidence", "Nachweise"),
-    Answer: tr("Answer", "Antwort"),
+    Plan: tr("Understand question", "Frage verstehen"),
+    Evidence: tr("Check evidence", "Nachweise prüfen"),
+    Answer: tr("Write answer", "Antwort schreiben"),
   };
   const phaseStatusLabels: Record<AskPhaseStatus, string> = {
     waiting: tr("waiting", "wartet"),
@@ -853,10 +904,10 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
     failed: tr("failed", "fehlgeschlagen"),
   };
   const suggestedQuestions = selectedFinding
-    ? [tr("Why are these affected?", "Warum sind diese Vorgänge betroffen?"), tr("What should I check first?", "Was sollte ich zuerst prüfen?"), tr("How do similar businesses solve this? Search the web and show sources.", "Wie lösen ähnliche Betriebe das? Im Web suchen und Quellen zeigen.")]
+    ? [tr("Why are these affected?", "Warum sind diese Vorgänge betroffen?"), tr("What should I check first?", "Was sollte ich zuerst prüfen?"), tr("Search the web for examples and sources.", "Im Web nach Beispielen und Quellen suchen.")]
     : selectedStage
       ? [tr("What happens at this step?", "Was passiert in diesem Schritt?"), tr("What should I check here?", "Was sollte ich hier prüfen?")]
-      : [tr("Which problem matters most?", "Welches Problem ist am wichtigsten?"), tr("What should I do first?", "Was sollte ich zuerst tun?"), tr("How do similar businesses solve this? Search the web and show sources.", "Wie lösen ähnliche Betriebe das? Im Web suchen und Quellen zeigen.")];
+      : [tr("Which problem matters most?", "Welches Problem ist am wichtigsten?"), tr("What should I do first?", "Was sollte ich zuerst tun?"), tr("Search the web for examples and sources.", "Im Web nach Beispielen und Quellen suchen.")];
   const reviewPriorityLabel = selectedReview?.priority_source === "ai"
     ? tr("AI prioritized", "Von KI priorisiert")
     : selectedReview?.priority_source === "deterministic_fallback"
@@ -865,6 +916,37 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
   const reviewComparison = selectedFinding?.comparison
     ? `${tr("Typical", "Typisch")}: ${formatSeconds(selectedFinding.comparison.typicalMedianWaitingSeconds)} / ${tr("Flagged", "Markiert")}: ${formatSeconds(selectedFinding.comparison.flaggedMedianWaitingSeconds)}`
     : tr("No comparison is available for this finding.", "Für diesen Hinweis ist kein Vergleich verfügbar.");
+  function evidenceSummaryForFinding(findingId: string | null): ConversationEvidenceSummary | null {
+    const finding = story?.findings.find((item) => item.findingId === findingId);
+    if (!finding) return null;
+    return {
+      affectedCountLabel: `${finding.affectedCaseCount.toLocaleString(localeTag())} ${tr("affected items", "betroffene Vorgänge")}`,
+      affectedItemsHref: findingDestinationHref("cases", finding),
+      affectedLabel: tr("Affected items", "Betroffene Vorgänge"),
+      affectedSeconds: finding.comparison?.flaggedMedianWaitingSeconds ?? null,
+      affectedValue: formatSeconds(finding.comparison?.flaggedMedianWaitingSeconds ?? null),
+      correctionHref: "#process-story-explanation",
+      evidenceHref: "#finding-evidence",
+      typicalLabel: tr("Typical items", "Typische Vorgänge"),
+      typicalSeconds: finding.comparison?.typicalMedianWaitingSeconds ?? null,
+      typicalValue: formatSeconds(finding.comparison?.typicalMedianWaitingSeconds ?? null),
+    };
+  }
+  const answerEvidenceSummary: ConversationEvidenceSummary | null = selectedFinding ? {
+    affectedCountLabel: tr(
+      `${selectedFinding.affectedCaseCount.toLocaleString(localeTag())} affected items`,
+      `${selectedFinding.affectedCaseCount.toLocaleString(localeTag())} betroffene Vorgänge`,
+    ),
+    affectedItemsHref: findingDestinationHref("cases", selectedFinding),
+    affectedLabel: tr("Affected items", "Betroffene Vorgänge"),
+    affectedSeconds: selectedFinding.comparison?.flaggedMedianWaitingSeconds ?? null,
+    affectedValue: formatSeconds(selectedFinding.comparison?.flaggedMedianWaitingSeconds ?? null),
+    correctionHref: "#process-story-explanation",
+    evidenceHref: "#finding-evidence",
+    typicalLabel: tr("Typical items", "Typische Vorgänge"),
+    typicalSeconds: selectedFinding.comparison?.typicalMedianWaitingSeconds ?? null,
+    typicalValue: formatSeconds(selectedFinding.comparison?.typicalMedianWaitingSeconds ?? null),
+  } : null;
   const reviewSummaryText = selectedFinding && selectedReview ? [
     "Traceory Review summary",
     `${tr("Process", "Prozess")}: ${localizedStoryTitle}`,
@@ -890,7 +972,7 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
   const askPanel = (
     <section className="process-story-ask" id="process-story-ask" aria-labelledby="process-story-ask-title">
       <div>
-        <p className="eyebrow">{tr("Ask Traceory", "Traceory fragen")} <kbd className="process-story-shortcut" title={tr("Keyboard shortcut", "Tastenkürzel")}>/</kbd></p>
+        <p className="eyebrow">{tr("Ask Traceory", "Traceory fragen")} <span className="process-story-shortcut-hint">{tr("Press", "Taste")} <kbd className="process-story-shortcut" title={tr("Keyboard shortcut", "Tastenkürzel")}>/</kbd> {tr("to focus", "zum Öffnen")}</span></p>
         <h2 id="process-story-ask-title">{selectedFinding ? tr("Ask about this issue", "Zu diesem Problem fragen") : tr("Ask about your work", "Zu Ihren Abläufen fragen")}</h2>
       </div>
       {runRestoreStatus === "loading" && (
@@ -909,7 +991,10 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
         </p>
       )}
       <div className="process-story-suggested-questions" aria-label={tr("Suggested questions", "Vorgeschlagene Fragen")}>
-        {suggestedQuestions.map((suggestion) => <button className="ghost" key={suggestion} onClick={() => setQuestion(suggestion)} type="button">{suggestion}</button>)}
+        {suggestedQuestions.map((suggestion) => <button className="ghost" key={suggestion} onClick={() => {
+          setQuestion(suggestion);
+          setUseWebSources(/search the web|im web suchen/i.test(suggestion));
+        }} type="button">{suggestion}</button>)}
       </div>
       <StoryConversation
         approvalResource={approvalResource}
@@ -920,19 +1005,25 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
         selectedToolProposalId={selectedToolProposalId}
         toolProposalResource={toolProposalResource}
       />
-      {runtimeRunId && (
-        <div className="process-story-run-progress" aria-live="polite" aria-label={tr("Analysis progress", "Analysefortschritt")}>
-          {phases.map((phase) => {
-            const status = phaseStatus(phase, runtimeEvents, run);
-            const label = phaseLabels[phase];
-            const statusLabel = phaseStatusLabels[status];
-            return <span aria-label={`${label}: ${statusLabel}`} className={status} key={phase} title={`${label}: ${statusLabel}`}>{label}</span>;
-          })}
+      {isRunning && (
+        <div className="process-story-run-status" aria-live="polite">
+          <div className="process-story-run-progress" aria-label={tr("Analysis progress", "Analysefortschritt")}>
+            {phases.map((phase) => {
+              const status = phaseStatus(phase, runtimeEvents, run);
+              const label = phaseLabels[phase];
+              const statusLabel = phaseStatusLabels[status];
+              return <span aria-label={`${label}: ${statusLabel}`} className={status} key={phase}><strong>{label}</strong><small>{statusLabel}</small></span>;
+            })}
+          </div>
+          <small>{tr("This may take about a minute. You can keep reviewing the evidence.", "Dies kann etwa eine Minute dauern. Sie können die Nachweise weiter prüfen.")}</small>
+          <button className="ghost process-story-cancel-run" disabled={isCancelling || run?.lifecycle_status === "cancelling"} onClick={() => void stopAnalysis()} type="button">
+            {isCancelling || run?.lifecycle_status === "cancelling" ? tr("Stopping…", "Wird beendet…") : tr("Stop analysis", "Analyse beenden")}
+          </button>
         </div>
       )}
       {runtimeError && <StoryError message={runtimeError} />}
       {polledRun.error && <StoryError message={polledRun.error} />}
-      <div className="process-story-ask-form">
+      <form className="process-story-ask-form" onSubmit={(event) => { event.preventDefault(); void askAboutSelection(); }}>
         <label className="sr-only" htmlFor="process-story-question">{tr("Question about your work", "Frage zu Ihren Abläufen")}</label>
         <textarea
           aria-keyshortcuts="/"
@@ -941,10 +1032,14 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
           placeholder={tr("What is going wrong? What should I try first?", "Was läuft schief? Was sollte ich zuerst versuchen?")}
           value={question}
         />
-        <button disabled={!question.trim() || isRunning || runRestoreStatus === "loading"} onClick={() => void askAboutSelection()} type="button">
-          {isRunning ? tr("Analyzing…", "Analyse läuft…") : tr("Ask Traceory", "Traceory fragen")}
+        <label className="process-story-web-option">
+          <input checked={useWebSources} disabled={isRunning || isSubmitting} onChange={(event) => setUseWebSources(event.target.checked)} type="checkbox" />
+          <span>{tr("Use current web sources", "Aktuelle Webquellen verwenden")}</span>
+        </label>
+        <button disabled={!question.trim() || isRunning || isSubmitting || runRestoreStatus === "loading"} type="submit">
+          {isRunning || isSubmitting ? tr("Analyzing…", "Analyse läuft…") : run?.runtime_status === "needs_clarification" ? tr("Continue analysis", "Analyse fortsetzen") : tr("Ask Traceory", "Traceory fragen")}
         </button>
-      </div>
+      </form>
     </section>
   );
 
@@ -1065,7 +1160,7 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
                 <p>{tr(finding.observedFact, finding.observedFactDe ?? finding.observedFact)}</p>
                 {finding.segmentConcentration && (
                   <p className="process-story-segment-signal">
-                    <strong>{finding.segmentConcentration.attribute}:</strong> {finding.segmentConcentration.value} · {formatMeasure(finding.segmentConcentration.affectedRate, "share")} {tr("vs", "zu")} {formatMeasure(finding.segmentConcentration.baselineRate, "share")}
+                    <strong>{plainSegmentAttribute(finding.segmentConcentration.attribute)}:</strong> {plainSegmentValue(finding.segmentConcentration.value)} · {formatMeasure(finding.segmentConcentration.affectedRate, "share")} {tr("vs", "zu")} {formatMeasure(finding.segmentConcentration.baselineRate, "share")}
                   </p>
                 )}
                 {index === 0 && priorityLoading && (

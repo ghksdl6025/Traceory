@@ -159,6 +159,6 @@ def _can_reuse_context(log: LogUploadResponse, language: str) -> bool:
     context = log.process_context
     if context is None or context.source == "user":
         return True
-    if context.source == "unknown" and context.language is None:
-        return language == "English"
+    if context.source == "unknown":
+        return False
     return context.language == language

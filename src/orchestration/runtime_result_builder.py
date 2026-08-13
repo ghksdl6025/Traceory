@@ -20,6 +20,8 @@ RuntimeStatus = Literal[
     "approval_rejected",
     "answered_after_approval",
     "followup_pending",
+    "needs_clarification",
+    "partial",
     "blocked",
     "failed",
 ]

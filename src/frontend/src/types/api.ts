@@ -354,7 +354,8 @@ export type RunResultResponse = {
   run_id: string;
   log_id: string;
   question: string;
-  lifecycle_status: "queued" | "running" | "completed" | "failed";
+  options: Record<string, unknown>;
+  lifecycle_status: "queued" | "running" | "cancelling" | "cancelled" | "completed" | "failed";
   runtime_status: string | null;
   inference_status?: "generated" | "deterministic_fallback" | "insufficient_evidence" | null;
   failure_code?: "agent_output_validation_failed" | "provider_failed" | "runtime_failed" | null;

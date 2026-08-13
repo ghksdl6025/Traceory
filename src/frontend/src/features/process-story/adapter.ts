@@ -2,6 +2,8 @@ import type { ProcessStory } from "./types";
 
 export type ProcessStoryViewModel = {
   schemaVersion: "1.0";
+  storyRevision: string;
+  storyProjection: "base" | "ai_priority";
   journeyId: string;
   generatedLogId: string;
   title: string;
@@ -150,6 +152,8 @@ export type ProcessStoryViewModel = {
 export function adaptProcessStory(story: ProcessStory): ProcessStoryViewModel {
   return {
     schemaVersion: story.schema_version,
+    storyRevision: story.story_revision,
+    storyProjection: story.story_projection,
     journeyId: story.journey_id,
     generatedLogId: story.generated_log_id,
     title: story.title,

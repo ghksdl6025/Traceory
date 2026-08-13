@@ -5878,8 +5878,43 @@ h3 {
   border: 1px solid var(--color-border-soft);
   border-radius: var(--radius-sm);
   color: var(--color-muted);
+  display: grid;
+  gap: 2px;
   font-size: 13px;
   padding: 9px 10px;
+}
+
+.process-story-shortcut-hint {
+  color: var(--color-muted);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0;
+  margin-left: 6px;
+  text-transform: none;
+}
+
+.process-story-run-status {
+  display: grid;
+  gap: 6px;
+}
+
+.process-story-run-status > small {
+  color: var(--color-muted);
+}
+
+.process-story-cancel-run {
+  justify-self: start;
+  min-height: 44px;
+}
+
+.process-story-run-progress strong {
+  color: inherit;
+  font-size: 13px;
+}
+
+.process-story-run-progress small {
+  color: inherit;
+  font-size: 11px;
 }
 
 .process-story-run-progress .active {
@@ -5913,7 +5948,27 @@ h3 {
   grid-template-columns: 1fr auto;
 }
 
+.process-story-web-option {
+  align-items: center;
+  color: var(--color-muted);
+  display: flex;
+  font-size: 13px;
+  gap: 7px;
+  min-height: 44px;
+}
+
+.process-story-web-option input {
+  height: 18px;
+  margin: 0;
+  width: 18px;
+}
+
+.process-story-ask-form > button {
+  min-height: 44px;
+}
+
 .process-story-ask-form textarea {
+  grid-column: 1 / -1;
   min-height: 82px;
   resize: vertical;
 }
@@ -6482,6 +6537,11 @@ h3 {
   background: #dcecff;
   box-shadow: inset 0 0 0 1px #8cbcf7;
   color: #0f5fb5;
+}
+
+.agent-cancel-run {
+  justify-self: start;
+  min-height: 44px;
 }
 
 .agent-composer {

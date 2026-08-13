@@ -2,6 +2,7 @@ import { presentApproval, type ApprovalPresentationKind } from "../../adapters/a
 import { presentRunOutcome, type RunOutcomeSnapshot } from "../../adapters/runAdapter";
 import { presentToolProposal, type ToolProposalPresentationKind } from "../../adapters/toolProposalAdapter";
 import { tr } from "../../locale";
+import type { ReactNode } from "react";
 import { ApprovalPanel } from "../approval/ApprovalPanel";
 import type { useApprovalResource } from "../approval/useApprovalResource";
 import { ToolProposalPanel } from "../tool-proposal/ToolProposalPanel";
@@ -11,10 +12,24 @@ import "./StoryConversation.css";
 export type ConversationMessage = {
   role: "user" | "assistant";
   text: string;
+  evidenceSummary?: ConversationEvidenceSummary | null;
   runId?: string;
   runOutcome?: RunOutcomeSnapshot;
   approvalId?: string;
   toolProposalId?: string;
+};
+
+export type ConversationEvidenceSummary = {
+  affectedCountLabel: string;
+  affectedItemsHref: string;
+  affectedLabel: string;
+  affectedSeconds: number | null;
+  affectedValue: string;
+  correctionHref: string;
+  evidenceHref: string;
+  typicalLabel: string;
+  typicalSeconds: number | null;
+  typicalValue: string;
 };
 
 type StoryConversationProps = {
@@ -44,6 +59,80 @@ function toolProposalReviewLabel(kind: ToolProposalPresentationKind | null): str
   return tr("Review capability proposal", "Vorschlag für Analysefunktion prüfen");
 }
 
+function InlineAnswerText({ text }: { text: string }) {
+  const linkPattern = /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s]+)/g;
+  const parts: ReactNode[] = [];
+  let cursor = 0;
+  for (const match of text.matchAll(linkPattern)) {
+    const index = match.index ?? 0;
+    if (index > cursor) parts.push(text.slice(cursor, index));
+    const href = match[2] ?? match[3];
+    const label = match[1] ?? href;
+    parts.push(<a href={href} key={`${index}-${href}`} rel="noreferrer" target="_blank">{label}</a>);
+    cursor = index + match[0].length;
+  }
+  if (cursor < text.length) parts.push(text.slice(cursor));
+  return <>{parts}</>;
+}
+
+function MessageText({ text }: { text: string }) {
+  const paragraphs = text.split(/\r?\n\s*\r?\n/).filter(Boolean);
+  if (paragraphs.length > 1) {
+    return <>{paragraphs.map((paragraph, index) => <MessageText key={`${index}-${paragraph}`} text={paragraph} />)}</>;
+  }
+  const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  if (lines.length > 0 && lines.every((line) => line.startsWith("- "))) {
+    const parsed = lines.map((line) => line.slice(2).match(/^([^:]{1,40}):\s+(.+)$/));
+    if (parsed.every(Boolean)) {
+      const sections = new Map<string, string[]>();
+      parsed.forEach((match) => {
+        const label = match?.[1] ?? "";
+        sections.set(label, [...(sections.get(label) ?? []), match?.[2] ?? ""]);
+      });
+      return (
+        <div className="process-story-answer-sections">
+          {[...sections].map(([label, items]) => (
+            <section key={label}>
+              <h3>{label}</h3>
+              {items.length === 1 ? <p><InlineAnswerText text={items[0]} /></p> : <ul>{items.map((item, itemIndex) => <li key={`${itemIndex}-${item}`}><InlineAnswerText text={item} /></li>)}</ul>}
+            </section>
+          ))}
+        </div>
+      );
+    }
+    return <ul className="process-story-answer-list">{lines.map((line, index) => <li key={`${index}-${line}`}><InlineAnswerText text={line.slice(2)} /></li>)}</ul>;
+  }
+  return <p><InlineAnswerText text={text} /></p>;
+}
+
+function EvidenceSummary({ summary }: { summary: ConversationEvidenceSummary }) {
+  const maximum = Math.max(summary.typicalSeconds ?? 0, summary.affectedSeconds ?? 0, 1);
+  return (
+    <details className="process-story-answer-evidence">
+      <summary>{tr("Evidence used for this answer", "Für diese Antwort verwendete Nachweise")}</summary>
+      <div>
+        <h3>{tr("Evidence at a glance", "Nachweise auf einen Blick")}</h3>
+        <p>{summary.affectedCountLabel}</p>
+      </div>
+      {(summary.typicalSeconds != null || summary.affectedSeconds != null) && (
+        <table>
+          <caption className="sr-only">{tr("Median waiting-time comparison", "Vergleich der medianen Wartezeit")}</caption>
+          <thead><tr><th scope="col">{tr("Group", "Gruppe")}</th><th scope="col">{tr("Median wait", "Median der Wartezeit")}</th><th className="sr-only" scope="col">{tr("Relative comparison", "Relativer Vergleich")}</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">{summary.typicalLabel}</th><td>{summary.typicalValue}</td><td><meter aria-label={`${summary.typicalLabel}: ${summary.typicalValue}`} max={maximum} value={summary.typicalSeconds ?? 0} /></td></tr>
+            <tr><th scope="row">{summary.affectedLabel}</th><td>{summary.affectedValue}</td><td><meter aria-label={`${summary.affectedLabel}: ${summary.affectedValue}`} max={maximum} value={summary.affectedSeconds ?? 0} /></td></tr>
+          </tbody>
+        </table>
+      )}
+      <nav aria-label={tr("Answer actions", "Aktionen zur Antwort")} className="process-story-answer-actions">
+        <a className="button-link ghost" href={summary.affectedItemsHref}>{tr("View affected items", "Betroffene Vorgänge anzeigen")}</a>
+        <a className="button-link ghost" href={summary.evidenceHref}>{tr("View evidence and source rows", "Nachweise und Quelldaten anzeigen")}</a>
+        <a className="button-link ghost" href={summary.correctionHref}>{tr("Correct this explanation", "Diese Erklärung korrigieren")}</a>
+      </nav>
+    </details>
+  );
+}
+
 export function StoryConversation({
   messages,
   selectedApprovalId,
@@ -55,7 +144,7 @@ export function StoryConversation({
 }: StoryConversationProps) {
   if (messages.length === 0) return null;
   return (
-    <div className="process-story-conversation" aria-live="polite">
+    <div className="process-story-conversation">
       {messages.map((message, index) => {
         const outcome = message.runOutcome ? presentRunOutcome(message.runOutcome) : null;
         const approvalSelected = Boolean(message.approvalId && message.approvalId === selectedApprovalId);
@@ -66,8 +155,16 @@ export function StoryConversation({
         return (
           <article className={`process-story-message-bubble ${message.role}`} key={`${message.role}-${message.runId ?? index}`}>
             <strong>{message.role === "user" ? tr("You", "Sie") : "Traceory"}</strong>
-            <p>{message.text}</p>
-            {outcome && <span aria-label={outcome.label} className={`message-result-status ${outcome.tone}`} title={outcome.description || outcome.label}>{outcome.label}</span>}
+            {message.role === "assistant"
+              ? <div aria-atomic="true" aria-live="polite"><MessageText text={message.text} /></div>
+              : <MessageText text={message.text} />}
+            {outcome && (
+              <div className="message-result">
+                <span className={`message-result-status ${outcome.tone}`}>{outcome.label}</span>
+                {outcome.description && <small>{outcome.description}</small>}
+              </div>
+            )}
+            {message.role === "assistant" && message.evidenceSummary && <EvidenceSummary summary={message.evidenceSummary} />}
             {message.approvalId && (
               <button aria-label={approvalSelected ? tr("Close approval details", "Freigabedetails schließen") : tr("Review approval", "Freigabe prüfen")} className="process-story-approval-toggle ghost" onClick={() => onSelectApproval(approvalSelected ? null : message.approvalId ?? null)} type="button">
                 {approvalReviewLabel(approvalPresentation?.kind ?? null)}

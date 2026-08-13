@@ -3,7 +3,9 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 
-RunLifecycleStatus = Literal["queued", "running", "completed", "failed"]
+RunLifecycleStatus = Literal[
+    "queued", "running", "cancelling", "cancelled", "completed", "failed"
+]
 RunFailureCode = Literal[
     "agent_output_validation_failed",
     "provider_failed",

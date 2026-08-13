@@ -44,11 +44,12 @@ export function AgentScreen() {
     conversation,
     cases,
     askAgent,
+    stopAgentRun,
     setScreen,
   } = useWorkbench();
   const feedRef = useRef<HTMLDivElement | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
-  const running = phase === "queued" || phase === "running";
+  const running = phase === "queued" || phase === "running" || phase === "cancelling";
   const error = runtimeError || pollingError;
 
   useEffect(() => {
@@ -118,11 +119,19 @@ export function AgentScreen() {
               <span className="message-avatar active"><LoaderCircle size={17} /></span>
               <article className="agent-activity-card">
                 <div>
-                  <strong>{phase === "queued" ? tr("Preparing your analysis", "Analyse wird vorbereitet") : tr("Analyzing your process", "Ihr Prozess wird analysiert")}</strong>
+                  <strong>
+                    {phase === "queued"
+                      ? tr("Preparing your analysis", "Analyse wird vorbereitet")
+                      : phase === "cancelling"
+                        ? tr("Stopping analysis", "Analyse wird beendet")
+                        : tr("Analyzing your process", "Ihr Prozess wird analysiert")}
+                  </strong>
                   <span>
                     {phase === "queued"
                       ? tr("Setting up the run and analysis scope.", "Analyse und Umfang werden vorbereitet.")
-                      : tr("Collecting evidence and coordinating specialists.", "Evidenz wird gesammelt und Spezialisten werden koordiniert.")}
+                      : phase === "cancelling"
+                        ? tr("Finishing the current request safely.", "Die aktuelle Anfrage wird sicher beendet.")
+                        : tr("Collecting evidence and coordinating specialists.", "Evidenz wird gesammelt und Spezialisten werden koordiniert.")}
                   </span>
                 </div>
                 <div className="agent-activity-steps" aria-label={tr("Analysis in progress", "Analyse läuft")}>
@@ -130,6 +139,9 @@ export function AgentScreen() {
                   <span className={phase === "running" ? "active" : ""}>{tr("Evidence", "Evidenz")}</span>
                   <span>{tr("Answer", "Antwort")}</span>
                 </div>
+                <button className="ghost agent-cancel-run" disabled={phase === "cancelling"} onClick={() => void stopAgentRun()} type="button">
+                  {phase === "cancelling" ? tr("Stopping…", "Wird beendet…") : tr("Stop analysis", "Analyse beenden")}
+                </button>
               </article>
             </div>
           )}

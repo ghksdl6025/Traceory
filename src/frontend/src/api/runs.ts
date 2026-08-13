@@ -5,6 +5,10 @@ export function getRun(runId: string): Promise<RunResultResponse> {
   return apiFetch<RunResultResponse>(`/api/runs/${runId}`);
 }
 
+export function cancelRun(runId: string): Promise<RunResultResponse> {
+  return apiFetch<RunResultResponse>(`/api/runs/${runId}/cancel`, { method: "POST" });
+}
+
 export function getRunArtifacts(runId: string): Promise<RunArtifactsResponse> {
   return apiFetch<RunArtifactsResponse>(`/api/runs/${runId}/artifacts`);
 }

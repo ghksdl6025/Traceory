@@ -10,6 +10,7 @@ _ROLE_ORDER = (
     "active_case",
     "active_stage",
     "priority_finding",
+    "question_context",
 )
 
 
@@ -19,6 +20,7 @@ def build_selected_story_evidence_catalog(
     active_stage_id: str | None = None,
     active_finding_id: str | None = None,
     active_case_id: str | None = None,
+    include_all_findings: bool = False,
 ) -> RuntimeEvidenceCatalog:
     explicit_selection = any(
         value is not None
@@ -36,6 +38,8 @@ def build_selected_story_evidence_catalog(
             finding_roles.append("active_stage")
         if finding.finding_id == priority_finding_id:
             finding_roles.append("priority_finding")
+        if include_all_findings:
+            finding_roles.append("question_context")
 
         context = _finding_context(finding)
         for reference in getattr(finding, "evidence_refs", []):
@@ -60,7 +64,7 @@ def build_selected_story_evidence_catalog(
             )
 
     terminal_summary = getattr(story, "terminal_outcome_summary", None)
-    if active_case_id is not None and terminal_summary is not None:
+    if terminal_summary is not None and (active_case_id is not None or include_all_findings):
         for index, outcome in enumerate(terminal_summary.values):
             context = {
                 "context_type": "terminal_outcome",
@@ -69,13 +73,14 @@ def build_selected_story_evidence_catalog(
                 "outcome_rate": outcome.rate,
             }
             for reference in outcome.source_evidence_refs:
-                if reference.case_id != active_case_id:
+                if active_case_id is not None and reference.case_id != active_case_id:
                     continue
-                case_ref_count += 1
+                if active_case_id is not None:
+                    case_ref_count += 1
                 _add_reference(
                     records_by_id,
                     reference=reference,
-                    roles=["active_case"],
+                    roles=["active_case"] if active_case_id is not None else ["question_context"],
                     context=context,
                     context_key=("terminal_outcome", index),
                 )

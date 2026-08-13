@@ -1,5 +1,6 @@
 import re
 from collections.abc import Iterable
+from decimal import Decimal, InvalidOperation
 from typing import Literal
 
 from pydantic import BaseModel
@@ -42,4 +43,22 @@ def number_tokens(value: str) -> set[str]:
 
 
 def unsupported_number_tokens(candidate_text: str, evidence_text: str) -> set[str]:
-    return number_tokens(candidate_text) - number_tokens(evidence_text)
+    supported = {
+        normalized
+        for token in number_tokens(evidence_text)
+        if (normalized := _normalized_number_token(token)) is not None
+    }
+    return {
+        token
+        for token in number_tokens(candidate_text)
+        if _normalized_number_token(token) not in supported
+    }
+
+
+def _normalized_number_token(token: str) -> tuple[Decimal, bool] | None:
+    percent = token.endswith("%")
+    value = token[:-1] if percent else token
+    try:
+        return Decimal(value.replace(",", ".")).normalize(), percent
+    except InvalidOperation:
+        return None

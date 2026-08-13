@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, UploadFile
 
 from process_app.api.errors import error_detail
 from process_app.schemas.api_cases import (
@@ -58,9 +58,11 @@ def case_filter_context(
 
 
 @router.post("/upload", response_model=LogUploadResponse)
-def upload_log(file: UploadFile = File(...)) -> LogUploadResponse:
+def upload_log(background_tasks: BackgroundTasks, file: UploadFile = File(...)) -> LogUploadResponse:
     try:
-        return LogService().save_upload(file)
+        log = LogService().save_upload(file)
+        background_tasks.add_task(_precompute_process_story, log.log_id)
+        return log
     except LogUploadError as exc:
         raise HTTPException(
             status_code=400,
@@ -101,13 +103,18 @@ def get_log_process_story(
 
 
 @router.post("/{log_id}/structure", response_model=LogUploadResponse)
-def confirm_log_structure(log_id: str, request: LogStructureConfirmation) -> LogUploadResponse:
+def confirm_log_structure(
+    log_id: str,
+    request: LogStructureConfirmation,
+    background_tasks: BackgroundTasks,
+) -> LogUploadResponse:
     try:
         log = LogService().confirm_structure(log_id, request.header_mode, request.columns)
     except LogUploadError as exc:
         raise HTTPException(400, error_detail(exc.error_code, exc.message)) from exc
     if log is None:
         raise HTTPException(404, error_detail("log_not_found", "Log not found"))
+    background_tasks.add_task(_precompute_process_story, log.log_id)
     return log
 
 
@@ -167,6 +174,7 @@ def preview_milestones(
 def convert_milestones(
     log_id: str,
     request: MilestonePreviewRequest,
+    background_tasks: BackgroundTasks,
 ) -> LogUploadResponse:
     try:
         converted = LogProfileService().confirm_milestone_conversion(log_id, request)
@@ -177,6 +185,7 @@ def convert_milestones(
         ) from exc
     if converted is None:
         raise HTTPException(status_code=404, detail=error_detail("log_not_found", "Log not found"))
+    background_tasks.add_task(_precompute_process_story, converted.log_id)
     return converted
 
 
@@ -304,21 +313,39 @@ def process_map(
 
 
 @router.post("/{log_id}/column-mapping", response_model=LogUploadResponse)
-def save_column_mapping(log_id: str, mapping: LogColumnMapping) -> LogUploadResponse:
+def save_column_mapping(
+    log_id: str,
+    mapping: LogColumnMapping,
+    background_tasks: BackgroundTasks,
+) -> LogUploadResponse:
     try:
         log = LogProfileService().save_mapping(log_id, mapping)
     except LogUploadError as exc:
         raise HTTPException(400, error_detail(exc.error_code, exc.message)) from exc
     if log is None:
         raise HTTPException(status_code=404, detail=error_detail("log_not_found", "Log not found"))
+    background_tasks.add_task(_precompute_process_story, log.log_id)
     return log
+
+
+def _precompute_process_story(log_id: str) -> None:
+    """Warm deterministic Story/cache after the HTTP response has been sent."""
+    try:
+        ProcessStoryService().get_for_log(log_id, include_ai_priority=False)
+    except (ProcessStoryError, OSError, ValueError):
+        # Mapping can still be incomplete at the first upload step. A later
+        # structure/mapping confirmation schedules the same cache warm-up.
+        return
 
 
 @router.post("/{log_id}/process-context", response_model=LogUploadResponse)
 def save_process_context(log_id: str, context: LogProcessContext) -> LogUploadResponse:
+    is_placeholder = context.summary.strip().lower().startswith(
+        "process context has not been inferred"
+    )
     log = LogService().save_process_context(
         log_id,
-        context.model_copy(update={"source": "user"}),
+        context.model_copy(update={"source": "unknown" if is_placeholder else "user"}),
     )
     if log is None:
         raise HTTPException(status_code=404, detail=error_detail("log_not_found", "Log not found"))

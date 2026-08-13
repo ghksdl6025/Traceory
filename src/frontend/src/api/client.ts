@@ -16,12 +16,27 @@ export class ApiError extends Error {
 }
 
 export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${API_BASE_URL}${path}`, init);
-  if (!response.ok) {
-    const detail = await response.json().catch(() => null);
-    throw new ApiError(readMessage(detail) ?? response.statusText, response.status, detail);
+  const isRead = (init?.method ?? "GET").toUpperCase() === "GET";
+  const controller = isRead && !init?.signal ? new AbortController() : null;
+  const timeout = controller ? window.setTimeout(() => controller.abort(), 30_000) : null;
+  try {
+    const response = await fetch(`${API_BASE_URL}${path}`, {
+      ...init,
+      signal: init?.signal ?? controller?.signal,
+    });
+    if (!response.ok) {
+      const detail = await response.json().catch(() => null);
+      throw new ApiError(readMessage(detail) ?? response.statusText, response.status, detail);
+    }
+    return response.json() as Promise<T>;
+  } catch (error) {
+    if (controller?.signal.aborted) {
+      throw new Error("This request took too long. Try again; your imported data is unchanged.");
+    }
+    throw error;
+  } finally {
+    if (timeout !== null) window.clearTimeout(timeout);
   }
-  return response.json() as Promise<T>;
 }
 
 export function artifactUrl(runId: string, artifactId: string): string {

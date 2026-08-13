@@ -33,6 +33,7 @@ _LOCAL_PATH_OMITTED = "[local path omitted]"
 
 
 class FinalAnswerEvidenceContext(BaseModel):
+    question: str | None = None
     initial_answer: MultiAgentDiagnosisAnswer
     followup_result: FollowUpRouteResult | None = None
     external_web_evidence: ExternalWebEvidenceResult | None = None
@@ -50,6 +51,7 @@ class FinalAnswerEvidenceContext(BaseModel):
 
 def build_final_answer_evidence_context(
     *,
+    question: str | None = None,
     initial_answer: MultiAgentDiagnosisAnswer,
     followup_result: FollowUpRouteResult | None = None,
     evidence_catalog: RuntimeEvidenceCatalog | None = None,
@@ -86,6 +88,7 @@ def build_final_answer_evidence_context(
     missing_items = [] if ready_for_final_answer else list(initial_answer.missing_items)
 
     return FinalAnswerEvidenceContext(
+        question=question,
         initial_answer=initial_answer,
         followup_result=followup_result,
         external_web_evidence=external_web_evidence,
@@ -104,6 +107,7 @@ def build_final_answer_prompt_payload(
     followup = context.followup_result
     external = context.external_web_evidence
     payload: dict[str, Any] = {
+        "question": context.question,
         "initial_answer": context.initial_answer.model_dump(mode="json"),
         "followup": (
             {

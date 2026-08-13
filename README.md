@@ -10,7 +10,7 @@
   Find delays, repeated steps, and the records behind them.
 </p>
 
-## 0.7.0 Preview
+## 0.7.1 Preview
 
 > **Public preview:** Try Traceory with real data, but do not use it as a production service yet. Report unclear workflows, incorrect results, and  installation problems through [GitHub Issues](https://github.com/ghksdl6025/Traceory/issues).
 
@@ -20,18 +20,18 @@
 
 <p align="center">
   <img alt="Windows" src="https://img.shields.io/badge/Windows-x64-2f80ed?style=flat-square">
-  <img alt="Release" src="https://img.shields.io/badge/release-v0.7.0_preview-39b98a?style=flat-square">
+  <img alt="Release" src="https://img.shields.io/badge/release-v0.7.1_preview-39b98a?style=flat-square">
   <img alt="License" src="https://img.shields.io/badge/license-MIT-f28b66?style=flat-square">
 </p>
 
 <p align="center">
   <strong>
-    <a href="https://github.com/ghksdl6025/Traceory/releases/download/v0.7.0/Traceory-Setup-0.7.0.exe">
+    <a href="https://github.com/ghksdl6025/Traceory/releases/download/v0.7.1/Traceory-Setup-0.7.1.exe">
       🪟 Download for Windows
     </a>
   </strong>
   &nbsp; | &nbsp;
-  <a href="https://github.com/ghksdl6025/Traceory/releases/download/v0.7.0/Traceory-Setup-0.7.0.exe.sha256">SHA-256</a>
+  <a href="https://github.com/ghksdl6025/Traceory/releases/download/v0.7.1/Traceory-Setup-0.7.1.exe.sha256">SHA-256</a>
   &nbsp; | &nbsp;
   <a href="https://github.com/ghksdl6025/Traceory/releases">All releases</a>
 </p>

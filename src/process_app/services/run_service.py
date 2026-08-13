@@ -50,8 +50,42 @@ class RunService:
         self._started_perf[run_id] = perf_counter()
         return run
 
+    def request_cancel(self, run_id: str) -> RunResultResponse:
+        run = self._require_run(run_id)
+        if run.lifecycle_status in {"completed", "failed", "cancelled"}:
+            return self.get_run_result(run_id) or self._result_from_run(run)
+        run.lifecycle_status = "cancelling"
+        run.updated_at = _now()
+        self._write_run(run)
+        return self._result_from_run(run)
+
+    def cancellation_requested(self, run_id: str) -> bool:
+        run = self.get_run(run_id)
+        return run is not None and run.lifecycle_status in {"cancelling", "cancelled"}
+
+    def cancel_run(self, run_id: str) -> RunResultResponse:
+        run = self._require_run(run_id)
+        if run.lifecycle_status == "cancelled":
+            return self.get_run_result(run_id) or self._result_from_run(run)
+        now = _now()
+        run.lifecycle_status = "cancelled"
+        run.completed_at = now
+        run.updated_at = now
+        run.duration_ms = self._duration_ms(run_id)
+        self._write_run(run)
+        result = self._result_from_run(run).model_copy(update={
+            "runtime_status": "cancelled",
+            "user_message": "Analysis stopped. Your Process Story and verified evidence are unchanged.",
+            "answer": "Analysis stopped. Your Process Story and verified evidence are unchanged.",
+        })
+        self._write_json(run_id, "result.json", result.model_dump(mode="json"))
+        self.artifact_service.write_empty_index_if_missing(run_id)
+        return result
+
     def complete_run(self, run_id: str, result: dict) -> RunResultResponse:
         run = self._require_run(run_id)
+        if run.lifecycle_status in {"cancelling", "cancelled"}:
+            return self.cancel_run(run_id)
         run.duration_ms = self._duration_ms(run_id)
         artifacts = self.artifact_service.index_exported_files(
             run_id, result.get("exported_files") or {}
@@ -81,6 +115,8 @@ class RunService:
         failure_code: RunFailureCode = "runtime_failed",
     ) -> RunResultResponse:
         run = self._require_run(run_id)
+        if run.lifecycle_status in {"cancelling", "cancelled"}:
+            return self.cancel_run(run_id)
         now = _now()
         run.lifecycle_status = "failed"
         run.completed_at = now

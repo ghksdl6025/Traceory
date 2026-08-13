@@ -10,8 +10,7 @@ from process_app.services.process_story_ai_contracts import (
     AILeadSelection,
     AISolutionVerification,
     clean_ai_json,
-    localized_next_check,
-    normalize_ai_language,
+    output_uses_requested_language,
     sanitize_hypothesis,
     solution_uses_direct_language,
 )
@@ -53,9 +52,17 @@ def validated_ai_priority(
     model: str,
     language: str = "English",
 ) -> tuple[StoryPriority, StoryInference | None]:
-    selection = AILeadSelection.model_validate(
-        json.loads(normalize_ai_language(clean_ai_json(output_text), language))
-    )
+    selection = AILeadSelection.model_validate(json.loads(clean_ai_json(output_text)))
+    language_values = [selection.why_this_was_prioritized]
+    if selection.inference:
+        language_values.extend((selection.inference.hypothesis, selection.inference.next_check))
+        language_values.extend(
+            text
+            for solution in selection.inference.solution_options
+            for text in (solution.title, solution.reversible_first_step)
+        )
+    if not output_uses_requested_language(language_values, language):
+        raise ValueError("AI output did not use the requested response language.")
     candidates = {finding.finding_id: finding for finding in story.findings}
     selected = candidates.get(selection.selected_finding_id)
     if selected is None:
@@ -101,7 +108,6 @@ def validated_ai_priority(
             raise ValueError("AI inference cited evidence outside the supplied Story.")
         inference_payload = selection.inference.model_dump(mode="json")
         inference_payload["hypothesis"] = sanitize_hypothesis(inference_payload["hypothesis"], language)
-        inference_payload["next_check"] = localized_next_check(inference_payload["next_check"], language)
         inference_payload["confidence"] = (
             "low"
             if selected.confidence.level == "low" or selection.inference.confidence == "low"

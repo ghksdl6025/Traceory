@@ -18,7 +18,7 @@ export function phaseStatus(
   const evidenceComplete = hasCompletedActivity(events, ["Evidence collection completed", "MCP evidence collection completed"]);
   if (phase === "Answer") {
     if (outcome.kind === "generated") return "complete";
-    if (["deterministic_fallback", "insufficient_evidence", "blocked"].includes(outcome.kind)) return "degraded";
+    if (["deterministic_fallback", "insufficient_evidence", "needs_clarification", "partial", "blocked", "cancelled"].includes(outcome.kind)) return "degraded";
     if (outcome.kind === "failed") return "failed";
     if (outcome.kind === "running" && evidenceComplete) return "active";
     return "waiting";

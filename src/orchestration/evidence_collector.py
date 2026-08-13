@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import os
 from typing import Any
 
@@ -48,34 +49,97 @@ async def collect_evidence(
         )
         return evidence
 
-    async with ProcessMiningMCPClient(MCP_SERVER_URL) as client:
-        for step in steps:
-            if step.tool_name != "retrieve_process_policy" and step.tool_name not in registered_tools:
-                evidence["tool_calls"].append(
-                    {"tool_name": step.tool_name, "status": "rejected", "reason": "Tool is not registered."}
-                )
-                continue
-            try:
-                evidence[step.evidence_key] = await _call_planned_tool(
-                    client,
-                    step.tool_name,
-                    step.arguments,
-                    event_log_path,
-                    documentation_path,
-                )
-                evidence["tool_calls"].append(
-                    {"tool_name": step.tool_name, "status": "succeeded", "evidence_key": step.evidence_key}
-                )
-                evidence["collection_notes"].append(
-                    f"Collected {step.evidence_key} via registered plan and MCP."
-                )
-            except Exception as exc:
-                evidence["tool_calls"].append(
-                    {"tool_name": step.tool_name, "status": "failed", "error": str(exc)}
-                )
-                raise
+    try:
+        async with ProcessMiningMCPClient(MCP_SERVER_URL) as client:
+            for step in steps:
+                if step.tool_name != "retrieve_process_policy" and step.tool_name not in registered_tools:
+                    evidence["tool_calls"].append(
+                        {
+                            "tool_name": step.tool_name,
+                            "status": "rejected",
+                            "evidence_key": step.evidence_key,
+                            "reason": "Tool is not registered.",
+                        }
+                    )
+                    continue
+                try:
+                    evidence[step.evidence_key] = await _call_planned_tool(
+                        client,
+                        step.tool_name,
+                        step.arguments,
+                        event_log_path,
+                        documentation_path,
+                    )
+                    evidence["tool_calls"].append(
+                        {"tool_name": step.tool_name, "status": "succeeded", "evidence_key": step.evidence_key}
+                    )
+                    evidence["collection_notes"].append(
+                        f"Collected {step.evidence_key} via registered plan and MCP."
+                    )
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    _record_unavailable_steps(evidence, steps, error_code="mcp_tool_unavailable")
+                    break
+    except asyncio.CancelledError:
+        task = asyncio.current_task()
+        if task is not None and task.cancelling():
+            raise
+        _record_unavailable_steps(evidence, steps, error_code="mcp_transport_unavailable")
+    except BaseExceptionGroup as exc:
+        task = asyncio.current_task()
+        if (task is not None and task.cancelling()) or not _recoverable_exception_group(exc):
+            raise
+        _record_unavailable_steps(evidence, steps, error_code="mcp_transport_unavailable")
+    except Exception:
+        _record_unavailable_steps(evidence, steps, error_code="mcp_transport_unavailable")
+
+    succeeded = any(call["status"] == "succeeded" for call in evidence["tool_calls"])
+    transport_failed = bool(evidence.get("transport_error_code"))
+    evidence["collection_status"] = (
+        "partial" if succeeded and transport_failed
+        else "unavailable" if transport_failed
+        else "completed"
+    )
+    evidence["analysis_plan"]["status"] = evidence["collection_status"]
 
     return evidence
+
+
+def _record_unavailable_steps(
+    evidence: dict[str, Any],
+    steps: list[Any],
+    *,
+    error_code: str,
+) -> None:
+    evidence["transport_error_code"] = error_code
+    completed_keys = {
+        call.get("evidence_key")
+        for call in evidence["tool_calls"]
+        if call.get("evidence_key")
+    }
+    for step in steps:
+        if step.evidence_key in completed_keys:
+            continue
+        evidence["tool_calls"].append({
+            "tool_name": step.tool_name,
+            "status": "failed",
+            "evidence_key": step.evidence_key,
+            "error_code": error_code,
+        })
+        completed_keys.add(step.evidence_key)
+    note = "The process-analysis service was unavailable; previously collected and local evidence remain usable."
+    if note not in evidence["collection_notes"]:
+        evidence["collection_notes"].append(note)
+
+
+def _recoverable_exception_group(group: BaseExceptionGroup) -> bool:
+    return all(
+        _recoverable_exception_group(item)
+        if isinstance(item, BaseExceptionGroup)
+        else isinstance(item, (Exception, asyncio.CancelledError))
+        for item in group.exceptions
+    )
 
 
 async def _call_planned_tool(
@@ -102,6 +166,10 @@ async def _call_planned_tool(
     if tool_name == "detect_repeated_activities":
         return await client.detect_rework_loops(event_log_path=event_log_path)
     if tool_name == "retrieve_process_policy":
+        # Runtime RAG is scoped to the selected log.  A missing corpus must not
+        # silently fall back to the repository-wide demo policy index.
+        if documentation_path is None:
+            return []
         return await client.retrieve_process_policy(
             **arguments,
             documentation_path=documentation_path,

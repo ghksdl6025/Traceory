@@ -10,6 +10,7 @@ from process_app.schemas.api_runs import (
 )
 from process_app.services.artifact_service import ArtifactService
 from process_app.services.run_service import RunService
+from process_app.services.run_cancellation import cancel_run_task
 
 
 router = APIRouter()
@@ -25,6 +26,19 @@ def get_run(run_id: str) -> RunResultResponse:
     result = RunService().get_run_result(run_id)
     if result is None:
         raise HTTPException(status_code=404, detail=error_detail("run_not_found", "Run not found"))
+    return result
+
+
+@router.post("/{run_id}/cancel", response_model=RunResultResponse)
+async def cancel_run(run_id: str) -> RunResultResponse:
+    service = RunService()
+    if service.get_run(run_id) is None:
+        raise HTTPException(status_code=404, detail=error_detail("run_not_found", "Run not found"))
+    result = service.request_cancel(run_id)
+    if result.lifecycle_status == "cancelling":
+        if cancel_run_task(run_id):
+            return service.get_run_result(run_id) or result
+        return service.cancel_run(run_id)
     return result
 
 

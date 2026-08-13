@@ -27,11 +27,9 @@ def priority_prompt(
         for finding in story.findings
     ]
     language_style = (
-        "Say Rückerstattung instead of Refund, avoid Prozess when Bestellungen or Vorgänge is clearer, and use normal "
-        "German sentence order. Write mechanisms and first steps as direct actions, for example 'Notieren Sie den Grund "
-        "jeder Rückerstattung.' Never use noun fragments such as 'Einfaches Überwachen' or 'Prüfung der Zahlungswege'. "
-        "The hypothesis must follow the natural shape 'Bei ... gibt es häufiger ...; die Ursache ist unklar.' Never write "
-        "'führt zu Refunds'. Use simple infinitive titles such as 'Gründe für Rückerstattungen notieren', never hyphenated titles. "
+        "Use natural German business terms and sentence order. Prefer the business entity named in the supplied "
+        "context over technical process language. Write mechanisms and first steps as direct actions, not noun "
+        "fragments. Use simple infinitive titles and avoid translation-shaped or hyphenated titles. "
         if language == "German"
         else "Use natural English throughout. Do not include words or examples from another language. Name the actual "
         "business outcome and supported segment in the hypothesis. Never say 'negative outcome pattern', 'lead', or "
@@ -63,8 +61,8 @@ def priority_prompt(
         "obvious repeated subjects. Keep the hypothesis to one short sentence: state the business problem first, "
         "then say the cause is unknown when the supplied evidence does not prove it. "
         "Keep each solution title under eight words, its mechanism to one short sentence, and its first step to one "
-        "short action. Use direct verbs and everyday words. Never expose raw column syntax such as "
-        "'channel = Mobile'; write 'mobile orders' or another natural business phrase. "
+        "short action. Use direct verbs and everyday words. Never expose raw column syntax; translate a supplied "
+        "attribute and value into a natural business phrase without changing their meaning. "
         f"{language_style}"
         "Do not use high confidence for a cause inferred only from association or segment concentration. "
         "In hypothesis, name the observed business problem and any supported segment pattern, then say when the cause is unknown. "

@@ -15,7 +15,7 @@ import {
   saveProcessContext,
   uploadLog,
 } from "../api/logs";
-import { getRun } from "../api/runs";
+import { cancelRun, getRun } from "../api/runs";
 import { submitRuntimeQuery } from "../api/runtime";
 import { runAssistantText, snapshotRunOutcome, type RunOutcomeSnapshot } from "../adapters/runAdapter";
 import { getVariants } from "../api/variants";
@@ -126,6 +126,7 @@ type WorkbenchContextValue = {
   conversation: AgentMessage[];
   runId: string;
   askAgent: (question: string) => void;
+  stopAgentRun: () => Promise<void>;
 };
 
 type AgentMessage = {
@@ -216,7 +217,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
       "Traceory konnte keine Interpretation erstellen. Die Prozessdaten sind weiterhin verfügbar.",
     ));
     setAnswer(assistantText);
-    if (run.lifecycle_status === "completed" || run.lifecycle_status === "failed") {
+    if (["completed", "failed", "cancelled"].includes(run.lifecycle_status)) {
       setConversation((messages) =>
         messages.some((message) => message.role === "assistant" && message.runId === run.run_id)
           ? messages
@@ -231,7 +232,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
             ],
       );
     }
-    if (run.lifecycle_status === "completed" || run.lifecycle_status === "failed") {
+    if (["completed", "failed", "cancelled"].includes(run.lifecycle_status)) {
       setPollingRunId(null);
     }
     setRuntimeStatus("loaded");
@@ -618,7 +619,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
         return;
       }
 
-      const terminal = run.lifecycle_status === "completed" || run.lifecycle_status === "failed";
+      const terminal = ["completed", "failed", "cancelled"].includes(run.lifecycle_status);
       const assistantText = runAssistantText(run, tr(
         "Traceory could not generate an interpretation. The process data is still available.",
         "Traceory konnte keine Interpretation erstellen. Die Prozessdaten sind weiterhin verfügbar.",
@@ -702,6 +703,20 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
 
   function askAgent(nextQuestion: string) {
     void submitQuestion(nextQuestion);
+  }
+
+  async function stopAgentRun() {
+    if (!activeRun || !["queued", "running", "cancelling"].includes(activeRun.lifecycle_status)) return;
+    setPhase("cancelling");
+    setRuntimeError("");
+    try {
+      const stopped = await cancelRun(activeRun.run_id);
+      setActiveRun(stopped);
+      setPhase(stopped.lifecycle_status);
+      setPollingRunId(stopped.lifecycle_status === "cancelling" ? stopped.run_id : null);
+    } catch (error) {
+      setRuntimeError(readError(error));
+    }
   }
 
   async function loadArtifacts(nextRunId: string) {
@@ -801,6 +816,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
       conversation,
       runId,
       askAgent,
+      stopAgentRun,
     };
 
   return <WorkbenchContext.Provider value={value}>{children}</WorkbenchContext.Provider>;

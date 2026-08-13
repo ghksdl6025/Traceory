@@ -173,6 +173,8 @@ export type TerminalOutcomeSummary = {
 
 export type ProcessStory = {
   schema_version: "1.0";
+  story_revision: string;
+  story_projection: "base" | "ai_priority";
   journey_id: string;
   generated_log_id: string;
   title: string;

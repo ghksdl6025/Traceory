@@ -17,6 +17,7 @@ export function useRunPolling(runId: string | null) {
 
     let cancelled = false;
     let timer: number | undefined;
+    let pollCount = 0;
 
     async function poll() {
       try {
@@ -25,7 +26,8 @@ export function useRunPolling(runId: string | null) {
         setRun(next);
         setError("");
         if (!isTerminalRun(next)) {
-          timer = window.setTimeout(poll, 1500);
+          pollCount += 1;
+          timer = window.setTimeout(poll, pollCount <= 8 ? 250 : 1500);
         }
       } catch (err) {
         if (cancelled) return;

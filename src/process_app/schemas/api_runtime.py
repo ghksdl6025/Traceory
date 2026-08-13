@@ -12,6 +12,8 @@ class RuntimeQueryOptions(BaseModel):
     web_evidence_mode: Literal["disabled", "auto", "required"] = "auto"
     response_language: Literal["English", "German"] | None = None
     journey_id: str | None = None
+    story_revision: str | None = None
+    story_projection: Literal["base", "ai_priority"] | None = None
     active_stage_id: str | None = None
     active_finding_id: str | None = None
     active_case_id: str | None = None

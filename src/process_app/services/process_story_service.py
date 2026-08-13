@@ -5,6 +5,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Literal
 
 import pandas as pd
 from openai import OpenAI, OpenAIError
@@ -44,8 +45,7 @@ from process_app.services.process_story_ai_contracts import (
     AIBusinessContext as _AIBusinessContext,
     AILeadSelection as _AILeadSelection,
     AISolutionVerification as _AISolutionVerification,
-    localized_next_check as _localized_next_check,
-    normalize_ai_language as _normalize_ai_language,
+    output_uses_requested_language as _output_uses_requested_language,
     sanitize_hypothesis as _sanitize_hypothesis,
     solution_uses_direct_language as _solution_uses_direct_language,
 )
@@ -87,6 +87,26 @@ MIN_SEGMENT_CASES = 5
 MIN_SEGMENT_AFFECTED = 2
 MIN_SEGMENT_LIFT = 1.5
 MAX_SEGMENT_VALUES = 50
+
+
+def _with_story_revision(
+    story: ProcessStory,
+    projection: Literal["base", "ai_priority"] = "base",
+) -> ProcessStory:
+    """Stamp the exact Story projection shown to a caller with a stable revision."""
+    payload = story.model_dump(
+        mode="json",
+        exclude={"story_revision", "story_projection", "generated_at"},
+    )
+    revision = sha256(
+        json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    ).hexdigest()[:16]
+    if story.story_revision == revision and story.story_projection == projection:
+        return story
+    return story.model_copy(update={
+        "story_revision": revision,
+        "story_projection": projection,
+    })
 
 
 class ProcessStoryError(ValueError):
@@ -157,20 +177,26 @@ class ProcessStoryService:
             "stage_grouping_version": STAGE_GROUPING_VERSION,
         }
         cached = self.cache.get(log, "process_story", parameters, ProcessStory)
-        if cached is not None:
-            return self._prioritize(log, cached, language, journey.finding_reviews) if include_ai_priority else cached
-
-        try:
-            frame = self.logs.read_frame(log)
-            story = _compose_story(journey, frame, provenance)
-        except (OSError, ValueError, KeyError) as error:
-            raise ProcessStoryError(
-                422,
-                "confirmed_mapping_required",
-                f"The confirmed Journey mapping cannot produce a process story: {error}",
-            ) from error
-        story = self.cache.set(log, "process_story", parameters, story)
-        return self._prioritize(log, story, language, journey.finding_reviews) if include_ai_priority else story
+        if cached is None:
+            with self.cache.lock(log, "process_story", parameters):
+                cached = self.cache.get(log, "process_story", parameters, ProcessStory)
+                if cached is None:
+                    try:
+                        frame = self.logs.read_frame(log)
+                        cached = _compose_story(journey, frame, provenance)
+                    except (OSError, ValueError, KeyError) as error:
+                        raise ProcessStoryError(
+                            422,
+                            "confirmed_mapping_required",
+                            f"The confirmed Journey mapping cannot produce a process story: {error}",
+                        ) from error
+                    cached = self.cache.set(log, "process_story", parameters, cached)
+        story = cached
+        result = self._prioritize(log, story, language, journey.finding_reviews) if include_ai_priority else story
+        return _with_story_revision(
+            result,
+            "ai_priority" if include_ai_priority else "base",
+        )
 
 
     def get_for_log(
@@ -228,35 +254,51 @@ class ProcessStoryService:
             "finding_algorithm_version": FINDING_ALGORITHM_VERSION,
             "stage_grouping_version": STAGE_GROUPING_VERSION,
         }
-        cached = self.cache.get(log, "process_story", parameters, ProcessStory)
         review_journey = self.journeys.get_by_generated_log(log_id)
         reviews = review_journey.finding_reviews if review_journey else {}
-        if cached is not None:
-            return self._prioritize(log, cached, language, reviews) if include_ai_priority else cached
-        try:
-            story = _compose_story(source, normalized, provenance, confirmed_by_user=bool(log.column_mapping))
-        except (OSError, ValueError, KeyError) as error:
-            raise ProcessStoryError(
-                422,
-                "invalid_event_log",
-                f"The mapped event log cannot produce a process story: {error}",
-            ) from error
-        if validation_issues:
+
+        def build_story() -> ProcessStory:
+            try:
+                built = _compose_story(
+                    source,
+                    normalized,
+                    provenance,
+                    confirmed_by_user=bool(log.column_mapping),
+                )
+            except (OSError, ValueError, KeyError) as error:
+                raise ProcessStoryError(
+                    422,
+                    "invalid_event_log",
+                    f"The mapped event log cannot produce a process story: {error}",
+                ) from error
+            if not validation_issues:
+                return built
             warning_reasons = [issue.observed or issue.message for issue in validation_issues]
-            story = story.model_copy(update={
+            return built.model_copy(update={
                 "lifecycle_status": "degraded",
-                "confidence": story.confidence.model_copy(update={
-                    "level": "medium" if story.confidence.level == "high" else story.confidence.level,
-                    "score": min(story.confidence.score, 0.75),
-                    "reasons": story.confidence.reasons + warning_reasons,
+                "confidence": built.confidence.model_copy(update={
+                    "level": "medium" if built.confidence.level == "high" else built.confidence.level,
+                    "score": min(built.confidence.score, 0.75),
+                    "reasons": built.confidence.reasons + warning_reasons,
                 }),
-                "limitations": story.limitations + [
+                "limitations": built.limitations + [
                     Limitation(code=f"source_{issue.code}", message=issue.observed or issue.message)
                     for issue in validation_issues
                 ],
             })
-        story = self.cache.set(log, "process_story", parameters, story)
-        return self._prioritize(log, story, language, reviews) if include_ai_priority else story
+
+        story = self.cache.get_or_compute(
+            log,
+            "process_story",
+            parameters,
+            ProcessStory,
+            build_story,
+        )
+        result = self._prioritize(log, story, language, reviews) if include_ai_priority else story
+        return _with_story_revision(
+            result,
+            "ai_priority" if include_ai_priority else "base",
+        )
 
     def _prioritize(
         self,
@@ -317,7 +359,8 @@ class ProcessStoryService:
                     "ai_prompt_version": AI_PRIORITY_PROMPT_VERSION,
                 }
             )
-            return story.model_copy(update={"priority": priority})
+            invalid = story.model_copy(update={"priority": priority})
+            return self.cache.set(log, "process_story_priority", parameters, invalid)
         except (OSError, RuntimeError, OpenAIError):
             priority = story.priority.model_copy(
                 update={

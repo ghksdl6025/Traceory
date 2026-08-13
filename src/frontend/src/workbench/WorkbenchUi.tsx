@@ -180,7 +180,7 @@ export function CaseFilterGroups({
 export function AgentQuestionBox() {
   const { askAgent, phase, activeLog, runRestoreStatus } = useWorkbench();
   const [text, setText] = useState("");
-  const running = phase === "queued" || phase === "running" || runRestoreStatus === "loading";
+  const running = phase === "queued" || phase === "running" || phase === "cancelling" || runRestoreStatus === "loading";
 
   function submit() {
     const question = text.trim();

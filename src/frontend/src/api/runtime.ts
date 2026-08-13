@@ -6,6 +6,8 @@ export type RuntimeWebEvidenceMode = "disabled" | "auto" | "required";
 
 export type ProcessStoryRuntimeSelection = {
   journeyId: string;
+  storyRevision: string;
+  storyProjection: "base" | "ai_priority";
   activeStageId?: string | null;
   activeFindingId?: string | null;
   activeCaseId?: string | null;
@@ -33,6 +35,8 @@ export function submitRuntimeQuery(
         response_language: getAppLocale() === "de" ? "German" : "English",
         ...(processStorySelection && {
           journey_id: processStorySelection.journeyId,
+          story_revision: processStorySelection.storyRevision,
+          story_projection: processStorySelection.storyProjection,
           active_stage_id: processStorySelection.activeStageId,
           active_finding_id: processStorySelection.activeFindingId,
           active_case_id: processStorySelection.activeCaseId,

@@ -158,29 +158,47 @@ async def run_initial_analysis(
         collected_evidence=collected_evidence,
         analysis_context=analysis_context,
     )
-    supervisor_started = logger.started(
-        "Supervisor started",
-        parent_event_id=initial_started.event_id,
-        agent_name="supervisor_agent",
-    )
-    answer = await run_agentic_supervisor(
-        user_input=agent_prompt_context,
-        evidence_policy=evidence_policy,
-        tool_plan=analysis_plan,
-        collected_evidence=collected_evidence,
-        model=model,
-        trace_id=logger.trace_id,
-        analysis_context=analysis_context,
-    )
+    if evidence_status == "unavailable":
+        logger.skipped(
+            "Supervisor skipped",
+            parent_event_id=initial_started.event_id,
+            agent_name="supervisor_agent",
+            output_summary="Process evidence unavailable; returning verified local evidence only.",
+        )
+        answer = MultiAgentDiagnosisAnswer(
+            status="needs_clarification",
+            summary="Process evidence collection was unavailable.",
+            confidence="low",
+            execution_trace_id=logger.trace_id,
+            next_step=SupervisorNextStep.STOP_LOW_CONFIDENCE,
+            final_answer_ready=False,
+            missing_items=["process-analysis service evidence"],
+            analysis_plan={"route": "mcp_unavailable"},
+        )
+    else:
+        supervisor_started = logger.started(
+            "Supervisor started",
+            parent_event_id=initial_started.event_id,
+            agent_name="supervisor_agent",
+        )
+        answer = await run_agentic_supervisor(
+            user_input=agent_prompt_context,
+            evidence_policy=evidence_policy,
+            tool_plan=analysis_plan,
+            collected_evidence=collected_evidence,
+            model=model,
+            trace_id=logger.trace_id,
+            analysis_context=analysis_context,
+        )
+        logger.completed(
+            "Supervisor completed",
+            parent_event_id=supervisor_started.event_id,
+            agent_name="supervisor_agent",
+            output_summary=f"status={answer.status}; next_step={_next_step(answer).value}",
+        )
     answer = _normalize_initial_answer(
         answer,
         raw_user_question=raw_user_question,
-    )
-    logger.completed(
-        "Supervisor completed",
-        parent_event_id=supervisor_started.event_id,
-        agent_name="supervisor_agent",
-        output_summary=f"status={answer.status}; next_step={_next_step(answer).value}",
     )
     logger.completed(
         "Initial analysis completed",
@@ -266,6 +284,18 @@ def normalize_followup_contract(
                 "final_answer_ready": False,
                 "missing_items": answer.missing_items
                 or ["missing process-analysis capability"],
+            }
+        )
+    if (
+        _next_step(answer) == SupervisorNextStep.STORE_TOOL_PROPOSAL
+        and not needs_tool_proposal
+        and answer.status != "needs_tool_proposal"
+    ):
+        return answer.model_copy(
+            update={
+                "status": "answered",
+                "next_step": SupervisorNextStep.ANSWER_NOW,
+                "final_answer_ready": True,
             }
         )
     if (

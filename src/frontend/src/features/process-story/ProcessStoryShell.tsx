@@ -117,6 +117,7 @@ export function ProcessStoryShell() {
   const [story, setStory] = useState<ProcessStoryViewModel | null>(null);
   const [storyState, setStoryState] = useState<"idle" | "loading" | "loaded" | "failed">("idle");
   const [storyError, setStoryError] = useState("");
+  const [initialLog, setInitialLog] = useState<LogUploadResponse | null>(null);
   const [priorityLoading, setPriorityLoading] = useState(false);
   const [building, setBuilding] = useState(false);
   const [sourceLogs, setSourceLogs] = useState<LogUploadResponse[]>([]);
@@ -132,6 +133,22 @@ export function ProcessStoryShell() {
   const { screen, journeyId, logId } = location;
   const mainRef = useRef<HTMLElement>(null);
   const previousScreenRef = useRef(screen);
+
+  useEffect(() => {
+    if (!logId) {
+      setInitialLog(null);
+      return;
+    }
+    let current = true;
+    void getLog(logId)
+      .then((log) => {
+        if (current) setInitialLog(log);
+      })
+      .catch(() => {
+        if (current) setInitialLog(null);
+      });
+    return () => { current = false; };
+  }, [logId, retryVersion]);
 
   useEffect(() => {
     if (previousScreenRef.current !== screen) {
@@ -254,8 +271,11 @@ export function ProcessStoryShell() {
     || (sourceLogs.length > 0 && sourceLogs.every((log) => Boolean(log.column_mapping)));
   const sourceSummary = sourceLogs.length === 1
     ? sourceLogs[0].original_filename
-    : `${story?.scope.sourceLogIds.length ?? 0} ${tr("source files", "Quelldateien")}`;
-  const storyName = story?.title.replace(/ process story$/i, "") ?? tr("Analysis", "Analyse");
+    : initialLog?.original_filename
+      ?? `${story?.scope.sourceLogIds.length ?? 0} ${tr("source files", "Quelldateien")}`;
+  const storyName = story?.title.replace(/ process story$/i, "")
+    ?? initialLog?.original_filename.replace(/\.[^.]+$/, "")
+    ?? tr("Analysis", "Analyse");
   const receiptPeriod = story?.scope.startAt || story?.scope.endAt
     ? `${formatReceiptDate(story.scope.startAt, locale)} – ${formatReceiptDate(story.scope.endAt, locale)}`
     : tr("Dates unavailable", "Zeitraum nicht verfügbar");
@@ -351,9 +371,7 @@ export function ProcessStoryShell() {
         <header className="workbench-header">
           <div>
             <p className="eyebrow">{tr("Story", "Story")}</p>
-            <h1>{story
-              ? story.title.replace(/ process story$/i, "")
-              : tr("Analysis", "Analyse")}</h1>
+            <h1>{storyName}</h1>
             <p className="header-file-row">
               <span>{tr("Problem, evidence, and the next useful action", "Problem, Nachweise und der nächste sinnvolle Schritt")}</span>
             </p>
@@ -403,12 +421,12 @@ export function ProcessStoryShell() {
       {screen === "home" && (
         <section className="process-story-placeholder" aria-labelledby="story-home-title">
           <p className="eyebrow">{tr("Home", "Start")}</p>
-          {storyState === "loading" ? (
+          {storyState === "loading" && !initialLog ? (
             <div className="process-story-screen-state" role="status">
               <span className="loading-spinner" aria-hidden="true" />
               <p>{tr("Loading your process story...", "Ihre Prozessübersicht wird geladen...")}</p>
             </div>
-          ) : storyState === "failed" ? (
+          ) : storyState === "failed" && !initialLog ? (
             <div className="process-story-screen-state" role="alert">
               <h2 id="story-home-title">{tr("This Journey could not be loaded", "Diese Journey konnte nicht geladen werden")}</h2>
               <p>{storyError}</p>
@@ -455,6 +473,30 @@ export function ProcessStoryShell() {
                 <button className="primary-button" data-tour="continue-story" onClick={() => navigate("process")} type="button">
                   {tr("View first problem", "Erstes Problem ansehen")}
                 </button>
+              </div>
+            </>
+          ) : initialLog ? (
+            <>
+              <h2 id="story-home-title">{tr(`${storyName} is ready`, `${storyName} ist bereit`)}</h2>
+              <p>{initialLog.process_context?.summary || tr(
+                "Your file is ready. Traceory is checking its recorded steps in the background.",
+                "Ihre Datei ist bereit. Traceory prüft die aufgezeichneten Schritte im Hintergrund.",
+              )}</p>
+              <div className="process-story-home-scope" aria-label={tr("File summary", "Dateiübersicht")}>
+                <span><small>{tr("Source rows", "Quellzeilen")}</small><strong>{formatReceiptNumber(initialLog.row_count ?? 0, locale)}</strong></span>
+                <span><small>{tr("Columns", "Spalten")}</small><strong>{formatReceiptNumber(initialLog.columns.length, locale)}</strong></span>
+                <span><small>{tr("Process check", "Prozessprüfung")}</small><strong>{storyState === "failed" ? tr("Needs retry", "Erneut versuchen") : tr("In progress", "Läuft")}</strong></span>
+              </div>
+              <div className="process-story-screen-state" role={storyState === "failed" ? "alert" : "status"}>
+                {storyState !== "failed" && <span className="loading-spinner" aria-hidden="true" />}
+                <p>{storyState === "failed"
+                  ? tr("The file is available, but the process check did not finish. Try it again.", "Die Datei ist verfügbar, aber die Prozessprüfung wurde nicht abgeschlossen. Versuchen Sie es erneut.")
+                  : tr("Finding waits, repeated work, and outcomes now. You can keep reading while this finishes.", "Wartezeiten, Nacharbeit und Ergebnisse werden jetzt ermittelt. Sie können währenddessen weiterlesen.")}</p>
+                {storyState === "failed" && (
+                  <button className="primary-button" onClick={() => setRetryVersion((version) => version + 1)} type="button">
+                    {tr("Try process check again", "Prozessprüfung erneut versuchen")}
+                  </button>
+                )}
               </div>
             </>
           ) : (

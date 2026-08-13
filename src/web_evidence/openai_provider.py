@@ -1,5 +1,7 @@
 import json
-from typing import Any
+import re
+import time
+from typing import Any, Callable
 
 from openai import OpenAI
 
@@ -26,6 +28,10 @@ class OpenAIWebEvidenceProvider:
         self.model = model
         self.max_results = max_results
         self.force_search = force_search
+        self._cancellation_requested: Callable[[], bool] = lambda: False
+
+    def set_cancellation_check(self, callback: Callable[[], bool]) -> None:
+        self._cancellation_requested = callback
 
     def search(
         self,
@@ -43,6 +49,8 @@ class OpenAIWebEvidenceProvider:
             )
 
         try:
+            if self._cancellation_requested():
+                raise RuntimeError("Web search cancelled.")
             prompt = self._build_prompt(request)
 
             response = self.client.responses.create(
@@ -55,12 +63,23 @@ class OpenAIWebEvidenceProvider:
                 tool_choice="required" if self.force_search else "auto",
                 include=["web_search_call.action.sources"],
                 input=prompt,
+                background=True,
             )
+
+            while getattr(response, "status", None) in {"queued", "in_progress"}:
+                if self._cancellation_requested():
+                    self.client.responses.cancel(response.id)
+                    raise RuntimeError("Web search cancelled.")
+                time.sleep(0.25)
+                response = self.client.responses.retrieve(response.id)
 
             response_payload = self._response_to_dict(response)
             output_text = getattr(response, "output_text", None)
 
-            items = self._parse_response_to_evidence_items(response)
+            items = [
+                item for item in self._parse_response_to_evidence_items(response)
+                if self._is_usable_for_request(request, item)
+            ]
             web_search_calls = self._extract_web_search_calls(response_payload)
             web_search_sources = self._extract_web_search_sources(web_search_calls)
 
@@ -117,14 +136,40 @@ class OpenAIWebEvidenceProvider:
             '      "source_name": "publisher or site name",\n'
             '      "snippet": "short evidence summary",\n'
             '      "proof": "why this source supports the evidence claim",\n'
-            '      "citation_label": "short label"\n'
+            '      "citation_label": "short label",\n'
+            '      "source_category": "official_company|regulator|standards_body|industry_association|academic|reputable_news|vendor_or_consulting|documentation|community_forum|wiki_or_encyclopedia|unknown",\n'
+            '      "domain_relevance": "low|medium|high",\n'
+            '      "evidence_strength": "low|medium|high",\n'
+            '      "should_use_as_evidence": true,\n'
+            '      "limitations": ["short limitation"]\n'
             "    }\n"
             "  ]\n"
             "}\n\n"
             f"Return at most {max_results} items. "
+            "Use only sources that directly match the named industry, jurisdiction, or process. "
+            "Mark adjacent-domain sources as low relevance and should_use_as_evidence=false. "
             "Do not include process-log metrics. "
             "This is external_web evidence only."
         )
+
+    @staticmethod
+    def _is_usable_for_request(
+        request: ExternalWebSearchRequest,
+        item: ExternalWebEvidenceItem,
+    ) -> bool:
+        if (
+            not item.should_use_as_evidence
+            or item.domain_relevance == "low"
+            or item.evidence_strength == "low"
+        ):
+            return False
+        anchors = _domain_anchors(f"{request.query} {request.objective}")
+        if not anchors:
+            return True
+        evidence_text = " ".join(
+            filter(None, (item.title, item.source_name, item.snippet, item.proof))
+        ).casefold()
+        return any(anchor in evidence_text for anchor in anchors)
 
     def _parse_response_to_evidence_items(
         self,
@@ -251,3 +296,18 @@ class OpenAIWebEvidenceProvider:
                     sources.append(source)
 
         return sources
+
+
+def _domain_anchors(text: str) -> set[str]:
+    generic = {
+        "about", "applicable", "benchmark", "benchmarks", "cause", "causes", "cite",
+        "cancelled", "canceled", "cancellation", "cancellations", "common", "contributing", "current",
+        "delayed", "delay", "evidence", "external", "factors", "find", "guidance",
+        "industry", "information", "order", "orders", "process", "public", "reputable",
+        "refund", "refunded", "rejection", "relevant", "search", "source", "sources", "standard",
+        "standards", "web",
+    }
+    return {
+        token for token in re.findall(r"[a-z0-9]+", text.casefold())
+        if len(token) >= 5 and token not in generic
+    }

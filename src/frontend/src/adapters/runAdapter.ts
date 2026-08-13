@@ -9,7 +9,10 @@ export type RunOutcomeKind =
   | "generated"
   | "deterministic_fallback"
   | "insufficient_evidence"
+  | "needs_clarification"
+  | "partial"
   | "blocked"
+  | "cancelled"
   | "failed";
 export type RunOutcomeSnapshot = Pick<
   RunResultResponse,
@@ -24,7 +27,7 @@ export type RunOutcomePresentation = {
 };
 
 export function isTerminalRun(run: RunResultResponse | null): boolean {
-  return run?.lifecycle_status === "completed" || run?.lifecycle_status === "failed";
+  return run?.lifecycle_status === "completed" || run?.lifecycle_status === "failed" || run?.lifecycle_status === "cancelled";
 }
 
 export function snapshotRunOutcome(run: RunResultResponse): RunOutcomeSnapshot {
@@ -44,11 +47,47 @@ export function runAssistantText(run: RunResultResponse, fallback: string): stri
 export function presentRunOutcome(run: RunOutcomeSnapshot | null): RunOutcomePresentation {
   const answerAvailable = Boolean(run?.answer?.trim());
   if (!run) return outcome("idle", "neutral", tr("No analysis yet", "Noch keine Analyse"), "", false);
+  if (run.lifecycle_status === "cancelling") {
+    return outcome("running", "progress", tr("Stopping analysis", "Analyse wird beendet"), "", answerAvailable);
+  }
+  if (run.lifecycle_status === "cancelled") {
+    return outcome(
+      "cancelled",
+      "neutral",
+      tr("Analysis stopped", "Analyse beendet"),
+      tr("The Process Story and verified evidence are unchanged.", "Process Story und bestätigte Nachweise bleiben unverändert."),
+      answerAvailable,
+    );
+  }
   if (run.lifecycle_status === "queued") {
     return outcome("queued", "progress", tr("Waiting to start", "Wartet auf den Start"), "", answerAvailable);
   }
   if (run.lifecycle_status === "running") {
     return outcome("running", "progress", tr("Checking process evidence", "Prozessnachweise werden geprüft"), "", answerAvailable);
+  }
+  if (run.runtime_status === "needs_clarification") {
+    return outcome(
+      "needs_clarification",
+      "warning",
+      tr("One detail needed", "Eine Angabe fehlt"),
+      tr(
+        "Traceory kept the verified evidence. Answer the question in the result to continue.",
+        "Traceory hat die bestätigten Nachweise beibehalten. Beantworten Sie die Frage im Ergebnis, um fortzufahren.",
+      ),
+      answerAvailable,
+    );
+  }
+  if (run.runtime_status === "partial") {
+    return outcome(
+      "partial",
+      "warning",
+      tr("Verified facts only", "Nur bestätigte Fakten"),
+      tr(
+        "The available evidence was not enough for a reliable conclusion.",
+        "Die verfügbaren Nachweise reichten nicht für eine verlässliche Schlussfolgerung aus.",
+      ),
+      answerAvailable,
+    );
   }
   if (run.runtime_status === "blocked") {
     return outcome(
@@ -67,11 +106,11 @@ export function presentRunOutcome(run: RunOutcomeSnapshot | null): RunOutcomePre
       "deterministic_fallback",
       "warning",
       run.lifecycle_status === "failed"
-        ? tr("Analysis interrupted · verified result shown", "Analyse unterbrochen · überprüftes Ergebnis angezeigt")
-        : tr("Verified fallback result", "Überprüftes Ersatzergebnis"),
+        ? tr("Analysis interrupted — verified facts shown", "Analyse unterbrochen — belegte Fakten angezeigt")
+        : tr("Partial answer — verified facts only", "Teilantwort — nur belegte Fakten"),
       tr(
-        "The AI interpretation did not complete. Traceory is showing a matching verified Story fact.",
-        "Die KI-Interpretation wurde nicht abgeschlossen. Traceory zeigt einen passenden überprüften Story-Fakt.",
+        "Traceory could not verify the full AI answer. Only supported facts are shown.",
+        "Traceory konnte die vollständige KI-Antwort nicht belegen. Es werden nur belegte Fakten angezeigt.",
       ),
       answerAvailable,
     );

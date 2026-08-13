@@ -58,7 +58,12 @@ def outcome_findings(
         return []
     terminal_rows = ordered_events(dated).groupby("case_id", sort=False).tail(1).copy()
     terminal_rows["case_id"] = terminal_rows["case_id"].astype(str)
-    completion = set(context.completion_activities)
+    if context.source == "ai" and context.confidence != "high":
+        return []
+    # AI may suggest likely completion labels, but that does not make every
+    # other final activity unresolved. Only an explicit non-AI context may
+    # create an unresolved finding.
+    completion = set(context.completion_activities) if context.source != "ai" else set()
     negative = set(context.negative_outcome_activities)
     findings = []
     if negative:

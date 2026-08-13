@@ -3,7 +3,9 @@
 from hashlib import sha256
 import json
 from pathlib import Path
-from typing import Any, TypeVar
+from threading import Lock
+from typing import Any, Callable, TypeVar
+from uuid import uuid4
 
 from pydantic import BaseModel
 
@@ -11,6 +13,8 @@ from process_app.config import settings
 
 T = TypeVar("T", bound=BaseModel)
 CACHE_VERSION = 1
+_CACHE_LOCKS: dict[str, Lock] = {}
+_CACHE_LOCKS_GUARD = Lock()
 
 
 class AnalysisCache:
@@ -27,10 +31,36 @@ class AnalysisCache:
     def set(self, log: Any, operation: str, parameters: dict[str, Any], value: T) -> T:
         path = self._path(log, operation, parameters)
         path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = path.with_suffix(".tmp")
-        temporary.write_text(value.model_dump_json(indent=2), encoding="utf-8")
-        temporary.replace(path)
+        temporary = path.with_name(f".{path.name}.{uuid4().hex}.tmp")
+        try:
+            temporary.write_text(value.model_dump_json(indent=2), encoding="utf-8")
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
         return value
+
+    def lock(self, log: Any, operation: str, parameters: dict[str, Any]) -> Lock:
+        """Serialize cache-miss computation for one exact analysis key."""
+        key = str(self._path(log, operation, parameters))
+        with _CACHE_LOCKS_GUARD:
+            return _CACHE_LOCKS.setdefault(key, Lock())
+
+    def get_or_compute(
+        self,
+        log: Any,
+        operation: str,
+        parameters: dict[str, Any],
+        model: type[T],
+        compute: Callable[[], T],
+    ) -> T:
+        cached = self.get(log, operation, parameters, model)
+        if cached is not None:
+            return cached
+        with self.lock(log, operation, parameters):
+            cached = self.get(log, operation, parameters, model)
+            return cached if cached is not None else self.set(
+                log, operation, parameters, compute()
+            )
 
     def _path(self, log: Any, operation: str, parameters: dict[str, Any]) -> Path:
         identity = log.content_hash or log.log_id

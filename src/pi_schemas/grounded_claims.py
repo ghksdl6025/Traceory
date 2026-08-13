@@ -17,6 +17,7 @@ GroundingIssueCode = Literal[
     "unknown_evidence_id",
     "scope_not_supported",
     "unsupported_number",
+    "unsupported_relationship",
     "empty_catalog",
 ]
 GroundingResolutionMode = Literal["grounded", "degraded", "insufficient_evidence"]

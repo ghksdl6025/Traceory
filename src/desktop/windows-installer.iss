@@ -1,6 +1,6 @@
 #define AppName "Traceory"
 #ifndef AppVersion
-#define AppVersion "0.7.0"
+#define AppVersion "0.7.1"
 #endif
 #define AppExeName "Traceory.exe"
 

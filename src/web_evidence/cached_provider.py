@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 import json
 from pathlib import Path
+from typing import Callable
 
 from web_evidence.provider import WebEvidenceProvider
 from web_evidence.schemas import ExternalWebEvidenceResult, ExternalWebSearchRequest
@@ -15,6 +16,11 @@ class CachedWebEvidenceProvider:
         self.provider_name = provider.provider_name
         self.cache_dir = cache_dir
         self.ttl = timedelta(seconds=ttl_seconds)
+
+    def set_cancellation_check(self, callback: Callable[[], bool]) -> None:
+        setter = getattr(self.provider, "set_cancellation_check", None)
+        if setter is not None:
+            setter(callback)
 
     def search(self, request: ExternalWebSearchRequest) -> ExternalWebEvidenceResult:
         path = self.cache_dir / f"{self._key(request)}.json"
@@ -40,6 +46,7 @@ class CachedWebEvidenceProvider:
         payload = {
             "provider": self.provider_name,
             "model": getattr(self.provider, "model", None),
+            "quality_filter": 1,
             "request": request.model_dump(mode="json"),
         }
         return sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
