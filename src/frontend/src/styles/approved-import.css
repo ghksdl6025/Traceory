@@ -1,0 +1,342 @@
+/* Approved spreadsheet-first import journey. */
+.import-screen {
+  gap: 18px;
+  margin: 0;
+  max-width: 1120px;
+  width: 100%;
+}
+
+.import-screen .hero-copy {
+  max-width: 760px;
+  padding: 10px 2px 0;
+  text-align: left;
+}
+
+.import-screen .hero-copy .eyebrow {
+  color: var(--color-accent);
+  margin-bottom: 5px;
+}
+
+.import-screen .hero-copy h2 {
+  color: var(--color-text);
+  font-size: clamp(28px, 2.5vw, 38px);
+  letter-spacing: -.035em;
+  line-height: 1.18;
+  margin-bottom: 8px;
+}
+
+.import-screen .hero-copy > p:last-child {
+  color: var(--color-muted);
+  font-size: 17px;
+  line-height: 1.55;
+  margin: 0;
+}
+
+.import-step-dots {
+  background: var(--color-shell);
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  display: grid;
+  gap: 0;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  justify-content: stretch;
+  overflow: hidden;
+}
+
+.import-step-dots button {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  color: #526d80;
+  display: flex;
+  gap: 10px;
+  height: auto;
+  justify-content: flex-start;
+  min-height: 58px;
+  padding: 10px 16px;
+  position: relative;
+  text-align: left;
+  width: auto;
+}
+
+.import-step-dots button + button {
+  border-left: 1px solid var(--color-border);
+}
+
+.import-step-dots button span {
+  align-items: center;
+  background: var(--color-surface);
+  border: 1px solid var(--color-control-border);
+  border-radius: 999px;
+  display: inline-flex;
+  flex: 0 0 30px;
+  font-size: 14px;
+  height: 30px;
+  justify-content: center;
+}
+
+.import-step-dots button strong {
+  font-size: 15px;
+}
+
+.import-step-dots button.active {
+  background: var(--color-surface);
+  box-shadow: inset 0 -4px var(--color-accent);
+  color: var(--color-text);
+  transform: none;
+}
+
+.import-step-dots button.active span {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: #fff;
+}
+
+.import-step-track {
+  gap: 18px;
+}
+
+.import-step {
+  gap: 16px;
+  padding: 0 0 24px;
+}
+
+.import-start-step {
+  align-items: stretch;
+  grid-template-columns: minmax(0, 1.55fr) minmax(270px, .75fr);
+}
+
+.import-work-ticket,
+.import-step > .panel,
+.mapping-review > .panel {
+  border-color: var(--color-border);
+  border-radius: 10px;
+  box-shadow: var(--shadow-panel);
+}
+
+.import-work-ticket {
+  border-top: 5px solid var(--color-accent);
+  gap: 18px;
+  padding: 24px;
+  position: relative;
+}
+
+.import-work-ticket::before {
+  background: var(--color-ticket-tab);
+  border-radius: 0 0 6px 6px;
+  content: "";
+  height: 8px;
+  position: absolute;
+  right: 26px;
+  top: 0;
+  width: 48px;
+}
+
+.import-ticket-heading {
+  align-items: start;
+  display: flex;
+  gap: 18px;
+  justify-content: space-between;
+}
+
+.import-ticket-heading h3,
+.sample-start-ticket h3 {
+  color: var(--color-text);
+  font-size: 21px;
+  margin: 3px 0 0;
+}
+
+.import-ticket-heading > span {
+  background: var(--color-info-soft);
+  border: 1px solid var(--color-info-border);
+  border-radius: 999px;
+  color: var(--color-info-text);
+  font-size: 13px;
+  font-weight: 750;
+  padding: 6px 10px;
+}
+
+.import-work-ticket .drop-target {
+  background: var(--color-surface-soft);
+  border-color: var(--color-drop-border);
+  border-radius: 9px;
+  min-height: 205px;
+  padding: 24px;
+}
+
+.import-work-ticket .drop-target strong {
+  font-size: 17px;
+}
+
+.import-work-ticket > button {
+  justify-self: start;
+  min-height: 46px;
+  min-width: 170px;
+}
+
+.sample-start-ticket {
+  align-content: start;
+  background: var(--color-surface-selected);
+  border: 1px solid var(--color-border-accent);
+  border-radius: 10px;
+  display: grid;
+  gap: 12px;
+  padding: 24px;
+}
+
+.sample-start-ticket > p:not(.eyebrow) {
+  color: var(--color-muted);
+  line-height: 1.55;
+  margin: 0;
+}
+
+.sample-start-ticket .sample-log-button {
+  background: var(--color-surface);
+  display: inline-flex;
+  justify-self: start;
+  margin-top: 6px;
+  min-height: 44px;
+}
+
+.import-step > .panel,
+.mapping-review > .panel {
+  padding: 22px;
+}
+
+.mapping-review .mapping-submit {
+  justify-self: start;
+  min-height: 48px;
+  padding-inline: 22px;
+}
+
+.mapping-file-receipt {
+  align-items: center;
+  background: var(--color-surface-selected);
+  border: 1px solid var(--color-border-accent);
+  border-radius: 9px;
+  display: grid;
+  gap: 12px;
+  grid-template-columns: 36px minmax(0, 1fr) auto;
+  padding: 12px 14px;
+}
+
+.mapping-file-receipt > svg {
+  color: var(--color-accent);
+  height: 24px;
+  width: 24px;
+}
+
+.mapping-file-receipt > div {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.mapping-file-receipt strong,
+.mapping-file-receipt span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mapping-file-receipt span,
+.column-evidence-heading small {
+  color: var(--color-muted);
+  font-size: 13px;
+}
+
+.mapping-action-bar {
+  align-items: center;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 9px;
+  bottom: 8px;
+  box-shadow: var(--shadow-elevated);
+  display: flex;
+  gap: 16px;
+  justify-content: space-between;
+  padding: 12px 14px;
+  position: sticky;
+  z-index: 6;
+}
+
+.mapping-action-bar > span {
+  color: var(--color-muted);
+  font-size: 14px;
+}
+
+.mapping-action-bar .mapping-submit {
+  flex: 0 0 auto;
+}
+
+details.column-evidence-panel {
+  padding: 0;
+}
+
+.column-evidence-panel > summary {
+  cursor: pointer;
+  list-style: none;
+  min-height: 64px;
+  padding: 16px 18px;
+}
+
+.column-evidence-panel > summary::-webkit-details-marker {
+  display: none;
+}
+
+.column-evidence-panel > summary > div {
+  display: grid;
+  gap: 3px;
+}
+
+.column-evidence-panel > summary > span {
+  background: var(--color-accent-soft);
+  border-radius: 999px;
+  color: var(--color-accent);
+  font-size: 12px;
+  font-weight: 700;
+  padding: 4px 9px;
+  white-space: nowrap;
+}
+
+.column-evidence-panel[open] > summary {
+  background: var(--color-surface-selected);
+  border-bottom: 1px solid var(--color-border-soft);
+}
+
+.column-evidence-panel > .column-evidence-grid {
+  padding: 16px;
+}
+
+@media (max-width: 980px) {
+  .import-start-step {
+    grid-template-columns: 1fr;
+  }
+
+  .mapping-file-receipt {
+    grid-template-columns: 32px minmax(0, 1fr);
+  }
+
+  .mapping-file-receipt > button {
+    grid-column: 2;
+    justify-self: start;
+  }
+
+  .mapping-action-bar {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .mapping-action-bar .mapping-submit {
+    width: 100%;
+  }
+
+  .import-step-dots button {
+    padding-inline: 10px;
+  }
+
+  .import-step-dots button strong {
+    font-size: 14px;
+  }
+}

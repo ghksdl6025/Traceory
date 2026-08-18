@@ -8,9 +8,15 @@ const types = source("types/api.ts");
 const adapter = source("adapters/toolProposalAdapter.ts");
 const hook = source("features/tool-proposal/useToolProposalResource.ts");
 const panel = source("features/tool-proposal/ToolProposalPanel.tsx");
-const provider = source("workbench/WorkbenchProvider.tsx");
+const provider = [
+  source("workbench/WorkbenchProvider.tsx"),
+  source("workbench/useWorkbenchRuntime.ts"),
+].join("\n");
 const agent = source("workbench/WorkbenchAgent.tsx");
-const processStory = source("features/process-story/ProcessStoryView.tsx");
+const processStory = [
+  source("features/process-story/ProcessStoryView.tsx"),
+  source("features/process-story/ProcessStoryAsk.tsx"),
+].join("\n");
 const storyConversation = source("features/process-story/StoryConversation.tsx");
 
 assert(types.includes("export type ToolProposalStatus"));

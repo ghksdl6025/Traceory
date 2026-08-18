@@ -10,6 +10,7 @@ import type {
   MilestonePreviewResponse,
   ProcessMapMetric,
   ProcessMapResponse,
+  ProcessReplayResponse,
   SourceRowResponse,
 } from "../types/api";
 import { caseFilterParams } from "./cases";
@@ -75,8 +76,13 @@ export function inferProcessContext(logId: string, force = false): Promise<LogUp
   });
 }
 
-export function getLogProfile(logId: string): Promise<LogProfileResponse> {
-  return apiFetch<LogProfileResponse>(`/api/logs/${logId}/profile`);
+export function getLogProfile(
+  logId: string,
+  filterContext: CaseFilterContext = {},
+): Promise<LogProfileResponse> {
+  const params = caseFilterParams(filterContext);
+  const query = params.size ? `?${params.toString()}` : "";
+  return apiFetch<LogProfileResponse>(`/api/logs/${logId}/profile${query}`);
 }
 
 export function getLogPreview(logId: string): Promise<LogPreviewResponse> {
@@ -130,5 +136,17 @@ export function getProcessMap(
 ): Promise<ProcessMapResponse> {
   const params = caseFilterParams(filterContext);
   params.set("metric", metric);
+  params.set("max_nodes", "500");
+  params.set("max_edges", "1000");
   return apiFetch<ProcessMapResponse>(`/api/logs/${logId}/process-map?${params.toString()}`);
+}
+
+export function getProcessReplay(
+  logId: string,
+  filterContext: CaseFilterContext = {},
+  frameLimit = 180,
+): Promise<ProcessReplayResponse> {
+  const params = caseFilterParams(filterContext);
+  params.set("frame_limit", String(frameLimit));
+  return apiFetch<ProcessReplayResponse>(`/api/logs/${logId}/process-replay?${params.toString()}`);
 }

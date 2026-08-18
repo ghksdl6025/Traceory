@@ -57,6 +57,15 @@ function humanizeName(value: string): string {
   return value.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").replace(/\bid\b/gi, "").trim();
 }
 
+function workItemLabel(value: string): string {
+  const label = humanizeName(value);
+  return !label || /^(case|item|record)$/i.test(label) ? tr("Work item", "Arbeitsobjekt") : label;
+}
+
+function supportsWorkFile(file: File): boolean {
+  return /\.(csv|xlsx)$/i.test(file.name);
+}
+
 const SAMPLE_LOG = `case_id,activity,timestamp,resource
 1001,Receive order,2026-01-02 09:00:00,Ana
 1001,Pack order,2026-01-03 09:00:00,Ben
@@ -118,6 +127,7 @@ function SingleLogImportScreen() {
   const [columnLabels, setColumnLabels] = useState<string[]>([]);
   const [structureError, setStructureError] = useState("");
   const [sampleError, setSampleError] = useState("");
+  const [fileSelectionError, setFileSelectionError] = useState("");
   const [processName, setProcessName] = useState("");
   const [caseLabel, setCaseLabel] = useState("");
   const [savingStructure, setSavingStructure] = useState(false);
@@ -147,7 +157,7 @@ function SingleLogImportScreen() {
       resource_column: activeLog.column_mapping?.resource_column ?? activeLog.detected_resource_column ?? null,
     });
     setProcessName(activeLog.process_context?.process_name || humanizeName(activeLog.original_filename));
-    setCaseLabel(activeLog.process_context?.case_label || humanizeName(activeLog.column_mapping?.case_id_column ?? activeLog.detected_case_column ?? "") || tr("Work item", "Arbeitsobjekt"));
+    setCaseLabel(activeLog.process_context?.case_label || workItemLabel(activeLog.column_mapping?.case_id_column ?? activeLog.detected_case_column ?? ""));
     setHeaderMode(activeLog.header_detected ? "first_row_is_names" : "all_rows_are_data");
     setColumnLabels(activeLog.columns);
   }, [activeLog]);
@@ -247,13 +257,23 @@ function SingleLogImportScreen() {
   function acceptDroppedFile(event: DragEvent<HTMLLabelElement>) {
     event.preventDefault();
     const dropped = event.dataTransfer.files[0];
-    if (dropped) setFile(dropped);
+    if (dropped) chooseFile(dropped);
+  }
+
+  function chooseFile(nextFile: File | null) {
+    if (nextFile && !supportsWorkFile(nextFile)) {
+      setFile(null);
+      setFileSelectionError(tr("Choose a CSV or XLSX file.", "Wählen Sie eine CSV- oder XLSX-Datei."));
+      return;
+    }
+    setFile(nextFile);
+    setFileSelectionError("");
   }
 
   function setMappingColumn(key: keyof LogColumnMapping, value: string) {
     setMapping((current) => ({ ...current, [key]: value || null }));
     if (key === "case_id_column" && !activeLog?.process_context?.case_label) {
-      setCaseLabel(humanizeName(value) || tr("Work item", "Arbeitsobjekt"));
+      setCaseLabel(workItemLabel(value));
     }
   }
 
@@ -337,14 +357,15 @@ function SingleLogImportScreen() {
               <input
                 accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                 disabled={uploading}
-                onChange={(event) => setFile(event.target.files?.[0] ?? null)}
+                onChange={(event) => chooseFile(event.target.files?.[0] ?? null)}
                 type="file"
               />
             </label>
             <button disabled={!file || uploading} onClick={submitUpload} type="button">
               {uploading ? tr("Checking file...", "Datei wird geprüft...") : tr("Use this file", "Diese Datei verwenden")}
             </button>
-            {uploadError && <ErrorMessage message={uploadError} />}
+            {fileSelectionError && <ErrorMessage message={fileSelectionError} title={tr("This file type is not supported", "Dieser Dateityp wird nicht unterstützt")} />}
+            {uploadError && <ErrorMessage message={uploadError} title={tr("Could not check this file", "Diese Datei konnte nicht geprüft werden")} />}
           </section>
           <aside className="sample-start-ticket">
             <p className="eyebrow">{tr("No file ready?", "Noch keine Datei bereit?")}</p>
@@ -416,6 +437,14 @@ function SingleLogImportScreen() {
           {mappingError && <ErrorMessage message={mappingError} />}
           {activeLog ? (
             <>
+              <section className="mapping-file-receipt" aria-label={tr("File check summary", "Zusammenfassung der Dateiprüfung")}>
+                <FileSpreadsheet aria-hidden="true" />
+                <div>
+                  <strong>{activeLog.original_filename}</strong>
+                  <span>{formatInteger(activeLog.row_count ?? 0)} {tr("rows", "Zeilen")} · {activeLog.columns.length} {tr("columns", "Spalten")} · {profile ? inputTypeLabel(profile.input_diagnosis.input_type) : tr("File checked", "Datei geprüft")}</span>
+                </div>
+                <button className="ghost" onClick={() => scrollImportStep(2)} type="button">{tr("Review file check", "Dateiprüfung ansehen")}</button>
+              </section>
               {isMilestoneTable ? (
                 <>
                   <section className="panel mapping-panel">
@@ -549,14 +578,22 @@ function SingleLogImportScreen() {
                         </div>
                       </div>
                     </section>
-                    <section className="panel column-evidence-panel">
-                      <div className="column-evidence-heading">
+                    <div className="mapping-action-bar">
+                      <span>{canConfirmMapping
+                        ? tr("Required columns are ready.", "Die erforderlichen Spalten sind bereit.")
+                        : tr("Choose the item, activity, and time columns.", "Wählen Sie Vorgang, Aktivität und Zeit aus.")}</span>
+                      <button className="mapping-submit" disabled={!canConfirmMapping || !processName.trim() || !caseLabel.trim() || savingMapping} onClick={() => void confirmWorkDefinition()} type="button">
+                        {savingMapping ? tr("Opening process story…", "Prozess-Story wird geöffnet…") : tr("Confirm and open process story", "Bestätigen und Prozess-Story öffnen")}
+                      </button>
+                    </div>
+                    <details className="panel column-evidence-panel">
+                      <summary className="column-evidence-heading">
                         <div>
-                          <h3>{tr("Check the detected columns", "Erkannte Spalten prüfen")}</h3>
-                          <p className="muted">{tr("Review the suggested use and sample values before continuing.", "Prüfen Sie Vorschlag und Beispielwerte, bevor Sie fortfahren.")}</p>
+                          <strong>{tr("Check the detected columns", "Erkannte Spalten prüfen")}</strong>
+                          <small>{tr("Open only when you need sample values.", "Nur bei Bedarf Beispieldaten öffnen.")}</small>
                         </div>
                         <span>{activeLog.columns.length} {tr("columns", "Spalten")}</span>
-                      </div>
+                      </summary>
                       <div className="column-evidence-grid">
                         {activeLog.columns.map((column) => {
                           const field = profile?.source_profile.fields.find((item) => item.name === column);
@@ -576,10 +613,7 @@ function SingleLogImportScreen() {
                           );
                         })}
                       </div>
-                    </section>
-                    <button className="mapping-submit" disabled={!canConfirmMapping || !processName.trim() || !caseLabel.trim() || savingMapping} onClick={() => void confirmWorkDefinition()} type="button">
-                      {savingMapping ? tr("Opening process story...", "Prozess-Story wird geöffnet...") : tr("Confirm work definition and open process story", "Arbeitsdefinition bestätigen und Prozess-Story öffnen")}
-                    </button>
+                    </details>
                   </section>
                   {profile && (
                     <section className="panel">

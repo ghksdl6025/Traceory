@@ -3,9 +3,15 @@ import { readFileSync } from "node:fs";
 
 const source = (path) => readFileSync(new URL(`../src/${path}`, import.meta.url), "utf8");
 const runUrl = source("navigation/runUrl.ts");
-const provider = source("workbench/WorkbenchProvider.tsx");
+const provider = [
+  source("workbench/WorkbenchProvider.tsx"),
+  source("workbench/useWorkbenchRuntime.ts"),
+].join("\n");
 const agent = source("workbench/WorkbenchAgent.tsx");
-const story = source("features/process-story/ProcessStoryView.tsx");
+const story = [
+  source("features/process-story/ProcessStoryView.tsx"),
+  source("features/process-story/ProcessStoryAsk.tsx"),
+].join("\n");
 const polling = source("hooks/useRunPolling.ts");
 const runAdapter = source("adapters/runAdapter.ts");
 
@@ -33,7 +39,7 @@ assert(provider.includes("setActiveRun(run)"));
 assert(provider.includes("void loadArtifacts(activeRun.run_id)"));
 assert(provider.includes("activeRun?.approval_id ?? null"));
 assert(provider.includes("activeRun?.tool_proposal_id ?? null"));
-assert(provider.includes("error instanceof ApiError && error.status === 404"));
+assert(provider.includes("loadError instanceof ApiError && loadError.status === 404"));
 assert(provider.includes("replaceCurrentRunUrl({ runId: null })"));
 assert(!provider.includes('experience: "workbench"'));
 assert(provider.includes('screen: "agent"'));

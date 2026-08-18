@@ -10,6 +10,7 @@ class CaseFilterContext(BaseModel):
     start_time: str | None = None
     end_time: str | None = None
     variant: str | None = None
+    variants: list[str] = Field(default_factory=list)
     min_duration_seconds: float | None = Field(default=None, ge=0)
     max_duration_seconds: float | None = Field(default=None, ge=0)
     activity: str | None = None

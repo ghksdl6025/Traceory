@@ -69,6 +69,10 @@ class LogService:
                 if payload.get("original_filename") == filename
                 and payload.get("content_hash") == content_hash
                 and Path(payload.get("stored_path", "")).is_file()
+                and (
+                    not str(payload.get("stored_path", "")).endswith("_analysis.csv.gz")
+                    or int(payload.get("analysis_copy_version") or 0) >= 2
+                )
             ),
             None,
         )
@@ -315,7 +319,12 @@ class LogService:
         final_path = settings.uploads_dir / f"{log_id}_{stem}_analysis.csv.gz"
         temporary = final_path.with_suffix(".tmp.gz")
         analysis.to_csv(temporary, index=False, compression="gzip")
-        verified = pd.read_csv(temporary, compression="gzip")
+        verified = pd.read_csv(
+            temporary,
+            compression="gzip",
+            keep_default_na=False,
+            na_values=[""],
+        )
         if len(verified) != len(analysis) or list(verified.columns) != list(analysis.columns):
             temporary.unlink(missing_ok=True)
             raise LogUploadError("analysis_copy_failed", "The normalized analysis log could not be verified.")
@@ -353,6 +362,7 @@ class LogService:
             "detected_resource_column": "resource" if mapping.resource_column else None,
             "column_mapping": canonical_mapping.model_dump(mode="json"),
             "attribute_provenance": [*payload.get("attribute_provenance", []), *provenance],
+            "analysis_copy_version": 2,
         })
         previous_context = updated.get("process_context") or {}
         if previous_context.get("source") not in {"user", "ai"}:
@@ -506,7 +516,7 @@ def detect_case_column(columns: list[str]) -> str | None:
 def detect_resource_column(columns: list[str]) -> str | None:
     return _first_matching_column(
         columns,
-        ["resource", "org:resource", "user", "assignee", "owner", "employee", "staff", "barista", "server"],
+        ["resource", "org:resource", "org:group", "org:role", "user", "assignee", "owner", "employee", "staff", "barista", "server"],
     )
 
 

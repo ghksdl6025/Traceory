@@ -174,6 +174,7 @@ export type CaseFilterContext = {
   start_time?: string | null;
   end_time?: string | null;
   variant?: string | null;
+  variants?: string[];
   min_duration_seconds?: number | null;
   max_duration_seconds?: number | null;
   activity?: string | null;
@@ -327,6 +328,46 @@ export type ProcessMapResponse = {
     start_activity_count: number;
     end_activity_count: number;
   };
+  warnings: string[];
+};
+
+export type ProcessReplayNodeState = {
+  activity: string;
+  event_count: number;
+};
+
+export type ProcessReplayEdgeState = {
+  source: string;
+  target: string;
+  moving_count: number;
+  waiting_count: number;
+};
+
+export type ProcessReplayFrame = {
+  timestamp: string;
+  started_case_count: number;
+  active_case_count: number;
+  completed_case_count: number;
+  completed_case_total: number;
+  event_count: number;
+  moving_count: number;
+  waiting_count: number;
+  nodes: ProcessReplayNodeState[];
+  edges: ProcessReplayEdgeState[];
+};
+
+export type ProcessReplayResponse = {
+  log_id: string;
+  filter_context: CaseFilterContext;
+  scope_case_count: number;
+  replayable_case_count: number;
+  event_count: number;
+  timestamped_event_count: number;
+  unplaced_event_count: number;
+  start_timestamp: string | null;
+  end_timestamp: string | null;
+  bucket_seconds: number | null;
+  frames: ProcessReplayFrame[];
   warnings: string[];
 };
 

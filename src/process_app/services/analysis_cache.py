@@ -12,7 +12,7 @@ from pydantic import BaseModel
 from process_app.config import settings
 
 T = TypeVar("T", bound=BaseModel)
-CACHE_VERSION = 1
+CACHE_VERSION = 2
 _CACHE_LOCKS: dict[str, Lock] = {}
 _CACHE_LOCKS_GUARD = Lock()
 

@@ -1,20 +1,44 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 const source = (path) => readFileSync(resolve("src", path), "utf8");
-const view = source("features/process-story/ProcessStoryView.tsx");
+const view = [
+  "features/process-story/ProcessStoryView.tsx",
+  "features/process-story/ProcessStoryAsk.tsx",
+  "features/process-story/useProcessStorySelection.ts",
+  "features/process-story/useProcessStoryMap.ts",
+  "features/process-story/useFindingReviews.ts",
+].map(source).join("\n");
 const shell = source("features/process-story/ProcessStoryShell.tsx");
 const app = source("App.tsx");
 const workbench = source("workbench/WorkbenchApp.tsx");
 const workbenchAgent = source("workbench/WorkbenchAgent.tsx");
-const workbenchProvider = source("workbench/WorkbenchProvider.tsx");
-const workbenchAnalysis = source("workbench/WorkbenchAnalysis.tsx");
+const workbenchProvider = [
+  "workbench/WorkbenchProvider.tsx",
+  "workbench/useWorkbenchRuntime.ts",
+].map(source).join("\n");
+const workbenchAnalysis = [
+  "workbench/WorkbenchAnalysis.tsx",
+  "workbench/WorkbenchCases.tsx",
+  "workbench/CaseFilters.tsx",
+  "workbench/AdvancedProcessMap.tsx",
+  "workbench/AdvancedMapToolbar.tsx",
+  "workbench/AdvancedMapOverlays.tsx",
+  "workbench/AdvancedMapReel.tsx",
+  "workbench/AdvancedMapReelBody.tsx",
+  "workbench/useAdvancedMapFilters.ts",
+  "workbench/useAdvancedMapSelection.ts",
+  "workbench/useProcessMapReplay.ts",
+  "workbench/useRouteReelLayout.ts",
+].map(source).join("\n");
 const workbenchUi = source("workbench/WorkbenchUi.tsx");
 const processMapGraph = source("features/process-map/ProcessMapGraph.tsx");
+const processReplayControls = source("features/process-replay/ProcessReplayControls.tsx");
 const workbenchSettings = source("workbench/WorkbenchSettings.tsx");
 const journeyApi = source("api/journeys.ts");
 const runtimeApi = source("api/runtime.ts");
+const logsApi = source("api/logs.ts");
 const apiClient = source("api/client.ts");
 const runAdapter = source("adapters/runAdapter.ts");
 const storyAdapter = source("features/process-story/adapter.ts");
@@ -30,7 +54,13 @@ const recentAnalysis = source("navigation/recentAnalysis.ts");
 const appNavigation = source("navigation/appNavigation.ts");
 const guidedTour = source("workbench/GuidedTour.tsx");
 const workbenchImport = source("workbench/WorkbenchImport.tsx");
-const styles = source("styles.css");
+const styles = [
+  source("styles.css"),
+  ...readdirSync(resolve("src", "styles"))
+    .filter((fileName) => fileName.endsWith(".css"))
+    .sort()
+    .map((fileName) => source(`styles/${fileName}`)),
+].join("\n");
 const desktop = source("../../process_app/desktop.py");
 const installer = source("../../desktop/windows-installer.iss");
 
@@ -136,7 +166,9 @@ assert(shell.includes("<GuidedTour"));
 assert(workbench.includes("<GuidedTour"));
 assert(guidedTour.includes('const TOUR_KEY_PREFIX = "traceory:guided-tour:v3:"'));
 assert(guidedTour.includes('event.key === "Escape"'));
-assert(guidedTour.includes('className="guided-tour-backdrop"'));
+assert(guidedTour.includes('guided-tour-backdrop${targetRect ? " is-contextual" : ""}'));
+assert(guidedTour.includes("guided-tour-highlight"));
+assert(workbench.includes('selector: \'[data-tour="advanced-scope"]\''));
 assert(guidedTour.includes('const closeRef = useRef<HTMLButtonElement>(null)'));
 assert(guidedTour.includes('ref={closeRef}'));
 assert(!guidedTour.includes("TutorialScene"));
@@ -209,14 +241,14 @@ assert(view.includes('className="process-story-scope-strip"'));
 assert(view.includes('className="process-story-lead-ticket"'));
 assert(view.includes('className="process-story-lead-grid"'));
 assert(view.includes('className="process-story-explanation"'));
-assert(view.includes('const [showProcessMap, setShowProcessMap] = useState(false)'));
+assert(view.includes('const [visible, setVisible] = useState(false)'));
 assert(view.includes('aria-expanded={showProcessMap}'));
 assert(view.includes('showProcessMap && !selectedFindingId && <section className={`process-story-flow'));
 assert(view.includes('{!selectedFinding && priorityFinding && ('));
 assert(view.includes('{!selectedFinding && <details className="process-story-explanation"'));
 assert(view.includes('{!selectedFinding && <section className="process-story-map-disclosure"'));
 assert(view.includes('tr("Back to issues", "Zurück zu den Problemen")'));
-assert(view.includes('<button className="ghost" onClick={showFullProcess} type="button">{tr("Back to issues"'));
+assert(view.includes('<button className="ghost" onClick={storySelection.showFullProcess} type="button">{tr("Back to issues"'));
 assert(view.includes('document.getElementById("selected-finding")?.scrollIntoView'));
 assert(storyInterpretation.includes("{story.inference && ("));
 assert(storyInterpretation.includes("Traceory's guess"));
@@ -236,13 +268,14 @@ assert(view.includes('sourceRow.filename}, {tr("row", "Zeile")} {sourceRow.sourc
 assert(storyInterpretation.includes("Looks right"));
 assert(storyInterpretation.includes("Not right"));
 assert(storyInterpretation.includes('onSaveFeedback("corrected"'));
-assert(view.includes('if (verdict === "corrected" || verdict === "rejected") onRetry?.();'));
+assert(view.includes('if (verdict === "corrected" || verdict === "rejected") onStoryRefresh?.();'));
 assert(view.includes("getJourneyByGeneratedLog(story.generatedLogId)"));
 assert(view.includes("createJourney([story.generatedLogId])"));
 assert(storyInterpretation.includes("Saved feedback applied."));
 assert(view.includes("Current data no longer supports an interpretation you marked as likely right in the same way."));
 assert(storyAdapter.includes("solutionOptions: story.inference.solution_options.map"));
-assert(view.indexOf("<StoryInterpretation") < view.indexOf('className="process-story-header"'));
+assert(view.indexOf('className="process-story-findings"') < view.indexOf("<StoryInterpretation"));
+assert(view.indexOf("<StoryInterpretation") < view.indexOf('className="process-story-map-disclosure"'));
 assert(storyAdapter.includes("inference: story.inference ?"));
 assert(storyAdapter.includes("businessContext: story.business_context ?"));
 assert(storyAdapter.includes("segmentConcentration: finding.segment_concentration ?"));
@@ -252,6 +285,7 @@ assert(view.includes('className="process-story-findings"'));
 assert(view.includes('{!selectedFinding && !story.inference && <section className="process-story-findings"'));
 assert(storyInterpretation.includes("priorityFinding.affectedCaseCount.toLocaleString(localeTag())"));
 assert(view.includes('className="process-story-map"'));
+assert(view.includes('adaptProcessMap(processMap, processMapMetric, 5, variants, focusedStageLabels, "horizontal", "complete")'));
 assert(view.indexOf('className="process-story-findings"') < view.indexOf('className={`process-story-flow'));
 assert(!view.includes("Routes shown"));
 assert(view.includes("Selected issue highlighted."));
@@ -315,7 +349,8 @@ assert(/\.process-story-calculation summary\s*\{[\s\S]*?min-height:\s*44px;/.tes
 assert(view.includes('<details className="process-story-limitations">'));
 assert(view.includes("Check these results"));
 assert(view.includes("Unusual waits or repeated steps."));
-assert(view.includes("Nothing unusual found. The map is still available."));
+assert(view.includes("No unusual pattern met the current checks."));
+assert(view.includes("Longest median wait:"));
 assert(view.includes('event.timestamp ?? ""}-${index}'));
 assert(shell.includes("const [location, setLocation] = useState<StoryLocation>(readStoryLocation)"));
 assert(shell.includes('window.addEventListener("popstate", syncLocation)'));
@@ -333,7 +368,8 @@ assert(shell.includes("issue.source_row_numbers.join"));
 assert(shell.includes("pendingBuild(journeyId)"));
 assert(shell.includes("buildJourney(journeyId!, build)"));
 assert(shell.includes("Connecting the confirmed files and preparing the process story."));
-assert(shell.includes("View first problem"));
+assert(shell.includes("Review first issue"));
+assert(shell.includes("Open process overview"));
 assert(shell.includes("const [initialLog, setInitialLog]"));
 assert(shell.includes("You can keep reading while this finishes."));
 assert(!shell.includes("View first problem and evidence"));
@@ -395,7 +431,116 @@ assert(styles.includes(".story-context-bar"));
 assert(styles.includes(".finding-cohort-layout"));
 assert(styles.includes(".process-story-context-actions"));
 assert(workbench.includes("algorithmVersion: response.provenance.finding_algorithm_version"));
-const analysis = source("workbench/WorkbenchAnalysis.tsx");
+const analysis = workbenchAnalysis;
+assert(analysis.includes('className={`map-layout route-reel-shell is-reel-${reelView}${previewedItem ? " is-item-previewing" : ""}${reelPreferences.collapsed ? " is-reel-collapsed" : ""}`}'));
+assert(analysis.includes('focusedStageLabels, "horizontal"'));
+assert(analysis.includes('className="route-reel-table"'));
+assert(analysis.includes("new ResizeObserver(() => fitMap(0))"));
+assert(!analysis.includes("savedViewport"));
+assert(!analysis.includes("onMoveEnd={(_event, viewport)"));
+assert(analysis.includes("fitViewOptions={fitViewOptions}"));
+assert(analysis.includes("const OVERVIEW_MAP_MIN_ZOOM = 0.02"));
+assert(analysis.includes("minZoom={OVERVIEW_MAP_MIN_ZOOM}"));
+assert(analysis.includes("const mapCanKeepReadableScale = uiMap.nodes.length <= 10 && uiMap.flowEdges.length <= 16"));
+assert(analysis.includes("minZoom: cameraFocusActive || mapCanKeepReadableScale ? READABLE_MAP_MIN_ZOOM : OVERVIEW_MAP_MIN_ZOOM"));
+assert(analysis.includes("const mapFitNodeIds = cameraFocusedNodeIds"));
+assert(analysis.includes("<Controls fitViewOptions={fitViewOptions}"));
+assert(!analysis.includes("replayFocusNodes"));
+assert(analysis.includes('aria-keyshortcuts="+ - 0"'));
+assert(analysis.includes('role="tablist"'));
+assert(analysis.includes('role="tabpanel"'));
+assert(analysis.includes("handleReelTabKey"));
+assert(analysis.includes("visibleRoutes: topVariantPaths"));
+assert(analysis.includes("metric: processMapMetric"));
+assert(analysis.includes("heightCustomized: preferences.heightCustomized"));
+assert(analysis.includes('aria-keyshortcuts="/"'));
+assert(analysis.includes('role="combobox"'));
+assert(analysis.includes("handleActivitySearchKey"));
+assert(analysis.includes('aria-keyshortcuts="Control+Z"'));
+assert(analysis.includes("undoRef.current.push(context)"));
+assert(analysis.includes("writeCaseFilterToUrl(params, next)"));
+assert(analysis.includes('window.addEventListener("popstate", restoreHistory)'));
+assert(analysis.includes('params.set("map_activity", activity)'));
+assert(analysis.includes('nextParams.set("reel", resolvedView)'));
+assert(styles.includes(".route-reel-activity-search"));
+assert(styles.includes(".route-reel-undo-status"));
+assert(workbench.includes('screen === "map" && !legacyNavigation ? " is-map-workspace" : ""'));
+assert(workbenchUi.includes('<Ellipsis aria-hidden="true" size={19} />'));
+assert(styles.includes(".workbench-shell.is-map-workspace"));
+assert(styles.includes(".is-map-workspace > .nav-rail:focus-within"));
+assert(styles.includes("@media (forced-colors: active)"));
+assert(styles.includes("stroke: CanvasText !important"));
+assert(analysis.includes('aria-controls="route-reel-filters"'));
+assert(analysis.includes('aria-keyshortcuts="F"'));
+assert(analysis.includes('className="route-reel-filter-drawer"'));
+assert(analysis.includes('mode="drawer"'));
+assert(analysis.includes("closeButtonRef.current?.focus()"));
+assert(analysis.includes("trigger?.isConnected && trigger.focus()"));
+assert(analysis.includes('event.key === "Escape" && mapFilters.open'));
+assert(analysis.includes("countCaseFilters(caseFilterContext)"));
+assert(analysis.includes("const [selectedRouteId, setSelectedRouteId]"));
+assert(analysis.includes('type ReelView = "routes" | "replay" | "statistics" | "items"'));
+assert(analysis.includes("readReelPreferences(activeLog?.log_id ?? null)"));
+assert(analysis.includes("window.localStorage.setItem(preferenceKey(logId)"));
+assert(analysis.includes('style={{ "--route-reel-height": `${reelHeight}px` } as CSSProperties}'));
+assert(analysis.includes('role="separator"'));
+assert(analysis.includes("requestFullscreen"));
+assert(analysis.includes('openReel("statistics", true)'));
+assert(analysis.includes('className="route-reel-statistics"'));
+assert(analysis.includes("const [selectedItemId, setSelectedItemId]"));
+assert(analysis.includes("const previewedItemId = hoveredItemId ?? focusedItemId ?? selectedItemId"));
+assert(analysis.includes('previewedItem?.variant.split(" -> ").filter(Boolean)'));
+assert(analysis.includes('onPointerEnter={() => onPreviewItem(item.case_id)}'));
+assert(analysis.includes("onPreviewItem: setHoveredItemId"));
+assert(analysis.includes('onFocus={() => onFocusItem(item.case_id)}'));
+assert(analysis.includes('aria-controls="route-reel-map"'));
+assert(analysis.includes('aria-describedby={`route-reel-item-path-${index}`}'));
+assert(analysis.includes('`Full route: ${item.variant.replaceAll(" -> ", " → ")}`'));
+assert(analysis.includes("const nextItemId = selectedItemId === itemId ? null : itemId"));
+assert(analysis.includes('params.set("map_item", nextItemId)'));
+assert(analysis.includes('setSelectedItemId(params.get("map_item"))'));
+assert(analysis.includes("selectedItemButtonRef.current?.isConnected && selectedItemButtonRef.current.focus()"));
+assert(analysis.includes('className="route-reel-table route-reel-item-table"'));
+assert(analysis.includes("selectedRouteButtonRef.current?.isConnected && selectedRouteButtonRef.current.focus()"));
+assert(analysis.includes("selectedRoute?.activities"));
+assert(analysis.includes('aria-controls="route-reel-map"'));
+assert(analysis.includes("aria-pressed={selected}"));
+assert(analysis.includes("Evidence only; scope unchanged"));
+assert(analysis.includes('event.key === "Escape" && selectedRouteId'));
+assert(analysis.includes('className="route-reel-current-scope"'));
+assert(analysis.indexOf('className="route-reel-current-scope"') < analysis.indexOf('className="route-reel-quick-filters"'));
+assert(analysis.includes("setApplyError(error instanceof Error ? error.message"));
+assert(workbenchUi.includes("aria-pressed={option.key === selected}"));
+assert(workbenchUi.includes("aria-describedby={tooltip?.filter.key === option.key ? tooltipId : undefined}"));
+assert(workbenchUi.includes("id={tooltipId}"));
+assert(!workbenchUi.includes('className="case-filter-help" aria-label='));
+assert(logsApi.includes("caseFilterParams(filterContext)"));
+assert(workbenchProvider.includes("getLogProfile(activeLog.log_id, filterContext)"));
+assert(workbenchProvider.includes("Your previous scope is still shown"));
+assert(mapAdapter.includes('rankdir: horizontal ? "LR" : "TB"'));
+assert(mapAdapter.includes("const focusEdgeKeys = new Set(pairs(focusedLabels)"));
+assert(mapAdapter.includes("startIds.add(focusedStart)"));
+assert(mapAdapter.includes("endIds.add(focusedEnd)"));
+assert(mapAdapter.includes("focusEdgeKeys.has(edgeKey(edge.source, edge.target))"));
+assert(mapAdapter.includes("terminalEdges(nodes, layout.edgeRoutes, layout.edgePorts, orientation, markerSize, focusedStart, focusedEnd)"));
+assert(mapAdapter.includes('sourceHandle: edgePorts?.sourceHandle'));
+assert(mapAdapter.includes('targetHandle: edgePorts?.targetHandle'));
+assert(mapAdapter.includes('closestHandle("source"'));
+assert(mapAdapter.includes('closestHandle("target"'));
+assert(mapAdapter.includes('label: orientation === "horizontal" ? undefined : "start"'));
+assert(mapAdapter.includes('label: orientation === "horizontal" ? undefined : "end"'));
+assert(processMapGraph.includes('data.orientation === "horizontal"'));
+assert(processMapGraph.includes('data.isHighlighted ? " is-highlighted"'));
+assert(processMapGraph.includes('process-edge-label${hasVisibleLabel ? "" : " has-no-label"}'));
+assert(styles.includes(".route-reel-shell"));
+assert(styles.includes(".route-reel-shell:fullscreen"));
+assert(styles.includes(".route-reel-resize-handle"));
+assert(styles.includes(".route-reel-shell.is-reel-collapsed"));
+assert(styles.includes(".route-reel-statistics"));
+assert(styles.includes(".route-reel-filter-drawer"));
+assert(styles.includes(".route-reel-table tr.is-selected"));
+assert(styles.includes(".route-reel-item-table tr.is-previewed"));
+assert(styles.includes("overscroll-behavior: contain"));
 assert(analysis.includes('className="panel finding-analysis"'));
 assert(analysis.includes('"Segment comparison unavailable"'));
 assert(analysis.includes("typicalTopRoute.join"));
@@ -441,7 +586,45 @@ assert(workbenchUi.includes("export function MoreNavigation"));
 assert(processMapGraph.includes('tr("Events", "Ereignisse")'));
 assert(mapAdapter.includes("routePoints: layout.edgeRoutes.get"));
 assert(mapAdapter.includes("graph.edge(edge)?.points"));
+assert(mapAdapter.includes('nodesep: horizontal ? 72 : 64'));
+assert(mapAdapter.includes('ranksep: 64'));
+assert(mapAdapter.includes('sourceHandle: "source-right", targetHandle: "target-top"'));
+assert(mapAdapter.includes('const closest = sides.reduce'));
 assert(processMapGraph.includes("routedEdgePath"));
+assert(processMapGraph.includes("const labelSegmentIndex = segmentLengths.reduce"));
+assert(workbenchAnalysis.includes('top: "48px" as const'));
+assert(workbenchAnalysis.includes('openReel("replay", true, true)'));
+assert(workbenchAnalysis.includes("getProcessReplay(logId, filterContextRef.current)"));
+assert(workbenchAnalysis.includes("decorateProcessMapReplay(baseUiMap, replayFrame, replayPlaying, REPLAY_FRAME_DURATION_MS / replaySpeed / 1000)"));
+assert(workbenchAnalysis.includes("window.requestAnimationFrame(tick)"));
+assert(processReplayControls.includes("export const REPLAY_FRAME_DURATION_MS = 300"));
+assert(processReplayControls.includes("visualFrameIndex / (frames.length - 1)"));
+assert(processReplayControls.includes('aria-label={tr("Replay timeline"'));
+assert(processReplayControls.includes('aria-live="polite"'));
+assert(processReplayControls.includes("replay.replayable_case_count"));
+assert(mapAdapter.includes("export function decorateProcessMapReplay"));
+assert(mapAdapter.includes("replayWaitingCount"));
+assert(mapAdapter.includes("frameDurationSeconds * 2.4"));
+assert(mapAdapter.includes('label: ""'));
+assert(!mapAdapter.includes("const notable"));
+assert(processMapGraph.includes("process-edge-replay-flow"));
+assert(processMapGraph.includes("const REPLAY_TOKEN_SLOTS = 6"));
+assert(processMapGraph.includes('process-edge-flow-token${visible ? " is-visible" : ""}'));
+assert(processMapGraph.includes('className="process-node-value is-replay-value"'));
+assert(processMapGraph.includes('tr("Moved this window"'));
+assert(processMapGraph.includes('tr("Waiting now"'));
+assert(!processMapGraph.includes("process-node-replay-count"));
+assert(processMapGraph.includes("export function ProcessMapViewportBridge"));
+assert(processMapGraph.includes('setProperty("--process-map-inverse-zoom"'));
+assert(workbenchAnalysis.includes("minZoom={OVERVIEW_MAP_MIN_ZOOM}"));
+assert(view.includes("<ProcessMapViewportBridge />"));
+assert(styles.includes("scale(var(--process-map-inverse-zoom, 1))"));
+assert(/\.route-reel-shell \.process-node\.is-horizontal,[\s\S]*?font-size: 20px;/.test(styles));
+assert(/\.route-reel-shell \.process-edge-label\s*\{[\s\S]*?font-size: 20px;/.test(styles));
+assert(styles.includes(".process-replay-controls"));
+assert(styles.includes(".process-edge-replay-wait"));
+assert(styles.includes("@keyframes process-edge-replay-flow"));
+assert(styles.includes(".process-edge.is-replay-playing .process-edge-flow-token.is-visible"));
 assert(workbenchUi.includes('event.key !== "Escape"'));
 assert(workbenchUi.includes("event.stopPropagation()"));
 assert(workbenchUi.includes('document.addEventListener("pointerdown", closeOutside)'));

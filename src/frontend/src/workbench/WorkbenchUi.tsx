@@ -1,10 +1,11 @@
 import {
   ArrowUp,
   ChevronDown,
+  Ellipsis,
   Globe2,
   LoaderCircle,
 } from "lucide-react";
-import { useEffect, useRef, useState, type FocusEvent, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type FocusEvent, type MouseEvent, type ReactNode } from "react";
 import { formatSeconds } from "../adapters/profileAdapter";
 import { compareVariants } from "../api/variants";
 import { localeTag, tr, type AppLocale } from "../locale";
@@ -97,7 +98,7 @@ export function MoreNavigation({
       }}
       ref={detailsRef}
     >
-      <summary className={active ? "nav-item active" : "nav-item"}>{legacy ? tr("More", "Mehr") : tr("More tools", "Weitere Werkzeuge")}</summary>
+      <summary aria-label={legacy ? tr("More", "Mehr") : tr("More tools", "Weitere Werkzeuge")} className={active ? "nav-item active" : "nav-item"}><Ellipsis aria-hidden="true" size={19} /><span>{legacy ? tr("More", "Mehr") : tr("More tools", "Weitere Werkzeuge")}</span></summary>
       <div className="nav-more-menu" onClick={() => detailsRef.current?.removeAttribute("open")}>
         {children}
         <button className="nav-more-rollback" onClick={() => onLegacyChange(!legacy)} type="button">
@@ -122,6 +123,8 @@ export function CaseFilterGroups({
   onSelect: (key: string) => Promise<void>;
 }) {
   const [tooltip, setTooltip] = useState<{ filter: CaseFilterOption; x: number; y: number } | null>(null);
+  const [selectionError, setSelectionError] = useState("");
+  const tooltipId = useId();
   const groups = filters.reduce<Record<string, CaseFilterOption[]>>((result, filter) => {
     (result[filter.group] ??= []).push(filter);
     return result;
@@ -136,6 +139,15 @@ export function CaseFilterGroups({
     });
   }
 
+  async function selectFilter(key: string) {
+    setSelectionError("");
+    try {
+      await onSelect(key);
+    } catch (error) {
+      setSelectionError(error instanceof Error ? error.message : tr("Could not apply this filter.", "Dieser Filter konnte nicht angewendet werden."));
+    }
+  }
+
   return (
     <div className="case-filter-groups" onMouseLeave={() => setTooltip(null)}>
       {Object.entries(groups).map(([group, options]) => (
@@ -144,17 +156,26 @@ export function CaseFilterGroups({
           <div className="case-filter-chips">
             {options.map((option) => (
               <button
+                aria-describedby={tooltip?.filter.key === option.key ? tooltipId : undefined}
+                aria-pressed={option.key === selected}
                 className={option.key === selected ? "active" : "ghost"}
                 disabled={option.case_count === 0}
                 key={option.key}
-                onClick={() => void onSelect(option.key)}
+                onClick={() => void selectFilter(option.key)}
                 onMouseEnter={(event) => showTooltip(event, option)}
                 onFocus={(event) => showTooltip(event, option)}
                 onBlur={() => setTooltip(null)}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape" && tooltip?.filter.key === option.key) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    setTooltip(null);
+                  }
+                }}
                 type="button"
               >
                 {option.label} <span>{option.case_count}</span>
-                <span className="case-filter-help" aria-label={`${option.label} filter rule`} tabIndex={0}>
+                <span aria-hidden="true" className="case-filter-help">
                   ?
                 </span>
               </button>
@@ -162,9 +183,11 @@ export function CaseFilterGroups({
           </div>
         </section>
       ))}
+      {selectionError && <p className="filter-validation" role="alert">{selectionError}</p>}
       {tooltip && (
         <div
           className="case-filter-tooltip"
+          id={tooltipId}
           role="tooltip"
           style={{ left: tooltip.x, top: tooltip.y }}
         >
@@ -231,7 +254,7 @@ export function MetricToggle({
       onClick={() => onSelect(metric)}
       type="button"
     >
-      {metric === "frequency" ? tr("Frequency", "Häufigkeit") : tr("Performance", "Leistung")}
+      {metric === "frequency" ? tr("Frequency", "Häufigkeit") : tr("Waiting time", "Wartezeit")}
     </button>
   );
 }
@@ -558,10 +581,10 @@ export function hasUsefulContext(log: LogUploadResponse): boolean {
     && summary !== "context not inferred";
 }
 
-export function ErrorMessage({ message, onRetry }: { message: string; onRetry?: () => void | Promise<void> }) {
+export function ErrorMessage({ message, onRetry, title }: { message: string; onRetry?: () => void | Promise<void>; title?: string }) {
   return (
     <section className="panel error-panel" role="alert">
-      <h3>{tr("Request failed", "Anfrage fehlgeschlagen")}</h3>
+      <h3>{title ?? tr("Request failed", "Anfrage fehlgeschlagen")}</h3>
       <p>{message}</p>
       {onRetry && <button className="ghost" onClick={() => void onRetry()} type="button">{tr("Retry", "Erneut versuchen")}</button>}
     </section>

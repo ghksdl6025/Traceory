@@ -1,0 +1,274 @@
+/* Advanced analysis keeps the map wide while preserving the full navigation on demand. */
+.workbench-shell.is-map-workspace {
+  flex-direction: row;
+  padding-inline-start: 64px;
+}
+
+.is-map-workspace > .nav-rail {
+  align-items: stretch;
+  border-bottom: 0;
+  border-right: 1px solid var(--color-border);
+  bottom: 0;
+  box-shadow: none;
+  flex: none;
+  flex-direction: column;
+  gap: 6px;
+  left: 0;
+  overflow: visible;
+  padding: 14px 8px;
+  position: absolute;
+  top: 0;
+  transition: width 180ms cubic-bezier(.2, .8, .2, 1), box-shadow 180ms ease;
+  width: 64px;
+  z-index: 70;
+}
+
+.is-map-workspace > .nav-rail:hover,
+.is-map-workspace > .nav-rail:focus-within {
+  box-shadow: 10px 0 26px rgb(23 75 111 / 12%);
+  padding-inline: 14px;
+  width: 222px;
+}
+
+.is-map-workspace .brand-lockup {
+  gap: 0;
+  margin-bottom: 16px;
+  min-height: 40px;
+  padding: 0 5px;
+  white-space: nowrap;
+}
+
+.is-map-workspace .brand-lockup .brand-mark {
+  flex: 0 0 38px;
+  height: 38px;
+  margin: 0;
+  width: 38px;
+}
+
+.is-map-workspace .brand-lockup span,
+.is-map-workspace .nav-item > span,
+.is-map-workspace .nav-more summary > span {
+  opacity: 0;
+  overflow: hidden;
+  pointer-events: none;
+  transition: opacity 100ms ease 0ms;
+  width: 0;
+}
+
+.is-map-workspace .nav-section-label {
+  height: 0;
+  margin: 0;
+  opacity: 0;
+  overflow: hidden;
+}
+
+.is-map-workspace .nav-item,
+.is-map-workspace .nav-item.button-link,
+.is-map-workspace .nav-more,
+.is-map-workspace .nav-more .nav-item {
+  flex: 0 0 auto;
+  width: 100%;
+}
+
+.guided-tour.contextual {
+  gap: 12px;
+  max-height: min(440px, calc(100dvh - 32px));
+  padding: 18px;
+  position: fixed;
+  width: 376px;
+  z-index: 1003;
+}
+
+.guided-tour.contextual .guided-tour-copy {
+  padding: 8px 2px;
+}
+
+.guided-tour.contextual h2 {
+  font-size: 21px;
+}
+
+.guided-tour.contextual p {
+  font-size: 15px;
+}
+
+.is-map-workspace .nav-item,
+.is-map-workspace .nav-item.button-link,
+.is-map-workspace .nav-more summary {
+  gap: 0;
+  justify-content: center;
+  min-height: 46px;
+  padding: 10px;
+}
+
+.is-map-workspace .nav-item > svg,
+.is-map-workspace .nav-more summary > svg {
+  flex: 0 0 19px;
+}
+
+.is-map-workspace > .nav-rail:hover .brand-lockup,
+.is-map-workspace > .nav-rail:focus-within .brand-lockup {
+  gap: 11px;
+  padding-inline: 8px;
+}
+
+.is-map-workspace > .nav-rail:hover .brand-lockup span,
+.is-map-workspace > .nav-rail:hover .nav-item > span,
+.is-map-workspace > .nav-rail:hover .nav-more summary > span,
+.is-map-workspace > .nav-rail:focus-within .brand-lockup span,
+.is-map-workspace > .nav-rail:focus-within .nav-item > span,
+.is-map-workspace > .nav-rail:focus-within .nav-more summary > span {
+  opacity: 1;
+  transition-delay: 70ms;
+  width: auto;
+}
+
+.is-map-workspace > .nav-rail:hover .nav-section-label,
+.is-map-workspace > .nav-rail:focus-within .nav-section-label {
+  height: auto;
+  margin: 10px 12px 0;
+  opacity: 1;
+}
+
+.is-map-workspace > .nav-rail:hover .nav-item,
+.is-map-workspace > .nav-rail:hover .nav-item.button-link,
+.is-map-workspace > .nav-rail:hover .nav-more summary,
+.is-map-workspace > .nav-rail:focus-within .nav-item,
+.is-map-workspace > .nav-rail:focus-within .nav-item.button-link,
+.is-map-workspace > .nav-rail:focus-within .nav-more summary {
+  gap: 10px;
+  justify-content: flex-start;
+  padding-inline: 12px;
+}
+
+.is-map-workspace .workbench-main {
+  height: 100vh;
+  min-width: 0;
+}
+
+@media (max-width: 768px) {
+  .is-map-workspace .workbench-header {
+    align-items: center;
+    flex-direction: row;
+    gap: 8px;
+    min-height: 64px;
+    padding: 8px 12px;
+  }
+
+  .is-map-workspace .workbench-header > div:first-child {
+    min-width: 0;
+  }
+
+  .is-map-workspace .workbench-header .eyebrow,
+  .is-map-workspace .workbench-header .header-file-row,
+  .is-map-workspace .header-new-action span,
+  .is-map-workspace .header-action-label,
+  .is-map-workspace .header-status-menu summary > span,
+  .is-map-workspace .header-status-menu summary > svg {
+    display: none;
+  }
+
+  .is-map-workspace .workbench-header h1 {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .is-map-workspace .status-row {
+    flex: 0 0 auto;
+    gap: 4px;
+  }
+
+  .is-map-workspace .route-reel-toolbar {
+    overflow-x: hidden;
+  }
+
+  .is-map-workspace .route-reel-toolbar .route-reel-disclosure {
+    display: none;
+  }
+
+  .is-map-workspace .route-reel-filter-trigger > span,
+  .is-map-workspace .route-reel-filter-trigger > kbd {
+    display: none;
+  }
+
+  .is-map-workspace .route-reel-filter-trigger {
+    flex: 0 0 44px;
+    justify-content: center;
+    padding: 0;
+    width: 44px;
+  }
+
+  .is-map-workspace .route-reel-tabs {
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: thin;
+  }
+}
+
+@media (forced-colors: active) {
+  .route-reel-shell,
+  .route-reel-map,
+  .route-reel,
+  .route-reel-toolbar,
+  .route-reel-filter-drawer,
+  .route-reel-activity-search {
+    background: Canvas;
+    border-color: CanvasText;
+    color: CanvasText;
+    forced-color-adjust: auto;
+  }
+
+  .route-reel-shell .process-node.is-horizontal,
+  .route-reel-shell .terminal-node.is-horizontal {
+    background: Canvas;
+    border-color: CanvasText;
+    color: CanvasText;
+  }
+
+  .route-reel-shell .process-node.is-horizontal.is-highlighted,
+  .route-reel-shell .terminal-node.is-horizontal.is-highlighted {
+    background: Highlight;
+    border-color: Highlight;
+    color: HighlightText;
+  }
+
+  .route-reel-tabs button.active {
+    background: Canvas;
+    border-bottom: 4px solid Highlight;
+    color: CanvasText;
+    outline: 2px solid Highlight;
+    outline-offset: -4px;
+  }
+
+  .route-reel-table tr.is-selected {
+    background: Canvas;
+    color: CanvasText;
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  .route-reel-shell .react-flow__edge-path {
+    stroke: CanvasText !important;
+  }
+
+  .route-reel-shell .process-edge.is-highlighted path.react-flow__edge-path {
+    stroke: Highlight !important;
+  }
+
+  .route-reel-canvas:focus-visible,
+  .route-reel-tabs button:focus-visible,
+  .is-map-workspace .nav-item:focus-visible,
+  .is-map-workspace .nav-more summary:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .is-map-workspace > .nav-rail,
+  .is-map-workspace .brand-lockup span,
+  .is-map-workspace .nav-item > span,
+  .is-map-workspace .nav-more summary > span {
+    transition: none;
+  }
+}

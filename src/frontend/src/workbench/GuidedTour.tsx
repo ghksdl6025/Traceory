@@ -6,6 +6,7 @@ import { navigateInApp } from "../navigation/appNavigation";
 export type GuidedTourStep = {
   title: string;
   body: string;
+  selector?: string;
 };
 
 const TOUR_KEY_PREFIX = "traceory:guided-tour:v3:";
@@ -46,7 +47,10 @@ export function GuidedTour({
 }) {
   const [open, setOpen] = useState(false);
   const [stepIndex, setStepIndex] = useState(0);
+  const [targetRect, setTargetRect] = useState<DOMRect | null>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
+  const dialogRef = useRef<HTMLElement>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
   const step = steps[stepIndex];
 
   useEffect(() => {
@@ -55,6 +59,7 @@ export function GuidedTour({
     if (!enabled || !steps.length) return;
     if (window.sessionStorage.getItem(WALKTHROUGH_KEY) !== null) return;
     if (!replayToken && (!autoOpen || window.localStorage.getItem(`${TOUR_KEY_PREFIX}${tourId}`) === "complete")) return;
+    openerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const timer = window.setTimeout(() => setOpen(true), 350);
     return () => window.clearTimeout(timer);
   }, [autoOpen, enabled, replayToken, steps.length, tourId]);
@@ -70,11 +75,48 @@ export function GuidedTour({
   }, [open, stepIndex]);
 
   useEffect(() => {
+    if (!open || !step?.selector) {
+      setTargetRect(null);
+      return;
+    }
+    const target = document.querySelector<HTMLElement>(step.selector);
+    if (!target) {
+      setTargetRect(null);
+      return;
+    }
+    const sync = () => setTargetRect(target.getBoundingClientRect());
+    target.scrollIntoView({ block: "nearest", inline: "nearest" });
+    const observer = new ResizeObserver(sync);
+    observer.observe(target);
+    window.addEventListener("resize", sync);
+    window.addEventListener("scroll", sync, true);
+    sync();
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", sync);
+      window.removeEventListener("scroll", sync, true);
+    };
+  }, [open, step?.selector]);
+
+  useEffect(() => {
     if (!open) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") finish();
       if (event.key === "ArrowRight") next();
       if (event.key === "ArrowLeft" && stepIndex > 0) setStepIndex((value) => value - 1);
+      if (event.key === "Tab") {
+        const controls = Array.from(dialogRef.current?.querySelectorAll<HTMLElement>('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])') ?? []);
+        if (!controls.length) return;
+        const first = controls[0];
+        const last = controls[controls.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
@@ -83,6 +125,8 @@ export function GuidedTour({
   function finish() {
     window.localStorage.setItem(`${TOUR_KEY_PREFIX}${tourId}`, "complete");
     setOpen(false);
+    setTargetRect(null);
+    requestAnimationFrame(() => openerRef.current?.isConnected && openerRef.current.focus());
   }
 
   function next() {
@@ -94,9 +138,29 @@ export function GuidedTour({
   }
 
   if (!open || !step) return null;
+  const below = Boolean(targetRect && targetRect.bottom + 280 < window.innerHeight);
+  const contextualStyle: CSSProperties | undefined = targetRect ? {
+    left: Math.min(Math.max(16, targetRect.left), window.innerWidth - 392),
+    top: below ? targetRect.bottom + 18 : Math.max(16, targetRect.top - 270),
+  } : undefined;
   return (
-    <div className="guided-tour-backdrop">
-      <section aria-label={tr("Page guide", "Seitenanleitung")} aria-modal="true" className="guided-tour" role="dialog">
+    <div className={`guided-tour-backdrop${targetRect ? " is-contextual" : ""}`}>
+      {targetRect && <>
+        <div className="guided-tour-blocker" style={{ height: Math.max(0, targetRect.top), left: 0, top: 0, width: "100vw" }} />
+        <div className="guided-tour-blocker" style={{ height: Math.max(0, window.innerHeight - targetRect.bottom), left: 0, top: targetRect.bottom, width: "100vw" }} />
+        <div className="guided-tour-blocker" style={{ height: targetRect.height, left: 0, top: targetRect.top, width: Math.max(0, targetRect.left) }} />
+        <div className="guided-tour-blocker" style={{ height: targetRect.height, left: targetRect.right, top: targetRect.top, width: Math.max(0, window.innerWidth - targetRect.right) }} />
+        <div className="guided-tour-highlight" style={{ height: targetRect.height + 12, left: targetRect.left - 6, top: targetRect.top - 6, width: targetRect.width + 12 }} />
+        <div className="guided-tour-target-guard" style={{ height: targetRect.height, left: targetRect.left, top: targetRect.top, width: targetRect.width }} />
+      </>}
+      <section
+        aria-label={tr("Page guide", "Seitenanleitung")}
+        aria-modal="true"
+        className={`guided-tour${targetRect ? ` contextual ${below ? "below" : "above"}` : ""}`}
+        ref={dialogRef}
+        role="dialog"
+        style={contextualStyle}
+      >
         <header>
           <span className="guided-tour-icon" aria-hidden="true"><MousePointer2 size={20} /></span>
           <span>{tr(`Step ${stepIndex + 1} of ${steps.length}`, `Schritt ${stepIndex + 1} von ${steps.length}`)}</span>

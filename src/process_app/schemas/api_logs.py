@@ -67,6 +67,7 @@ class LogUploadResponse(BaseModel):
     process_context: LogProcessContext | None = None
     content_hash: str | None = None
     version: int = 1
+    analysis_copy_version: int | None = None
     source_log_id: str | None = None
     transformation_type: Literal["milestone_to_event_log", "journey_event_log"] | None = None
     milestone_mapping: MilestonePreviewRequest | None = None

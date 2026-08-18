@@ -144,11 +144,20 @@ def read_event_log(path: str | Path, structure: SourceStructure | None = None) -
             source,
             encoding=detected.encoding,
             header=header,
+            keep_default_na=False,
+            na_values=[""],
             on_bad_lines="error",
             sep=detected.delimiter,
         )
     elif suffix == ".xlsx":
-        frame = pd.read_excel(source, sheet_name=0, header=header, engine="openpyxl")
+        frame = pd.read_excel(
+            source,
+            sheet_name=0,
+            header=header,
+            engine="openpyxl",
+            keep_default_na=False,
+            na_values=[""],
+        )
     else:
         raise ValueError(f"Unsupported event-log format: {suffix or 'none'}")
     if len(structure.columns) != len(frame.columns):

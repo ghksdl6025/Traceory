@@ -1,725 +1,665 @@
+import { type ReactFlowInstance } from "@xyflow/react";
 import {
-  Background,
-  Controls,
-  ReactFlow,
-} from "@xyflow/react";
-import { useEffect, useMemo, useState } from "react";
-import { adaptProcessMap } from "../adapters/processMapAdapter";
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
+import { adaptProcessMap, decorateProcessMapReplay, type ProcessMapDetail, type WorkbenchFlowNode, type WorkbenchMapEdgeData } from "../adapters/processMapAdapter";
 import { adaptProfile, formatSeconds } from "../adapters/profileAdapter";
-import { getCaseFilterOptions } from "../api/cases";
-import { getSourceRow } from "../api/logs";
 import { localeTag, tr } from "../locale";
-import { edgeTypes, nodeTypes } from "../features/process-map/ProcessMapGraph";
-import type {
-  CaseFilterContext,
-  CaseFilterMetadataResponse,
-  SourceRowResponse,
-} from "../types/api";
+import { REPLAY_FRAME_DURATION_MS } from "../features/process-replay/ProcessReplayControls";
+import type { CaseFilterContext } from "../types/api";
 import { useWorkbench } from "./WorkbenchProvider";
+import { shortVariant } from "./CaseFilters";
+import { type ReelView, type RouteRow } from "./AdvancedMapReelBody";
+import { AdvancedMapReel } from "./AdvancedMapReel";
+import { AdvancedMapActivitySearch, AdvancedMapFilterDrawer } from "./AdvancedMapOverlays";
+import { AdvancedMapToolbar } from "./AdvancedMapToolbar";
+import { AdvancedProcessMap } from "./AdvancedProcessMap";
+import { countCaseFilters, readCaseFilterFromUrl, sameCaseFilter } from "./caseFilterUrl";
+import { updateExploreUrl } from "./exploreUrl";
 import type { StoryDestinationContext } from "./workbenchTypes";
-
+import { useProcessMapReplay } from "./useProcessMapReplay";
+import { useAdvancedMapFilters } from "./useAdvancedMapFilters";
+import { useAdvancedMapSelection } from "./useAdvancedMapSelection";
 import {
-  CaseFilterGroups,
-  Collapsible,
-  ErrorMessage,
-  formatShortDateTime,
-  LoadingMetric,
-  LoadingPanel,
-  MapLoadingOverlay,
-  Metric,
-  MetricToggle,
-  OverviewTabs,
-  PageIntro,
-  Table,
-  TransitionList,
-  VariantComparisonPanel,
-  VariantTable,
-} from "./WorkbenchUi";
+  COLLAPSED_REEL_HEIGHT,
+  MAX_REEL_HEIGHT,
+  MIN_REEL_HEIGHT,
+  readReelPreferences,
+  readReelView,
+  useRouteReelLayout,
+} from "./useRouteReelLayout";
+
+const OVERVIEW_MAP_MIN_ZOOM = 0.02;
+const READABLE_MAP_MIN_ZOOM = 0.4;
 
 export function MapScreen({ storyContext }: { storyContext?: StoryDestinationContext }) {
   const {
     setScreen,
     activeLog,
     profile,
-    profileStatus,
     processMap,
     processMapMetric,
     processMapStatus,
     processMapError,
     setProcessMapMetric,
     retryProcessMap,
+    cases,
+    casesStatus,
+    casesError,
+    selectedCaseFilterKey,
+    caseFilterContext,
+    applyCaseFilterContext,
     variants,
     processContextStatus,
     processContextError,
     updateProcessContext,
     inferLogProcessContext,
   } = useWorkbench();
-  const [topVariantPaths, setTopVariantPaths] = useState(50);
   const [processContextDraft, setProcessContextDraft] = useState("");
   const [editingProcessContext, setEditingProcessContext] = useState(false);
+  const [flowInstance, setFlowInstance] = useState<ReactFlowInstance<WorkbenchFlowNode> | null>(null);
+  const [activitySearchOpen, setActivitySearchOpen] = useState(false);
+  const [activitySearchQuery, setActivitySearchQuery] = useState("");
+  const [activitySearchIndex, setActivitySearchIndex] = useState(0);
+  const mapCanvasRef = useRef<HTMLDivElement | null>(null);
+  const activitySearchButtonRef = useRef<HTMLButtonElement | null>(null);
+  const activitySearchInputRef = useRef<HTMLInputElement | null>(null);
+  const mapFitFrameRef = useRef<number | null>(null);
+  const mapFilters = useAdvancedMapFilters(caseFilterContext, casesStatus, applyCaseFilterContext);
+  const reelLayout = useRouteReelLayout(activeLog?.log_id ?? null, processMapMetric);
+  const {
+    topVariantPaths,
+    setTopVariantPaths,
+    preferences: reelPreferences,
+    setPreferences: setReelPreferences,
+    view: reelView,
+    height: reelHeight,
+    isFullscreen,
+    shellRef,
+    bodyRef: reelBodyRef,
+  } = reelLayout;
   const uiProfile = adaptProfile(profile, activeLog);
-  const focusedStageLabels = storyContext?.findingId ? storyContext.stageLabels ?? [] : [];
-  const uiMap = useMemo(
-    () => adaptProcessMap(processMap, processMapMetric, topVariantPaths, variants, focusedStageLabels),
-    [processMap, processMapMetric, topVariantPaths, variants, focusedStageLabels.join("|")],
+  const routeRows: RouteRow[] = variants?.variants.length
+    ? variants.variants.slice(0, 5).map((variant, index) => ({
+        id: variant.variant_id,
+        rank: index + 1,
+        activities: variant.activity_sequence,
+        sequence: variant.activity_sequence.join(" → "),
+        items: variant.case_count.toLocaleString(localeTag()),
+        share: `${variant.percentage.toFixed(1)}%`,
+        duration: formatSeconds(variant.average_duration_seconds),
+      }))
+    : (uiProfile?.topVariants ?? []).slice(0, 5).map(([sequence, count], index) => {
+        const activities = sequence.split(" -> ").filter(Boolean);
+        return {
+          id: `profile-${index}`,
+          rank: index + 1,
+          activities,
+          sequence: activities.join(" → "),
+          items: count,
+          share: "—",
+          duration: "—",
+        };
+      });
+  const itemRows = cases?.cases ?? [];
+  const mapSelection = useAdvancedMapSelection(
+    routeRows.map((route) => route.id),
+    itemRows.map((item) => item.case_id),
+    processMap?.nodes.map((node) => node.label) ?? [],
   );
-  const focusedMapNodes = uiMap.nodes.filter((node) => node.data.isHighlighted).map((node) => ({ id: node.id }));
+  const {
+    selectedRouteId,
+    setSelectedRouteId,
+    selectedItemId,
+    setSelectedItemId,
+    selectedStatisticActivity,
+    setSelectedStatisticActivity,
+    hoveredItemId,
+    setHoveredItemId,
+    focusedItemId,
+    setFocusedItemId,
+  } = mapSelection;
+  const selectedRoute = routeRows.find((route) => route.id === selectedRouteId) ?? null;
+  const selectedItem = itemRows.find((item) => item.case_id === selectedItemId) ?? null;
+  const previewedItemId = hoveredItemId ?? focusedItemId ?? selectedItemId;
+  const previewedItem = itemRows.find((item) => item.case_id === previewedItemId) ?? null;
+  const itemPreviewIsTransient = Boolean(previewedItemId && previewedItemId !== selectedItemId);
+  const previewedItemActivities = previewedItem?.variant.split(" -> ").filter(Boolean) ?? null;
+  const activitySearchResults = (processMap?.nodes ?? [])
+    .filter((node) => node.label.toLocaleLowerCase().includes(activitySearchQuery.trim().toLocaleLowerCase()))
+    .slice(0, 8);
+  const focusedStageLabels = reelView === "replay"
+    ? []
+    : selectedStatisticActivity
+      ? [selectedStatisticActivity]
+      : previewedItemActivities
+        ?? selectedRoute?.activities
+        ?? (storyContext?.findingId ? storyContext.stageLabels ?? [] : []);
+  const cameraStageLabels = reelView === "replay"
+    ? []
+    : selectedStatisticActivity
+      ? [selectedStatisticActivity]
+      : selectedItem?.variant.split(" -> ").filter(Boolean)
+        ?? selectedRoute?.activities
+        ?? (storyContext?.findingId ? storyContext.stageLabels ?? [] : []);
+  const replayScopeKey = JSON.stringify(caseFilterContext);
+  const mapReplay = useProcessMapReplay(
+    activeLog?.log_id ?? null,
+    caseFilterContext,
+    replayScopeKey,
+    reelView === "replay",
+  );
+  const {
+    replay,
+    status: replayStatus,
+    error: replayError,
+    frameIndex: replayFrameIndex,
+    playing: replayPlaying,
+    speed: replaySpeed,
+  } = mapReplay;
+  const baseUiMap = useMemo(
+    () => adaptProcessMap(processMap, processMapMetric, topVariantPaths, variants, focusedStageLabels, "horizontal", reelPreferences.mapDetail),
+    [processMap, processMapMetric, topVariantPaths, variants, focusedStageLabels.join("|"), reelPreferences.mapDetail],
+  );
+  const replayFrame = reelView === "replay" ? replay?.frames[replayFrameIndex] ?? null : null;
+  const uiMap = useMemo(
+    () => decorateProcessMapReplay(baseUiMap, replayFrame, replayPlaying, REPLAY_FRAME_DURATION_MS / replaySpeed / 1000),
+    [baseUiMap, replayFrame, replayPlaying, replaySpeed],
+  );
+  const cameraStageSet = new Set(cameraStageLabels);
+  const cameraFocusedNodeIds = uiMap.nodes
+    .filter((node) => cameraStageLabels.length > 0 && (node.data.kind !== "activity" || cameraStageSet.has(node.data.label)))
+    .map((node) => node.id);
+  const mapFitNodeIds = cameraFocusedNodeIds;
+  const mapFitNodeKey = mapFitNodeIds.join("|");
+  const cameraFocusActive = cameraStageLabels.length > 0;
+  const mapCanKeepReadableScale = uiMap.nodes.length <= 10 && uiMap.flowEdges.length <= 16;
   const maxVariantPaths = Math.max(1, Math.min(50, variants?.variants.length ?? processMap?.edges.length ?? 1));
-  const loadingProfile = profileStatus === "loading";
   const loadingMap = processMapStatus === "loading" || Boolean(activeLog && !processMap && !processMapError);
   const loadingContext = processContextStatus === "loading";
+  const visibleActivities = uiMap.nodes.filter((node) => node.data.kind === "activity").length;
+  const routeCoverage = variants
+    ? Math.min(100, variants.variants.slice(0, Math.min(topVariantPaths, maxVariantPaths)).reduce((total, variant) => total + variant.percentage, 0))
+    : null;
+  const completeMap = reelPreferences.mapDetail === "complete";
+  const scopeCount = processMap?.summary.case_count ?? cases?.filtered_cases ?? 0;
+  const totalItems = cases?.total_cases ?? profile?.case_count ?? scopeCount;
+  const scopeLabel = cases?.available_filters.find((filter) => filter.key === selectedCaseFilterKey)?.label
+    ?? (selectedCaseFilterKey === "custom" ? tr("Custom filter", "Benutzerdefinierter Filter") : tr("All items", "Alle Vorgänge"));
+  const activeFilterCount = countCaseFilters(caseFilterContext);
+  const scopeDisplayLabel = caseFilterScopeLabel(caseFilterContext, scopeLabel);
+  const visibleReplayEdgeKeys = new Set(baseUiMap.flowEdges.flatMap((edge) => {
+    const data = edge.data as WorkbenchMapEdgeData | undefined;
+    return data?.sourceLabel && data?.targetLabel ? [processReplayEdgeKey(data.sourceLabel, data.targetLabel)] : [];
+  }));
+  const visibleReplayCounts = replayFrame?.edges.reduce((summary, edge) => {
+    if (visibleReplayEdgeKeys.has(processReplayEdgeKey(edge.source, edge.target))) {
+      summary.moving += edge.moving_count;
+      summary.waiting += edge.waiting_count;
+    }
+    return summary;
+  }, { moving: 0, waiting: 0 }) ?? { moving: 0, waiting: 0 };
+  const fitViewOptions = useMemo(() => ({
+    maxZoom: 1.28,
+    minZoom: cameraFocusActive || mapCanKeepReadableScale ? READABLE_MAP_MIN_ZOOM : OVERVIEW_MAP_MIN_ZOOM,
+    nodes: mapFitNodeIds.length > 1 ? mapFitNodeIds.map((id) => ({ id })) : undefined,
+    padding: reelView === "replay"
+      ? { top: "48px" as const, right: 0.16, bottom: 0.16, left: 0.16 }
+      : cameraFocusActive ? 0.16 : 0.12,
+  }), [cameraFocusActive, mapCanKeepReadableScale, mapFitNodeKey, reelView]);
+
+  const fitMap = useCallback((duration = 180) => {
+    if (!flowInstance || !uiMap.nodes.length) return;
+    if (mapFitFrameRef.current != null) cancelAnimationFrame(mapFitFrameRef.current);
+    mapFitFrameRef.current = requestAnimationFrame(() => {
+      mapFitFrameRef.current = requestAnimationFrame(() => {
+        mapFitFrameRef.current = null;
+        void flowInstance.fitView({ ...fitViewOptions, duration });
+      });
+    });
+  }, [fitViewOptions, flowInstance, uiMap.nodes.length]);
+
+  function openActivitySearch() {
+    setActivitySearchOpen(true);
+    setActivitySearchQuery("");
+    setActivitySearchIndex(0);
+    requestAnimationFrame(() => activitySearchInputRef.current?.focus());
+  }
+
+  function closeActivitySearch(restoreFocus = false) {
+    setActivitySearchOpen(false);
+    setActivitySearchQuery("");
+    setActivitySearchIndex(0);
+    if (restoreFocus) requestAnimationFrame(() => activitySearchButtonRef.current?.focus());
+  }
+
+  function chooseActivity(activity: string) {
+    mapReplay.stop();
+    setReelPreferences((current) => ({ ...current, view: "routes", collapsed: false }));
+    mapSelection.chooseActivity(activity);
+    closeActivitySearch();
+    requestAnimationFrame(() => mapCanvasRef.current?.focus());
+  }
+
+  function openReel(view: ReelView, clearRoute = false, clearActivity = false) {
+    setReelPreferences((current) => ({ ...current, view, collapsed: false }));
+    if (clearRoute) setSelectedRouteId(null);
+    if (clearActivity) setSelectedStatisticActivity(null);
+    updateExploreUrl((params) => {
+      params.set("reel", view);
+      if (clearRoute) params.delete("route");
+      if (clearActivity) params.delete("map_activity");
+    });
+  }
+
+  function selectReelView(view: ReelView) {
+    if (view === "replay") {
+      mapSelection.clearItem();
+      setHoveredItemId(null);
+      setFocusedItemId(null);
+      openReel("replay", true, true);
+      return;
+    }
+    mapReplay.stop();
+    if (view === "routes") {
+      openReel("routes", false, true);
+      mapSelection.clearItem();
+    } else if (view === "statistics") {
+      openReel("statistics", true);
+      mapSelection.clearItem();
+    } else {
+      openReel("items", true, true);
+    }
+  }
+
+  function selectMapMetric(metric: "frequency" | "performance") {
+    setProcessMapMetric(metric);
+    setReelPreferences((current) => ({ ...current, metric }));
+    updateExploreUrl((params) => params.set("metric", metric));
+  }
+
+  function setVisibleRoutes(value: number) {
+    setTopVariantPaths(value);
+    setReelPreferences((current) => ({ ...current, visibleRoutes: value }));
+  }
+
+  function setMapDetail(detail: ProcessMapDetail) {
+    setReelPreferences((current) => ({ ...current, mapDetail: detail }));
+    updateExploreUrl((params) => params.set("map_detail", detail));
+  }
+
+  function handleReelTabKey(event: ReactKeyboardEvent<HTMLElement>) {
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+    const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+    const currentIndex = tabs.indexOf(event.target as HTMLButtonElement);
+    if (currentIndex < 0) return;
+    event.preventDefault();
+    const nextIndex = event.key === "Home"
+      ? 0
+      : event.key === "End"
+        ? tabs.length - 1
+        : (currentIndex + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
+    tabs[nextIndex]?.focus();
+    tabs[nextIndex]?.click();
+  }
+
+  function handleActivitySearchKey(event: ReactKeyboardEvent<HTMLInputElement>) {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      const direction = event.key === "ArrowDown" ? 1 : -1;
+      setActivitySearchIndex((current) => activitySearchResults.length
+        ? (current + direction + activitySearchResults.length) % activitySearchResults.length
+        : 0);
+    } else if (event.key === "Enter" && activitySearchResults[activitySearchIndex]) {
+      event.preventDefault();
+      chooseActivity(activitySearchResults[activitySearchIndex].label);
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      closeActivitySearch(true);
+    }
+  }
+
+  function handleMapKey(event: ReactKeyboardEvent<HTMLDivElement>) {
+    if (event.target !== event.currentTarget || !flowInstance) return;
+    if (event.key === "+" || event.key === "=") {
+      event.preventDefault();
+      void flowInstance.zoomIn({ duration: 160 });
+    } else if (event.key === "-") {
+      event.preventDefault();
+      void flowInstance.zoomOut({ duration: 160 });
+    } else if (event.key === "0") {
+      event.preventDefault();
+      fitMap();
+    }
+  }
 
   useEffect(() => {
     setProcessContextDraft(activeLog?.process_context?.summary ?? "");
   }, [activeLog?.log_id, activeLog?.process_context?.summary]);
 
   useEffect(() => {
+    const saved = readReelPreferences(activeLog?.log_id ?? null);
+    const params = new URLSearchParams(window.location.search);
+    const urlView = readReelView(params.get("reel"));
+    const urlMetric = params.get("metric") === "performance" || params.get("metric") === "frequency"
+      ? params.get("metric") as "frequency" | "performance"
+      : null;
+    const resolvedView = urlView ?? saved.view;
+    const resolvedMapDetail = params.get("map_detail") === "complete" ? "complete" : saved.mapDetail;
+    const resolvedMetric = storyContext?.findingType
+      ? storyContext.findingType === "long_wait" ? "performance" : "frequency"
+      : urlMetric ?? saved.metric;
+    setReelPreferences({ ...saved, view: resolvedView, metric: resolvedMetric, mapDetail: resolvedMapDetail });
+    setTopVariantPaths(saved.visibleRoutes);
+    setSelectedRouteId(params.get("route"));
+    setSelectedItemId(params.get("map_item"));
+    setSelectedStatisticActivity(params.get("map_activity"));
+    mapFilters.resetUndo();
+    setProcessMapMetric(resolvedMetric);
+    const urlFilter = readCaseFilterFromUrl(params);
+    if (!sameCaseFilter(caseFilterContext, urlFilter)) void applyCaseFilterContext(urlFilter).catch(() => undefined);
+    updateExploreUrl((nextParams) => {
+      nextParams.set("reel", resolvedView);
+      nextParams.set("metric", resolvedMetric);
+      nextParams.set("map_detail", resolvedMapDetail);
+    }, "replace");
+  }, [activeLog?.log_id, storyContext?.findingType]);
+
+  useEffect(() => {
+    const restoreHistory = () => {
+      const params = new URLSearchParams(window.location.search);
+      const view = readReelView(params.get("reel")) ?? "routes";
+      setReelPreferences((current) => ({ ...current, view, collapsed: false }));
+      const requestedMetric = params.get("metric");
+      const metric = requestedMetric === "performance" ? "performance" : "frequency";
+      setProcessMapMetric(metric);
+      setReelPreferences((current) => ({
+        ...current,
+        metric,
+        mapDetail: params.get("map_detail") === "complete" ? "complete" : "readable",
+      }));
+      setSelectedRouteId(params.get("route"));
+      setSelectedItemId(params.get("map_item"));
+      setSelectedStatisticActivity(params.get("map_activity"));
+      const urlFilter = readCaseFilterFromUrl(params);
+      if (!sameCaseFilter(caseFilterContext, urlFilter)) void applyCaseFilterContext(urlFilter).catch(() => undefined);
+    };
+    window.addEventListener("popstate", restoreHistory);
+    return () => window.removeEventListener("popstate", restoreHistory);
+  }, [activeLog?.log_id, caseFilterContext, processMapMetric]);
+
+  useEffect(() => {
     if (!storyContext?.findingType) return;
-    setProcessMapMetric(storyContext.findingType === "long_wait" ? "performance" : "frequency");
+    const metric = storyContext.findingType === "long_wait" ? "performance" : "frequency";
+    setProcessMapMetric(metric);
+    setReelPreferences((current) => ({ ...current, metric }));
   }, [storyContext?.findingId, storyContext?.findingType]);
 
+  useEffect(() => {
+    const handleShortcut = (event: KeyboardEvent) => {
+      const target = event.target;
+      const typing = target instanceof HTMLInputElement
+        || target instanceof HTMLTextAreaElement
+        || target instanceof HTMLSelectElement
+        || (target instanceof HTMLElement && target.isContentEditable);
+      if (event.key === "Escape" && mapFilters.open) {
+        event.preventDefault();
+        mapFilters.closeDrawer();
+      } else if (!typing && event.key === "Escape" && selectedItemId) {
+        event.preventDefault();
+        setFocusedItemId(null);
+        mapSelection.clearItem();
+      } else if (!typing && event.key === "Escape" && selectedRouteId) {
+        event.preventDefault();
+        mapSelection.clearRoute();
+      } else if (!typing && event.key === "Escape" && selectedStatisticActivity) {
+        event.preventDefault();
+        mapSelection.clearStatistic();
+      } else if (!typing && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") {
+        if (!mapFilters.canUndo) return;
+        event.preventDefault();
+        void mapFilters.undo();
+      } else if (!typing && !event.altKey && !event.ctrlKey && !event.metaKey && event.key === "/") {
+        event.preventDefault();
+        openActivitySearch();
+      } else if (!typing && !event.altKey && !event.ctrlKey && !event.metaKey && event.key.toLowerCase() === "f") {
+        event.preventDefault();
+        if (!mapFilters.open) mapFilters.openDrawer();
+      }
+    };
+    document.addEventListener("keydown", handleShortcut);
+    return () => document.removeEventListener("keydown", handleShortcut);
+  }, [mapFilters.open, mapFilters.canUndo, selectedItemId, selectedRouteId, selectedStatisticActivity]);
+
+  useEffect(() => {
+    fitMap();
+    return () => {
+      if (mapFitFrameRef.current != null) cancelAnimationFrame(mapFitFrameRef.current);
+    };
+  }, [fitMap]);
+
+  useEffect(() => {
+    const canvas = mapCanvasRef.current;
+    if (!canvas || !flowInstance || !uiMap.nodes.length) return;
+    const observer = new ResizeObserver(() => fitMap(0));
+    observer.observe(canvas);
+    return () => observer.disconnect();
+  }, [fitMap, flowInstance, uiMap.nodes.length]);
+
   return (
-    <div className="map-layout">
-      <section className="center-panel">
-        <PageIntro title={tr("Advanced process analysis", "Erweiterte Prozessanalyse")} description={tr("Explore the full process map and detailed performance evidence.", "Untersuchen Sie die vollständige Prozesskarte und detaillierte Leistungsnachweise.")} />
-        <OverviewTabs active="map" onChange={setScreen} />
-        {activeLog && (
-          <section className="process-context-card">
-            <div className="process-context-heading">
-              <div>
-                <p className="eyebrow">{tr("PROCESS SUMMARY", "PROZESSÜBERSICHT")}</p>
-                <h3>{tr("What this work file shows", "Was diese Arbeitsdatei zeigt")}</h3>
-              </div>
-              <div className="button-row">
-                <button
-                  className="ghost icon-button"
-                  disabled={processContextStatus === "loading"}
-                  onClick={() => void inferLogProcessContext()}
-                  type="button"
-                >
-                  {processContextStatus === "loading" ? tr("Asking AI...", "KI wird gefragt...") : tr("Ask AI", "KI fragen")}
-                </button>
-                <button className="ghost icon-button" onClick={() => setEditingProcessContext((value) => !value)} type="button">
-                  {"\u270E"} {tr("Edit", "Bearbeiten")}
-                </button>
-              </div>
-            </div>
-            {editingProcessContext ? (
-              <>
-                <textarea
-                  aria-label={tr("Process context", "Prozesskontext")}
-                  onChange={(event) => setProcessContextDraft(event.target.value)}
-                  value={processContextDraft}
-                />
-                <div className="button-row">
-                  <button
-                    disabled={processContextStatus === "loading"}
-                    onClick={() => {
-                      void updateProcessContext(processContextDraft);
-                      setEditingProcessContext(false);
-                    }}
-                    type="button"
-                  >
-                    {processContextStatus === "loading" ? tr("Saving...", "Wird gespeichert...") : tr("Save context", "Kontext speichern")}
-                  </button>
-                  {processContextError && <span className="error-text">{processContextError}</span>}
-                </div>
-              </>
-            ) : loadingContext ? (
-              <LoadingPanel title={tr("Asking AI...", "KI wird gefragt...")} text={tr("Checking step names and file details.", "Schrittnamen und Dateidetails werden geprüft.")} />
-            ) : (
-              <p className="process-context-summary">
-                {activeLog.process_context?.summary
-                  ?? (uiProfile
-                    ? tr(
-                        `We found ${uiProfile.activityCount} steps across ${uiProfile.caseCount} items. AI can add a plain-language description.`,
-                        `Wir haben ${uiProfile.activityCount} Aktivitäten in ${uiProfile.caseCount} Fällen gefunden. Die KI kann eine verständliche Prozessbeschreibung ergänzen.`,
-                      )
-                    : tr("The process summary will appear after the work file is ready.", "Die Prozessübersicht erscheint, sobald die Arbeitsdatei bereit ist."))}
-              </p>
-            )}
-            {uiProfile && (
-              <div className="process-summary-facts">
-                <div><span>{tr("Items analyzed", "Analysierte Vorgänge")}</span><strong>{uiProfile.caseCount}</strong></div>
-                <div><span>{tr("Events checked", "Geprüfte Ereignisse")}</span><strong>{uiProfile.eventCount}</strong></div>
-                <div>
-                  <span>{tr("Longest average wait", "Längste durchschnittliche Wartezeit")}</span>
-                  <strong>{uiProfile.bottlenecks[0]?.[1] ?? tr("No delay found", "Keine Verzögerung gefunden")}</strong>
-                  {uiProfile.bottlenecks[0]?.[0] && <small title={uiProfile.bottlenecks[0][0]}>{uiProfile.bottlenecks[0][0]}</small>}
-                </div>
-              </div>
-            )}
-            {processContextError && <span className="error-text">{processContextError}</span>}
-          </section>
-        )}
-        {storyContext?.analysis && (
-          <section className="panel finding-analysis" aria-labelledby="finding-analysis-title">
-            <div>
-              <p className="eyebrow">{tr("SELECTED SIGNAL", "AUSGEWÄHLTER HINWEIS")}</p>
-              <h3 id="finding-analysis-title">{tr("Evidence behind this wait", "Belege für diese Wartezeit")}</h3>
-            </div>
-            <div className="finding-analysis-metrics">
-              <div><span>{tr("Median", "Median")}</span><strong>{formatSeconds(storyContext.analysis.typicalMedianWaitingSeconds)}</strong></div>
-              <div><span>p90</span><strong>{formatSeconds(storyContext.analysis.p90WaitingSeconds)}</strong></div>
-              <div><span>{tr("Review threshold", "Prüfschwelle")}</span><strong>{formatSeconds(storyContext.analysis.reviewThresholdSeconds)}</strong></div>
-              <div><span>{tr("Comparable / excluded", "Vergleichbar / ausgeschlossen")}</span><strong>{storyContext.analysis.sampleCount.toLocaleString()} / {storyContext.analysis.excludedCount.toLocaleString()}</strong></div>
-            </div>
-            <div className="finding-analysis-grid">
-              <div>
-                <h4>{tr("Waiting-time trend", "Trend der Wartezeit")}</h4>
-                {storyContext.analysis.trend.length ? (
-                  <>
-                    <small className="muted">{tr(`Latest ${Math.min(12, storyContext.analysis.trend.length)} of ${storyContext.analysis.trend.length} periods`, `Letzte ${Math.min(12, storyContext.analysis.trend.length)} von ${storyContext.analysis.trend.length} Zeiträumen`)}</small>
-                    <table>
-                      <thead><tr><th>{tr("Period", "Zeitraum")}</th><th>{tr("Median", "Median")}</th><th>{tr("Flagged", "Markiert")}</th><th>n</th></tr></thead>
-                      <tbody>{storyContext.analysis.trend.slice(-12).map((point) => <tr key={point.period}><td>{point.period}</td><td>{formatSeconds(point.median_waiting_seconds)}</td><td>{point.flagged_count.toLocaleString()}</td><td>{point.sample_count.toLocaleString()}</td></tr>)}</tbody>
-                    </table>
-                  </>
-                ) : <p className="muted">{tr("No dated trend is available.", "Kein datierter Trend verfügbar.")}</p>}
-              </div>
-              <div>
-                <h4>{tr("Most common routes", "Häufigste Routen")}</h4>
-                <p><b>{tr("Typical", "Typisch")}:</b> {storyContext.analysis.typicalTopRoute.join(" → ") || "—"}</p>
-                <p><b>{tr("Flagged", "Markiert")}:</b> {storyContext.analysis.flaggedTopRoute.join(" → ") || "—"}</p>
-                {storyContext.analysis.segmentUnavailableReason && <p className="muted"><b>{tr("Segment comparison unavailable", "Segmentvergleich nicht verfügbar")}:</b> {storyContext.analysis.segmentUnavailableReason}</p>}
-              </div>
-            </div>
-          </section>
-        )}
-        <div className="page-toolbar" aria-label={tr("Process map controls", "Steuerung der Prozesskarte")}>
-          <div className="segmented">
-            <MetricToggle metric="frequency" active={processMapMetric} onSelect={setProcessMapMetric} />
-            <MetricToggle metric="performance" active={processMapMetric} onSelect={setProcessMapMetric} />
-          </div>
-          <label className="inline-slider">
-            {tr("Variant paths", "Variantenpfade")} <strong>{Math.min(topVariantPaths, maxVariantPaths)}</strong>
-            <input
-              max={maxVariantPaths}
-              min={1}
-              onChange={(event) => setTopVariantPaths(Number(event.target.value))}
-              type="range"
-              value={Math.min(topVariantPaths, maxVariantPaths)}
-            />
-          </label>
-        </div>
+    <div
+      className={`map-layout route-reel-shell is-reel-${reelView}${previewedItem ? " is-item-previewing" : ""}${reelPreferences.collapsed ? " is-reel-collapsed" : ""}`}
+      ref={shellRef}
+      style={{ "--route-reel-height": `${reelHeight}px` } as CSSProperties}
+    >
+      <AdvancedMapToolbar
+        activitySearch={{
+          open: activitySearchOpen,
+          buttonRef: activitySearchButtonRef,
+          onToggle: () => activitySearchOpen ? closeActivitySearch(true) : openActivitySearch(),
+        }}
+        filters={{
+          open: mapFilters.open,
+          activeCount: activeFilterCount,
+          undoCount: mapFilters.undoCount,
+          busy: casesStatus === "loading",
+          buttonRef: mapFilters.buttonRef,
+          onToggle: (trigger) => mapFilters.open ? mapFilters.closeDrawer() : mapFilters.openDrawer(trigger),
+          onUndo: () => void mapFilters.undo(),
+        }}
+        map={{
+          metric: processMapMetric,
+          detail: reelPreferences.mapDetail,
+          complete: completeMap,
+          visibleRoutes: topVariantPaths,
+          maxRoutes: maxVariantPaths,
+          fullscreen: isFullscreen,
+          fullscreenEnabled: document.fullscreenEnabled,
+          onMetricChange: selectMapMetric,
+          onDetailChange: setMapDetail,
+          onVisibleRoutesChange: setVisibleRoutes,
+          onToggleFullscreen: () => void reelLayout.toggleFullscreen(),
+        }}
+        processContext={{
+          log: activeLog,
+          profile: uiProfile,
+          loading: loadingContext,
+          draft: processContextDraft,
+          editing: editingProcessContext,
+          error: processContextError,
+          onInfer: () => void inferLogProcessContext(),
+          onToggleEditing: () => setEditingProcessContext((value) => !value),
+          onDraftChange: setProcessContextDraft,
+          onSave: () => {
+            void updateProcessContext(processContextDraft);
+            setEditingProcessContext(false);
+          },
+        }}
+        scope={{
+          label: scopeDisplayLabel,
+          count: scopeCount,
+          total: totalItems,
+          activeFilterCount,
+          affectedCount: storyContext?.findingId ? storyContext.affectedCount ?? null : null,
+          onOpen: () => setScreen("cases"),
+        }}
+        storyContext={storyContext}
+      />
 
-        {processMapError && <ErrorMessage message={processMapError} onRetry={retryProcessMap} />}
+      <AdvancedMapActivitySearch
+        activeIndex={activitySearchIndex}
+        inputRef={activitySearchInputRef}
+        onChoose={chooseActivity}
+        onClose={() => closeActivitySearch(true)}
+        onKeyDown={handleActivitySearchKey}
+        onQueryChange={(query) => {
+          setActivitySearchQuery(query);
+          setActivitySearchIndex(0);
+        }}
+        open={activitySearchOpen}
+        query={activitySearchQuery}
+        results={activitySearchResults}
+      />
 
-        <div className="map-canvas">
-          {loadingMap && <MapLoadingOverlay label={tr("Building process map...", "Prozesskarte wird erstellt...")} />}
-          {uiMap.nodes.length ? (
-            <ReactFlow
-              edges={uiMap.flowEdges}
-              defaultViewport={{ x: 80, y: 40, zoom: 0.95 }}
-              key={`${processMap?.selected_filter_key ?? "all"}-${processMapMetric}-${storyContext?.findingId ?? "all"}-${Math.min(topVariantPaths, maxVariantPaths)}-${uiMap.nodes.length}-${uiMap.flowEdges.length}`}
-              fitView
-              fitViewOptions={{ maxZoom: 1.3, minZoom: 0.04, nodes: focusedMapNodes.length > 1 ? focusedMapNodes : undefined, padding: storyContext?.findingId ? 0.16 : 0.03 }}
-              minZoom={0.04}
-              nodes={uiMap.nodes}
-              nodesConnectable={false}
-              nodesDraggable={false}
-              edgeTypes={edgeTypes}
-              nodeTypes={nodeTypes}
-              proOptions={{ hideAttribution: true }}
-            >
-              <Background />
-              <Controls />
-            </ReactFlow>
-          ) : !loadingMap && (
-            <p className="empty-state">{tr("No process map data available.", "Keine Prozesskartendaten verfügbar.")}</p>
-          )}
-        </div>
-      </section>
-      <aside className="right-panel inspector-panel">
-        <h2>{tr("Inspector", "Details")}</h2>
-        {loadingProfile ? <LoadingMetric label={tr("Items", "Vorgänge")} /> : <Metric label={tr("Items", "Vorgänge")} value={uiProfile?.caseCount ?? tr("Not available", "Nicht verfügbar")} />}
-        {loadingProfile ? <LoadingMetric label={tr("Events", "Events")} /> : <Metric label={tr("Events", "Events")} value={uiProfile?.eventCount ?? tr("Not available", "Nicht verfügbar")} />}
-        {loadingProfile ? <LoadingMetric label={tr("Activities", "Aktivitäten")} /> : <Metric label={tr("Activities", "Aktivitäten")} value={uiProfile?.activityCount ?? tr("Not available", "Nicht verfügbar")} />}
-        {loadingMap ? <LoadingMetric label={tr("Edges", "Kanten")} /> : <Metric label={tr("Edges", "Kanten")} value={String(processMap?.summary.edge_count ?? 0)} />}
-        {loadingMap ? <LoadingMetric label={tr("Start activities", "Startaktivitäten")} /> : <Metric label={tr("Start activities", "Startaktivitäten")} value={String(processMap?.summary.start_activity_count ?? 0)} />}
-        {loadingMap ? <LoadingMetric label={tr("End activities", "Endaktivitäten")} /> : <Metric label={tr("End activities", "Endaktivitäten")} value={String(processMap?.summary.end_activity_count ?? 0)} />}
-        {uiMap.warnings.length > 0 && (
-          <section className="warning-panel">
-            <h3>{tr("Map warnings", "Hinweise zur Karte")}</h3>
-            <ul>{uiMap.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>
-          </section>
-        )}
-        <TransitionList rows={uiMap.edges.slice(0, 8)} />
-      </aside>
+      {mapFilters.undoMessage && <p aria-live="polite" className="route-reel-undo-status" role="status">{mapFilters.undoMessage}</p>}
+
+      <AdvancedMapFilterDrawer
+        closeButtonRef={mapFilters.closeButtonRef}
+        context={caseFilterContext}
+        filters={cases?.available_filters ?? []}
+        logId={activeLog?.log_id ?? null}
+        onApply={mapFilters.apply}
+        onClose={mapFilters.closeDrawer}
+        open={mapFilters.open}
+        scopeCount={scopeCount}
+        selectedFilterKey={selectedCaseFilterKey}
+        status={casesStatus}
+        totalItems={totalItems}
+      />
+
+      <AdvancedProcessMap
+        canvasRef={mapCanvasRef}
+        completeMap={completeMap}
+        error={processMapError}
+        fitViewOptions={fitViewOptions}
+        graphKey={`${processMap?.selected_filter_key ?? "all"}-${processMapMetric}-${reelPreferences.mapDetail}-${storyContext?.findingId ?? "all"}-${Math.min(topVariantPaths, maxVariantPaths)}-${uiMap.nodes.length}-${uiMap.flowEdges.length}`}
+        loading={loadingMap}
+        map={uiMap}
+        mapDetail={reelPreferences.mapDetail}
+        maxVariantPaths={maxVariantPaths}
+        metric={processMapMetric}
+        minZoom={OVERVIEW_MAP_MIN_ZOOM}
+        onInit={setFlowInstance}
+        onKeyDown={handleMapKey}
+        onRetry={retryProcessMap}
+        playing={replayPlaying}
+        previewedItem={previewedItem}
+        previewIsTransient={itemPreviewIsTransient}
+        processEdges={processMap?.edges ?? []}
+        replayFrame={replayFrame}
+        routeCoverage={routeCoverage}
+        scopeCount={scopeCount}
+        selectedRoute={selectedRoute}
+        selectedStatisticActivity={selectedStatisticActivity}
+        totalActivities={processMap?.summary.activity_count ?? visibleActivities}
+        totalConnections={processMap?.summary.edge_count ?? uiMap.flowEdges.length}
+        totalVariants={variants?.total_variants ?? maxVariantPaths}
+        view={reelView}
+        visibleActivities={visibleActivities}
+        visibleReplayCounts={visibleReplayCounts}
+        visibleRoutes={topVariantPaths}
+      />
+
+      <AdvancedMapReel
+        body={{
+          bodyRef: reelBodyRef,
+          casesError,
+          casesStatus,
+          items: itemRows,
+          onFocusItem: setFocusedItemId,
+          onPreviewItem: setHoveredItemId,
+          onSelectItem: mapSelection.selectItem,
+          onSelectRoute: mapSelection.selectRoute,
+          onSelectStatisticActivity: mapSelection.selectStatistic,
+          previewedItemId,
+          profile: uiProfile,
+          replay: {
+            replay,
+            status: replayStatus,
+            error: replayError,
+            frameIndex: replayFrameIndex,
+            playing: replayPlaying,
+            speed: replaySpeed,
+            visibleMovingCount: visibleReplayCounts.moving,
+            visibleWaitingCount: visibleReplayCounts.waiting,
+            visibleRouteCoverage: routeCoverage,
+            onFrameChange: mapReplay.setFrameIndex,
+            onPlayingChange: mapReplay.setPlaying,
+            onRetry: () => void mapReplay.retry(),
+            onSpeedChange: mapReplay.setSpeed,
+          },
+          routes: routeRows,
+          selectedItemId,
+          selectedRouteId,
+          selectedStatisticActivity,
+          view: reelView,
+        }}
+        collapsed={reelPreferences.collapsed}
+        itemCount={itemRows.length}
+        itemLabel={activeFilterCount > 0 ? tr("Filtered items", "Gefilterte Vorgänge") : tr("All items", "Alle Vorgänge")}
+        onClearItem={() => mapSelection.clearItem(true)}
+        onClearRoute={() => mapSelection.clearRoute(true)}
+        onClearStatistic={() => mapSelection.clearStatistic(true)}
+        onTabKeyDown={handleReelTabKey}
+        onToggleCollapsed={reelLayout.toggleCollapsed}
+        onViewChange={selectReelView}
+        previewedItem={previewedItem}
+        previewIsTransient={itemPreviewIsTransient}
+        resize={{
+          collapsedHeight: COLLAPSED_REEL_HEIGHT,
+          minimumHeight: MIN_REEL_HEIGHT,
+          maximumHeight: MAX_REEL_HEIGHT,
+          currentHeight: reelPreferences.height,
+          collapsed: reelPreferences.collapsed,
+          onKeyDown: reelLayout.resizeWithKeyboard,
+          onPointerCancel: reelLayout.stopResize,
+          onPointerDown: reelLayout.startResize,
+          onPointerMove: reelLayout.continueResize,
+          onPointerUp: reelLayout.stopResize,
+        }}
+        routeCount={routeRows.length}
+        routeCoverage={routeCoverage}
+        scopeCount={scopeCount}
+        scopeLabel={scopeDisplayLabel}
+        selectedRoute={selectedRoute}
+        selectedStatisticActivity={selectedStatisticActivity}
+        totalVariants={variants?.total_variants ?? routeRows.length}
+        view={reelView}
+      />
     </div>
   );
 }
 
-export function StatisticsScreen() {
-  const { activeLog, profile, profileStatus, profileError, retryProfile, variants, variantsStatus, variantsError, retryVariants, setScreen } = useWorkbench();
-  const uiProfile = adaptProfile(profile, activeLog);
-  const calculatedKpis = profile?.domain_kpis ?? [];
-
-  if (profileStatus === "loading") return <section className="panel">{tr("Loading statistics...", "Kennzahlen werden geladen...")}</section>;
-  if (profileError) return <ErrorMessage message={profileError} onRetry={retryProfile} />;
-  if (!uiProfile) return <section className="panel">{tr("Add a work file to view statistics.", "Fügen Sie eine Arbeitsdatei hinzu, um Kennzahlen anzuzeigen.")}</section>;
-
-  return (
-    <div className="screen-grid">
-      <div>
-        <PageIntro title={tr("Advanced process analysis", "Erweiterte Prozessanalyse")} description={tr("Review detailed process measures and execution paths.", "Prüfen Sie detaillierte Prozesskennzahlen und Ablaufpfade.")} />
-        <OverviewTabs active="statistics" onChange={setScreen} />
-      </div>
-      <section className="panel kpi-grid">
-        <Metric className="primary-kpi" label={tr("Items", "Vorgänge")} value={uiProfile.caseCount} />
-        <Metric className="primary-kpi" label="Events" value={uiProfile.eventCount} />
-        <Metric className="primary-kpi" label={tr("Activities", "Aktivitäten")} value={uiProfile.activityCount} />
-        <Metric className="primary-kpi time-range-kpi" label={tr("Time range", "Zeitraum")} value={uiProfile.timeRange} />
-        <Metric className="primary-kpi" label={tr("Avg duration", "Ø Dauer")} value={uiProfile.averageDuration} />
-        <Metric className="primary-kpi" label={tr("Median duration", "Median-Dauer")} value={uiProfile.medianDuration} />
-      </section>
-      {calculatedKpis.length > 0 && (
-        <section className="panel domain-kpi-panel">
-          <h3>{"\u2605"} {tr("Agent-suggested domain KPIs", "Vom Agenten vorgeschlagene Domänen-KPIs")}</h3>
-          <p className="muted">{tr("Calculated when the current work file has enough matching evidence. Hover a card to see the calculation reference.", "Wird berechnet, wenn die aktuelle Arbeitsdatei genügend passende Nachweise enthält. Bewegen Sie den Mauszeiger über eine Karte, um die Berechnungsgrundlage zu sehen.")}</p>
-          <div className="domain-kpi-grid">
-            {calculatedKpis.map((kpi) => (
-              <article className="domain-kpi-card" key={kpi.label}>
-                <span>{"\u2605"} {kpi.label}</span>
-                <strong>{kpi.value}</strong>
-                <div className="domain-kpi-tooltip">
-                  <strong>{tr("Reference", "Referenz")}</strong>
-                  <p>{kpi.reference}</p>
-                </div>
-              </article>
-            ))}
-          </div>
-        </section>
-      )}
-      <Collapsible title={tr("Top activities", "Häufigste Aktivitäten")} open>
-        <Table title="" columns={[tr("Activity", "Aktivität"), "Events"]} rows={uiProfile.topActivities.slice(0, 5)} />
-      </Collapsible>
-      {variantsError && <ErrorMessage message={variantsError} onRetry={retryVariants} />}
-      <Collapsible title={tr("Variants", "Varianten")}>
-        {variantsStatus === "loading" ? (
-          <section className="panel">{tr("Loading variants...", "Varianten werden geladen...")}</section>
-        ) : variants ? (
-          <VariantTable variants={variants} limit={5} />
-        ) : (
-          <Table title="" columns={[tr("Sequence", "Sequenz"), tr("Items", "Vorgänge")]} rows={uiProfile.topVariants.slice(0, 5)} />
-        )}
-      </Collapsible>
-      <Collapsible title={tr("Compare variants", "Varianten vergleichen")}>
-        <VariantComparisonPanel logId={activeLog?.log_id ?? null} variants={variants} />
-      </Collapsible>
-      <Collapsible title={tr("Bottleneck candidates", "Engpasskandidaten")}>
-        <Table title="" columns={[tr("Transition", "Übergang"), tr("Avg waiting", "Ø Wartezeit")]} rows={uiProfile.bottlenecks.slice(0, 5)} />
-      </Collapsible>
-    </div>
-  );
+function caseFilterScopeLabel(context: CaseFilterContext, fallback: string): string {
+  const variants = context.variants?.length ? context.variants : context.variant ? [context.variant] : [];
+  if (variants.length === 1) return tr(`Route: ${shortVariant(variants[0])}`, `Route: ${shortVariant(variants[0])}`);
+  if (variants.length > 1) return tr(`${variants.length} routes`, `${variants.length} Routen`);
+  if (context.activity) return tr(`Step: ${context.activity}`, `Schritt: ${context.activity}`);
+  const count = countCaseFilters(context);
+  return count > 0
+    ? tr(
+        `${fallback} · ${count} ${count === 1 ? "condition" : "conditions"}`,
+        `${fallback} · ${count} ${count === 1 ? "Bedingung" : "Bedingungen"}`,
+      )
+    : fallback;
 }
 
-function eventElapsedLabel(previousTimestamp: string | null, timestamp: string | null): string | null {
-  if (!previousTimestamp || !timestamp) return null;
-  const elapsedSeconds = (new Date(timestamp).getTime() - new Date(previousTimestamp).getTime()) / 1000;
-  return Number.isFinite(elapsedSeconds) && elapsedSeconds >= 0 ? formatSeconds(elapsedSeconds) : null;
-}
-
-export function CasesScreen({ storyContext }: { storyContext?: StoryDestinationContext }) {
-  const {
-    cases,
-    casesStatus,
-    casesError,
-    selectedCaseFilterKey,
-    caseFilterContext,
-    setCaseFilter,
-    applyCaseFilterContext,
-    activeLog,
-    processMap,
-    processMapMetric,
-    processMapStatus,
-    processMapError,
-    setProcessMapMetric,
-    retryProcessMap,
-    selectedCase,
-    selectedCaseStatus,
-    selectedCaseError,
-    selectCase,
-  } = useWorkbench();
-  const [cohortSearch, setCohortSearch] = useState("");
-  const [sourceRow, setSourceRow] = useState<SourceRowResponse | null>(null);
-  const [sourceError, setSourceError] = useState("");
-  const [selectedEventIndex, setSelectedEventIndex] = useState(0);
-  const [autoSelectedContextKey, setAutoSelectedContextKey] = useState<string | null>(null);
-  const selectedFilter = cases?.available_filters.find((filter) => filter.key === selectedCaseFilterKey);
-  const maxPaths = Math.max(1, Math.min(200, processMap?.edges.length ?? 1));
-  const [visiblePaths, setVisiblePaths] = useState(maxPaths);
-  const selectedVisiblePaths = Math.min(visiblePaths, maxPaths);
-  const uiMap = useMemo(
-    () => adaptProcessMap(processMap, processMapMetric, selectedVisiblePaths, null),
-    [processMap, processMapMetric, selectedVisiblePaths],
-  );
-
-  useEffect(() => {
-    setVisiblePaths(maxPaths);
-  }, [maxPaths, selectedCaseFilterKey]);
-
-  const cohortIds = useMemo(() => {
-    const query = cohortSearch.trim().toLocaleLowerCase();
-    return (storyContext?.affectedCaseIds ?? []).filter((caseId) => !query || caseId.toLocaleLowerCase().includes(query));
-  }, [cohortSearch, storyContext?.affectedCaseIds]);
-  useEffect(() => {
-    if (!storyContext?.findingId || !storyContext.affectedCaseIds?.length) return;
-    const contextKey = `${storyContext.findingId}:${storyContext.caseId ?? ""}`;
-    if (autoSelectedContextKey === contextKey) return;
-    const initialCaseId = storyContext.caseId && storyContext.affectedCaseIds.includes(storyContext.caseId)
-      ? storyContext.caseId
-      : storyContext.affectedCaseIds[0];
-    setAutoSelectedContextKey(contextKey);
-    void selectCase(initialCaseId);
-  }, [autoSelectedContextKey, storyContext?.findingId, storyContext?.caseId, storyContext?.affectedCaseIds]);
-
-  useEffect(() => {
-    setSelectedEventIndex(Math.max(0, (selectedCase?.events.length ?? 1) - 1));
-    setSourceRow(null);
-  }, [selectedCase?.case_id]);
-
-  const selectedEvidence = storyContext?.evidenceRefs?.filter((reference) => reference.case_id === selectedCase?.case_id) ?? [];
-  const selectedEvent = selectedCase?.events[selectedEventIndex];
-  const mappedEventColumns = new Set([
-    cases?.mapping.case_id_column,
-    cases?.mapping.activity_column,
-    cases?.mapping.timestamp_column,
-    "source_row_number",
-  ].filter((column): column is string => Boolean(column)));
-  const selectedEventAttributes = Object.entries(selectedEvent?.attributes ?? {})
-    .filter(([column]) => !column.startsWith("_") && !mappedEventColumns.has(column));
-  const cohortExportHref = storyContext?.findingId && storyContext.affectedCaseIds
-    ? `data:application/json;charset=utf-8,${encodeURIComponent(JSON.stringify({
-      finding_id: storyContext.findingId,
-      finding_algorithm_version: storyContext.algorithmVersion,
-      scope: storyContext.scope,
-      affected_case_ids: storyContext.affectedCaseIds,
-    }, null, 2))}`
-    : "";
-
-  async function selectSource(reference: NonNullable<StoryDestinationContext["evidenceRefs"]>[number]) {
-    if (!reference.source_log_id || !reference.source_row_number) return;
-    setSourceRow(null);
-    setSourceError("");
-    try {
-      setSourceRow(await getSourceRow(reference.source_log_id, reference.source_row_number));
-    } catch (error) {
-      setSourceError(error instanceof Error ? error.message : tr("The source row could not be loaded.", "Die Quellzeile konnte nicht geladen werden."));
-    }
-  }
-
-  if (storyContext?.findingId && storyContext.affectedCaseIds) {
-    return (
-      <div className="finding-cohort-layout">
-        <section className="panel finding-cohort-list">
-          <PageIntro title={tr("Affected items", "Betroffene Vorgänge")} description={storyContext.findingTitle ?? ""} />
-          <div className="page-toolbar">
-            <label>{tr("Search affected items", "Betroffene Vorgänge suchen")}<input onChange={(event) => setCohortSearch(event.target.value)} placeholder={tr("Search by item ID", "Nach Vorgangs-ID suchen")} type="search" value={cohortSearch} /></label>
-            <a className="button-link ghost" download={`${storyContext.findingId}-affected-items.json`} href={cohortExportHref}>{tr("Export affected items", "Betroffene Vorgänge exportieren")}</a>
-          </div>
-          <p><strong>{cohortIds.length.toLocaleString(localeTag())}</strong> {tr(`of ${storyContext.affectedCaseIds.length.toLocaleString(localeTag())} affected items`, `von ${storyContext.affectedCaseIds.length.toLocaleString(localeTag())} betroffenen Vorgängen`)}</p>
-          <div className="finding-cohort-items" aria-label={tr("Affected items", "Betroffene Vorgänge")}>
-            {cohortIds.map((caseId, index) => (
-              <button aria-pressed={selectedCase?.case_id === caseId} className="process-story-list-item" data-tour={index === 0 ? "affected-case" : undefined} key={caseId} onClick={() => { setSourceRow(null); setSourceError(""); void selectCase(caseId); }} type="button">
-                <strong>{caseId}</strong>
-                <span>{tr("View timeline and source records", "Zeitverlauf und Quelldatensätze anzeigen")}</span>
-              </button>
-            ))}
-          </div>
-        </section>
-        <section className="panel finding-cohort-detail" aria-live="polite">
-          {!selectedCase && selectedCaseStatus !== "loading" && <p className="empty-state">{tr("Select an affected item to inspect its timeline and source records.", "Wählen Sie einen betroffenen Vorgang aus, um Zeitverlauf und Quelldatensätze zu prüfen.")}</p>}
-          {selectedCaseStatus === "loading" && <p>{tr("Loading item timeline…", "Vorgangsverlauf wird geladen…")}</p>}
-          {selectedCaseError && <ErrorMessage message={selectedCaseError} />}
-          {selectedCase && (
-            <>
-              <header className="finding-case-hero" data-tour="case-detail">
-                <div>
-                  <span className="eyebrow">{tr("Affected item", "Betroffener Vorgang")}</span>
-                  <h2>{selectedCase.case_id}</h2>
-                  <p>{tr("Included in", "Enthalten in")}: <strong>{storyContext.findingTitle}</strong></p>
-                </div>
-                <div className="finding-case-metrics">
-                  <span><strong>{selectedCase.event_count.toLocaleString(localeTag())}</strong>{tr(" events", " Ereignisse")}</span>
-                  <span><strong>{formatSeconds(selectedCase.duration_seconds)}</strong>{tr(" total duration", " Gesamtdauer")}</span>
-                </div>
-              </header>
-
-              <section className="finding-case-section" aria-labelledby="finding-case-timeline-title">
-                <div className="finding-case-section-title">
-                  <h3 id="finding-case-timeline-title">{tr("Item timeline", "Vorgangsverlauf")}</h3>
-                  <span>{tr("Select an event for its attributes", "Ereignis für Attribute auswählen")}</span>
-                </div>
-                <div className="finding-event-timeline" role="list">
-                  {selectedCase.events.map((event, index) => {
-                    const elapsed = eventElapsedLabel(selectedCase.events[index - 1]?.timestamp ?? null, event.timestamp);
-                    return (
-                      <button
-                        aria-pressed={selectedEventIndex === index}
-                        className="finding-event"
-                        key={`${event.activity}-${event.timestamp ?? ""}-${index}`}
-                        onClick={() => { setSelectedEventIndex(index); setSourceRow(null); }}
-                        role="listitem"
-                        type="button"
-                      >
-                        <span className="finding-event-index">{index + 1}</span>
-                        <span className="finding-event-copy">
-                          <strong>{event.activity}</strong>
-                          <small>{event.timestamp ? formatShortDateTime(event.timestamp) : tr("Time unavailable", "Zeit nicht verfügbar")}</small>
-                        </span>
-                        {elapsed && <span className="finding-event-elapsed">+{elapsed}</span>}
-                      </button>
-                    );
-                  })}
-                </div>
-              </section>
-
-              {selectedEvent && (
-                <section className="finding-event-detail" aria-live="polite">
-                  <div className="finding-case-section-title">
-                    <h3>{tr("Selected event", "Ausgewähltes Ereignis")}</h3>
-                    <span>{selectedEventIndex + 1} / {selectedCase.events.length}</span>
-                  </div>
-                  <div className="finding-event-heading">
-                    <strong>{selectedEvent.activity}</strong>
-                    <span>{selectedEvent.timestamp ? formatShortDateTime(selectedEvent.timestamp) : tr("Time unavailable", "Zeit nicht verfügbar")}</span>
-                  </div>
-                  <h4>{tr("Event attributes", "Ereignisattribute")}</h4>
-                  {selectedEventAttributes.length ? (
-                    <dl className="finding-event-attributes">
-                      {selectedEventAttributes.map(([column, value]) => <div key={column}><dt>{column}</dt><dd>{String(value ?? "")}</dd></div>)}
-                    </dl>
-                  ) : <p className="muted">{tr("No additional attributes were recorded for this event.", "Für dieses Ereignis wurden keine zusätzlichen Attribute aufgezeichnet.")}</p>}
-                </section>
-              )}
-
-              <section className="finding-case-section">
-              <div className="finding-case-section-title">
-                <h3>{tr("Finding evidence", "Nachweis zum Hinweis")}</h3>
-                <span>{tr("Open the original spreadsheet row", "Originale Tabellenzeile öffnen")}</span>
-              </div>
-              {selectedEvidence.length ? selectedEvidence.map((reference) => (
-                <button className="process-story-list-item" disabled={!reference.source_log_id || !reference.source_row_number} key={`${reference.source_log_id}:${reference.source_row_number}`} onClick={() => void selectSource(reference)} type="button">
-                  <strong>{reference.label}</strong>
-                  <span>{reference.source_filename}, {tr("row", "Zeile")} {reference.source_row_number}</span>
-                </button>
-              )) : <p className="muted">{tr("No source-row reference is included for this item; its event timeline remains available above.", "Für diesen Vorgang ist kein Quellzeilenverweis enthalten; der Ereignisverlauf bleibt oben verfügbar.")}</p>}
-              {sourceError && <ErrorMessage message={sourceError} />}
-              {sourceRow && (
-                <details className="finding-source-row" open>
-                  <summary>{tr("Original row values", "Werte der Originalzeile")}</summary>
-                  <dl className="process-story-source-values">
-                    {Object.entries(sourceRow.values).map(([column, value]) => <div key={column}><dt>{column}</dt><dd>{String(value ?? "")}</dd></div>)}
-                  </dl>
-                </details>
-              )}
-              </section>
-            </>
-          )}
-        </section>
-      </div>
-    );
-  }
-
-  return (
-    <div className="cases-layout">
-      <section className="panel table-panel">
-        <PageIntro title={tr("Items", "Vorgänge")} description={tr("Filter item groups and inspect the filtered process map.", "Filtern Sie Vorgangsgruppen und prüfen Sie die gefilterte Prozesskarte.")} />
-        <div className="case-filter-card">
-          <h3>{tr("Filter items", "Vorgänge filtern")}</h3>
-          <CaseFilterGroups
-            filters={cases?.available_filters ?? []}
-            selected={selectedCaseFilterKey}
-            onSelect={setCaseFilter}
-          />
-          <CaseFilterForm
-            context={caseFilterContext}
-            logId={activeLog?.log_id ?? null}
-            onApply={applyCaseFilterContext}
-          />
-        </div>
-        {casesStatus === "loading" && <p className="muted">{tr("Loading items...", "Vorgänge werden geladen...")}</p>}
-        {casesError && <ErrorMessage message={casesError} />}
-        <section className="case-filter-summary">
-          <h3>{selectedFilter?.label ?? (selectedCaseFilterKey === "custom" ? tr("Custom filter", "Benutzerdefinierter Filter") : tr("All items", "Alle Vorgänge"))}</h3>
-          <strong>{(cases?.filtered_cases ?? 0).toLocaleString()}</strong>
-          <p className="muted">{tr("matching items from", "passende Vorgänge von")} {(cases?.total_cases ?? 0).toLocaleString(localeTag())} {tr("total items", "Vorgängen insgesamt")}</p>
-          {selectedFilter && <p>{selectedFilter.description}</p>}
-          <ActiveFilterSummary context={caseFilterContext} />
-          {casesStatus === "loaded" && cases?.filtered_cases === 0 && (
-            <p className="empty-guidance">{tr("No items match these filters. Widen the date or duration range, or clear one condition.", "Keine Vorgänge entsprechen diesen Filtern. Erweitern Sie den Datums- oder Dauerbereich oder entfernen Sie eine Bedingung.")}</p>
-          )}
-        </section>
-      </section>
-      <section className="panel case-detail">
-        <div className="page-toolbar">
-          <div>
-            <h3>{selectedFilter?.label ?? (selectedCaseFilterKey === "custom" ? tr("Custom filter", "Benutzerdefinierter Filter") : tr("All items", "Alle Vorgänge"))} {tr("process map", "Prozesskarte")}</h3>
-            <p className="muted">{tr("This map reflects the selected item filter.", "Diese Karte berücksichtigt den ausgewählten Vorgangsfilter.")}</p>
-          </div>
-          <div className="segmented">
-            <MetricToggle metric="frequency" active={processMapMetric} onSelect={setProcessMapMetric} />
-            <MetricToggle metric="performance" active={processMapMetric} onSelect={setProcessMapMetric} />
-          </div>
-          <label className="inline-slider">
-            Paths <strong>{selectedVisiblePaths}</strong>
-            <input
-              max={maxPaths}
-              min={1}
-              onChange={(event) => setVisiblePaths(Number(event.target.value))}
-              type="range"
-              value={selectedVisiblePaths}
-            />
-          </label>
-        </div>
-        {processMapError && <ErrorMessage message={processMapError} onRetry={retryProcessMap} />}
-        <div className="case-map">
-          {processMapStatus === "loading" && <MapLoadingOverlay label={tr("Updating filtered map...", "Gefilterte Karte wird aktualisiert...")} />}
-          {uiMap.nodes.length ? (
-            <ReactFlow
-              edges={uiMap.flowEdges}
-              key={`${JSON.stringify(processMap?.filter_context)}-${processMapMetric}-${selectedVisiblePaths}-${uiMap.nodes.length}-${uiMap.flowEdges.length}`}
-              fitView
-              fitViewOptions={{ maxZoom: 1.3, minZoom: 0.04, padding: 0.03 }}
-              minZoom={0.04}
-              nodes={uiMap.nodes}
-              nodesConnectable={false}
-              nodesDraggable={false}
-              edgeTypes={edgeTypes}
-              nodeTypes={nodeTypes}
-              proOptions={{ hideAttribution: true }}
-            >
-              <Background />
-              <Controls />
-            </ReactFlow>
-        ) : (
-            <p className="muted">{tr("No process map available for this filter.", "Für diesen Filter ist keine Prozesskarte verfügbar.")}</p>
-          )}
-        </div>
-      </section>
-    </div>
-  );
-}
-
-function CaseFilterForm({
-  context,
-  logId,
-  onApply,
-}: {
-  context: CaseFilterContext;
-  logId: string | null;
-  onApply: (context: CaseFilterContext) => Promise<void>;
-}) {
-  const [metadata, setMetadata] = useState<CaseFilterMetadataResponse | null>(null);
-  const [metadataError, setMetadataError] = useState("");
-  const [draft, setDraft] = useState({
-    startTime: context.start_time ?? "",
-    endTime: context.end_time ?? "",
-    variant: context.variant ?? "",
-    activity: context.activity ?? "",
-    minHours: context.min_duration_seconds ? String(context.min_duration_seconds / 3600) : "",
-    maxHours: context.max_duration_seconds ? String(context.max_duration_seconds / 3600) : "",
-    attributeColumn: context.attribute_column ?? "",
-    attributeValue: context.attribute_value ?? "",
-  });
-
-  useEffect(() => {
-    if (!logId) return;
-    getCaseFilterOptions(logId, draft.attributeColumn || undefined)
-      .then(setMetadata)
-      .catch((error) => setMetadataError(error instanceof Error ? error.message : "Could not load filter choices."));
-  }, [logId, draft.attributeColumn]);
-
-  const timeMin = toDateTimeInput(metadata?.time_start);
-  const timeMax = toDateTimeInput(metadata?.time_end);
-  const durationMinHours = secondsToHours(metadata?.duration_min_seconds);
-  const durationMaxHours = secondsToHours(metadata?.duration_max_seconds);
-  const invalidTimeRange = Boolean(draft.startTime && draft.endTime && draft.startTime > draft.endTime);
-  const invalidDurationRange = Boolean(
-    draft.minHours && draft.maxHours && Number(draft.minHours) > Number(draft.maxHours),
-  );
-  const invalidAttribute = Boolean(draft.attributeColumn && !draft.attributeValue);
-  const invalid = invalidTimeRange || invalidDurationRange || invalidAttribute;
-
-  function apply() {
-    void onApply({
-      start_time: draft.startTime || null,
-      end_time: draft.endTime || null,
-      variant: draft.variant || null,
-      activity: draft.activity || null,
-      min_duration_seconds: draft.minHours ? Number(draft.minHours) * 3600 : null,
-      max_duration_seconds: draft.maxHours ? Number(draft.maxHours) * 3600 : null,
-      attribute_column: draft.attributeColumn || null,
-      attribute_value: draft.attributeValue || null,
-    });
-  }
-
-  function clear() {
-    setDraft({
-      startTime: "",
-      endTime: "",
-      variant: "",
-      activity: "",
-      minHours: "",
-      maxHours: "",
-      attributeColumn: "",
-      attributeValue: "",
-    });
-    void onApply({ preset: "all" });
-  }
-
-  return (
-    <details className="advanced-case-filters">
-      <summary>{tr("More filters", "Weitere Filter")}</summary>
-      <p className="filter-help">{tr("Choices and limits come from this work file.", "Auswahl und Grenzen stammen aus dieser Arbeitsdatei.")}</p>
-      {metadataError && <ErrorMessage message={metadataError} />}
-      <div className="case-filter-fields">
-        <label>{tr("From", "Von")}<input max={timeMax} min={timeMin} type="datetime-local" value={draft.startTime} onChange={(event) => setDraft({ ...draft, startTime: event.target.value })} /></label>
-        <label>{tr("To", "Bis")}<input max={timeMax} min={timeMin} type="datetime-local" value={draft.endTime} onChange={(event) => setDraft({ ...draft, endTime: event.target.value })} /></label>
-        <label>{tr("Activity", "Aktivität")}<select value={draft.activity} onChange={(event) => setDraft({ ...draft, activity: event.target.value })}><option value="">{tr("Any activity", "Beliebige Aktivität")}</option>{metadata?.activities.map((item) => <option key={item.value} value={item.value}>{item.value} ({item.case_count})</option>)}</select></label>
-        <label>{tr("Variant", "Variante")}<select value={draft.variant} onChange={(event) => setDraft({ ...draft, variant: event.target.value })}><option value="">{tr("Any execution path", "Beliebiger Ablaufpfad")}</option>{metadata?.variants.map((item) => <option key={item.value} value={item.value}>{shortVariant(item.value)} ({item.case_count})</option>)}</select></label>
-        <label>{tr("Minimum duration (hours)", "Mindestdauer (Stunden)")}<input max={durationMaxHours} min={durationMinHours} step="0.1" type="number" value={draft.minHours} onChange={(event) => setDraft({ ...draft, minHours: event.target.value })} /></label>
-        <label>{tr("Maximum duration (hours)", "Höchstdauer (Stunden)")}<input max={durationMaxHours} min={durationMinHours} step="0.1" type="number" value={draft.maxHours} onChange={(event) => setDraft({ ...draft, maxHours: event.target.value })} /></label>
-        <label>{tr("Attribute", "Attribut")}<select value={draft.attributeColumn} onChange={(event) => setDraft({ ...draft, attributeColumn: event.target.value, attributeValue: "" })}><option value="">{tr("No attribute", "Kein Attribut")}</option>{metadata?.attribute_columns.map((column) => <option key={column}>{column}</option>)}</select></label>
-        <label>{tr("Attribute value", "Attributwert")}<select disabled={!draft.attributeColumn} value={draft.attributeValue} onChange={(event) => setDraft({ ...draft, attributeValue: event.target.value })}><option value="">{tr("Choose a value", "Wert auswählen")}</option>{metadata?.attribute_values.map((item) => <option key={item.value} value={item.value}>{item.value} ({item.case_count})</option>)}</select></label>
-      </div>
-      <div className="filter-presets">
-        <button onClick={() => setDraft({ ...draft, startTime: timeMin, endTime: timeMax })} type="button">{tr("All records", "Alle Einträge")}</button>
-        {metadata?.duration_p50_seconds != null && <button onClick={() => setDraft({ ...draft, minHours: secondsToHours(metadata.duration_p50_seconds) })} type="button">{tr("At least median", "Mindestens Median")}</button>}
-        {metadata?.duration_p80_seconds != null && <button onClick={() => setDraft({ ...draft, minHours: secondsToHours(metadata.duration_p80_seconds) })} type="button">{tr("Slowest 20%", "Langsamste 20 %")}</button>}
-        {metadata?.duration_p95_seconds != null && <button onClick={() => setDraft({ ...draft, minHours: secondsToHours(metadata.duration_p95_seconds) })} type="button">{tr("Slowest 5%", "Langsamste 5 %")}</button>}
-      </div>
-      {invalid && <p className="filter-validation">{tr("Check the selected range and complete the attribute value.", "Prüfen Sie den ausgewählten Bereich und ergänzen Sie den Attributwert.")}</p>}
-      <div className="filter-actions">
-        <button className="primary-button" disabled={invalid} onClick={apply} type="button">{tr("Apply filters", "Filter anwenden")}</button>
-        <button onClick={clear} type="button">{tr("Clear", "Zurücksetzen")}</button>
-      </div>
-    </details>
-  );
-}
-
-export function ActiveFilterSummary({ context }: { context: CaseFilterContext }) {
-  const labels = [
-    context.start_time && `From ${formatShortDateTime(context.start_time)}`,
-    context.end_time && `To ${formatShortDateTime(context.end_time)}`,
-    context.activity && `Activity: ${context.activity}`,
-    context.variant && `Variant: ${shortVariant(context.variant)}`,
-    context.min_duration_seconds != null && `Min ${formatSeconds(context.min_duration_seconds)}`,
-    context.max_duration_seconds != null && `Max ${formatSeconds(context.max_duration_seconds)}`,
-    context.attribute_column && context.attribute_value && `${context.attribute_column}: ${context.attribute_value}`,
-  ].filter(Boolean) as string[];
-  return labels.length ? <div className="active-filter-chips">{labels.map((label) => <span key={label}>{label}</span>)}</div> : null;
-}
-
-function toDateTimeInput(value?: string | null): string {
-  return value ? value.slice(0, 16) : "";
-}
-
-function secondsToHours(value?: number | null): string {
-  return value == null ? "" : String(Math.round(value / 360) / 10);
-}
-
-function shortVariant(value: string): string {
-  return value.length > 62 ? `${value.slice(0, 59)}...` : value;
+function processReplayEdgeKey(source: string, target: string): string {
+  return `${source}\u0000${target}`;
 }

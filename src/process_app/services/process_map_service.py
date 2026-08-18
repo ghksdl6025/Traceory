@@ -10,11 +10,9 @@ from process_app.schemas.api_process_map import (
     ProcessMapResponse,
     ProcessMapSummary,
 )
-from process_app.services.log_profile_service import (
-    detect_log_mapping,
-    _apply_case_filter_context,
-)
 from process_app.services.analysis_cache import AnalysisCache
+from process_app.services.case_scope import apply_case_filter_context
+from process_app.services.log_profile_service import detect_log_mapping
 from process_app.services.log_service import LogService
 
 
@@ -65,7 +63,7 @@ class ProcessMapService:
 
         work, timestamp_ok = _sorted_events(df, mapping)
         suggested_filters = log.process_context.suggested_case_filters if log.process_context else []
-        work = _apply_case_filter_context(work, mapping, context, suggested_filters)
+        work = apply_case_filter_context(work, mapping, context, suggested_filters)
         if work.empty and any(value is not None for value in context.model_dump().values()):
             warnings.append("filter_returned_no_cases")
 

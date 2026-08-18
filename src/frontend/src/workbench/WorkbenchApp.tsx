@@ -15,7 +15,9 @@ import { adaptProcessStory } from "../features/process-story/adapter";
 import { presentApproval } from "../adapters/approvalAdapter";
 import { OnboardingGuide } from "./OnboardingGuide";
 import { AgentScreen, ArtifactsScreen } from "./WorkbenchAgent";
-import { CasesScreen, MapScreen, StatisticsScreen } from "./WorkbenchAnalysis";
+import { MapScreen } from "./WorkbenchAnalysis";
+import { CasesScreen } from "./WorkbenchCases";
+import { StatisticsScreen } from "./WorkbenchStatistics";
 import { ImportScreen, LogsScreen } from "./WorkbenchImport";
 import { SettingsScreen, UpdateDialog } from "./WorkbenchSettings";
 import { HeaderLanguageMenu, MoreNavigation, StatusPill, readUiError } from "./WorkbenchUi";
@@ -67,6 +69,33 @@ function workbenchTour(screen: ScreenId): GuidedTourStep[] {
   const [title, body] = content[screen];
   const pageStep = { title, body };
   if (screen === "import") return [pageStep];
+  if (screen === "map") return [
+    {
+      selector: '[data-tour="advanced-scope"]',
+      title: tr("Start with the current scope", "Mit dem aktuellen Umfang beginnen"),
+      body: tr("This count tells you which work items every map, route, statistic, and replay currently includes.", "Diese Zahl zeigt, welche Vorgänge Karte, Routen, Kennzahlen und Wiedergabe aktuell enthalten."),
+    },
+    {
+      selector: '[data-tour="advanced-metric"]',
+      title: tr("Change what the map emphasizes", "Kartenschwerpunkt ändern"),
+      body: tr("Frequency shows the common flow. Waiting time brings longer waits forward.", "Häufigkeit zeigt den typischen Ablauf. Wartezeit hebt längere Wartezeiten hervor."),
+    },
+    {
+      selector: '[data-tour="advanced-map"]',
+      title: tr("The map adjusts itself", "Die Karte passt sich selbst an"),
+      body: tr("Choose a route, item, or activity and Traceory fits the relevant path. Use 0 only when you want to reset the view.", "Wählen Sie Route, Vorgang oder Aktivität. Traceory passt den passenden Pfad ein. Mit 0 setzen Sie die Ansicht zurück."),
+    },
+    {
+      selector: '[data-tour="advanced-reel"]',
+      title: tr("Keep the same scope while changing views", "Ansicht wechseln, Umfang behalten"),
+      body: tr("Routes, replay, statistics, and items all use the same filtered work. Drag the handle when you need more room.", "Routen, Wiedergabe, Kennzahlen und Vorgänge verwenden denselben Filterumfang. Ziehen Sie den Griff, wenn Sie mehr Platz brauchen."),
+    },
+    {
+      selector: '[data-tour="advanced-replay"]',
+      title: tr("Replay all filtered work", "Alle gefilterten Vorgänge wiedergeben"),
+      body: tr("Replay animates the current set of work items. Hover or focus a row to preview its path; click it to keep the highlight. Neither action changes the filter.", "Die Wiedergabe animiert den aktuellen Vorgangsumfang. Zeigen oder fokussieren Sie eine Zeile für eine Pfadvorschau; klicken Sie zum Fixieren. Der Filter bleibt unverändert."),
+    },
+  ];
   return [
     pageStep,
     {
@@ -107,7 +136,7 @@ export function WorkbenchApp() {
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [updateProgress, setUpdateProgress] = useState<UpdateProgress | null>(null);
   const [showUpdate, setShowUpdate] = useState(false);
-  const [tourReplay, setTourReplay] = useState(0);
+  const [tourReplay, setTourReplay] = useState<{ screen: ScreenId; token: number } | null>(null);
   const [showOnboarding, setShowOnboarding] = useState(
     () => window.localStorage.getItem(ONBOARDING_STORAGE_KEY) !== "true",
   );
@@ -307,7 +336,7 @@ export function WorkbenchApp() {
   }
 
   return (
-    <div className="workbench-shell">
+    <div className={`workbench-shell${screen === "map" && !legacyNavigation ? " is-map-workspace" : ""}${legacyNavigation ? " is-legacy-navigation" : ""}`}>
       <a className="skip-link" href="#workbench-main">{tr("Skip to main content", "Zum Hauptinhalt springen")}</a>
       <nav aria-label={tr("Primary navigation", "Hauptnavigation")} className="nav-rail">
         <div className="brand-lockup">
@@ -332,11 +361,11 @@ export function WorkbenchApp() {
           </>
         ) : (
           <>
-            {storyHref("home") ? <button className="nav-item" onClick={() => openStory("home")} type="button"><Home aria-hidden="true" size={19} /><span>{tr("Home", "Start")}</span></button> : <button className={screen === "import" ? "nav-item active" : "nav-item"} onClick={() => setScreen("import")} type="button"><Home aria-hidden="true" size={19} /><span>{tr("Home", "Start")}</span></button>}
-            {processHref ? <button className="nav-item" onClick={() => navigateInApp(processHref)} type="button"><Route aria-hidden="true" size={19} /><span>{tr("Process", "Prozess")}</span></button> : <button aria-describedby="process-nav-help" className="nav-item" disabled title={tr("Add a work file first", "Fügen Sie zuerst eine Arbeitsdatei hinzu")} type="button"><Route aria-hidden="true" size={19} /><span>{tr("Process", "Prozess")}</span></button>}
+            {storyHref("home") ? <button aria-label={tr("Home", "Start")} className="nav-item" onClick={() => openStory("home")} type="button"><Home aria-hidden="true" size={19} /><span>{tr("Home", "Start")}</span></button> : <button aria-label={tr("Home", "Start")} className={screen === "import" ? "nav-item active" : "nav-item"} onClick={() => setScreen("import")} type="button"><Home aria-hidden="true" size={19} /><span>{tr("Home", "Start")}</span></button>}
+            {processHref ? <button aria-label={tr("Process", "Prozess")} className="nav-item" onClick={() => navigateInApp(processHref)} type="button"><Route aria-hidden="true" size={19} /><span>{tr("Process", "Prozess")}</span></button> : <button aria-describedby="process-nav-help" aria-label={tr("Process", "Prozess")} className="nav-item" disabled title={tr("Add a work file first", "Fügen Sie zuerst eine Arbeitsdatei hinzu")} type="button"><Route aria-hidden="true" size={19} /><span>{tr("Process", "Prozess")}</span></button>}
             <span className="sr-only" id="process-nav-help">{tr("Add a work file to open the process.", "Fügen Sie eine Arbeitsdatei hinzu, um den Prozess zu öffnen.")}</span>
             <div className="nav-section-label">{tr("More", "Mehr")}</div>
-            {storyHref("files") ? <button className="nav-item" onClick={() => openStory("files")} type="button"><FileSpreadsheet aria-hidden="true" size={19} /><span>{tr("Files & data", "Dateien & Daten")}</span></button> : <button className="nav-item" disabled title={tr("Add a work file first", "Fügen Sie zuerst eine Arbeitsdatei hinzu")} type="button"><FileSpreadsheet aria-hidden="true" size={19} /><span>{tr("Files & data", "Dateien & Daten")}</span></button>}
+            {storyHref("files") ? <button aria-label={tr("Files and data", "Dateien und Daten")} className="nav-item" onClick={() => openStory("files")} type="button"><FileSpreadsheet aria-hidden="true" size={19} /><span>{tr("Files & data", "Dateien & Daten")}</span></button> : <button aria-label={tr("Files and data", "Dateien und Daten")} className="nav-item" disabled title={tr("Add a work file first", "Fügen Sie zuerst eine Arbeitsdatei hinzu")} type="button"><FileSpreadsheet aria-hidden="true" size={19} /><span>{tr("Files & data", "Dateien & Daten")}</span></button>}
           </>
         )}
         <MoreNavigation
@@ -377,7 +406,7 @@ export function WorkbenchApp() {
               <span className={`pill approval-${approvalPresentation.tone}`}>{approvalPresentation.statusLabel}</span>
             )}
             {activeLog && screen !== "import" && (
-              <button className="header-new-action" onClick={() => setScreen("import")} title={tr("Start a new analysis", "Neue Analyse starten")} type="button"><Plus aria-hidden="true" size={17} /><span>{tr("New analysis", "Neue Analyse")}</span></button>
+              <button aria-label={tr("Start a new analysis", "Neue Analyse starten")} className="header-new-action" onClick={() => setScreen("import")} title={tr("Start a new analysis", "Neue Analyse starten")} type="button"><Plus aria-hidden="true" size={17} /><span>{tr("New analysis", "Neue Analyse")}</span></button>
             )}
             <button aria-current={screen === "logs" ? "page" : undefined} aria-label={tr("History", "Verlauf")} className={`ghost header-utility-action${screen === "logs" ? " active" : ""}`} onClick={() => setScreen("logs")} title={tr("History", "Verlauf")} type="button"><Clock3 aria-hidden="true" size={17} /><span className="header-action-label">{tr("History", "Verlauf")}</span></button>
             <span aria-hidden="true" className="header-actions-divider" />
@@ -389,7 +418,7 @@ export function WorkbenchApp() {
               </div>
             </details>
             <HeaderLanguageMenu locale={locale} onChange={changeLocale} />
-            <button aria-label={tr("Guide to this page", "Anleitung zu dieser Seite")} className="ghost icon-button header-guide-action" onClick={() => setTourReplay((value) => value + 1)} title={tr("Guide to this page", "Anleitung zu dieser Seite")} type="button"><CircleHelp aria-hidden="true" size={18} /></button>
+            <button aria-label={tr("Guide to this page", "Anleitung zu dieser Seite")} className="ghost icon-button header-guide-action" onClick={() => setTourReplay((current) => ({ screen, token: (current?.token ?? 0) + 1 }))} title={tr("Guide to this page", "Anleitung zu dieser Seite")} type="button"><CircleHelp aria-hidden="true" size={18} /></button>
             <button aria-current={screen === "settings" ? "page" : undefined} aria-label={tr("Settings", "Einstellungen")} className={`ghost icon-button header-guide-action${screen === "settings" ? " active" : ""}`} onClick={() => setScreen("settings")} title={tr("Settings", "Einstellungen")} type="button"><SettingsIcon aria-hidden="true" size={18} /></button>
           </div>
         </header>
@@ -443,7 +472,7 @@ export function WorkbenchApp() {
         autoOpen={false}
         enabled={!showOnboarding && !showUpdate}
         onTry={screen === "import" ? () => startInteractiveWalkthrough(0) : undefined}
-        replayToken={tourReplay}
+        replayToken={tourReplay?.screen === screen ? tourReplay.token : 0}
         steps={workbenchTour(screen)}
         tourId={`workbench:${screen}`}
       />

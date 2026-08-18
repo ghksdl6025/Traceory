@@ -6,7 +6,10 @@ const types = source("types/api.ts");
 const adapter = source("adapters/approvalAdapter.ts");
 const hook = source("features/approval/useApprovalResource.ts");
 const panel = source("features/approval/ApprovalPanel.tsx");
-const provider = source("workbench/WorkbenchProvider.tsx");
+const provider = [
+  source("workbench/WorkbenchProvider.tsx"),
+  source("workbench/useWorkbenchRuntime.ts"),
+].join("\n");
 const agent = source("workbench/WorkbenchAgent.tsx");
 const app = source("workbench/WorkbenchApp.tsx");
 

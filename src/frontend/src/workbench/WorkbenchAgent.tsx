@@ -30,7 +30,7 @@ import { ApprovalPanel } from "../features/approval/ApprovalPanel";
 import { ToolProposalPanel } from "../features/tool-proposal/ToolProposalPanel";
 import { useWorkbench } from "./WorkbenchProvider";
 
-import { ActiveFilterSummary } from "./WorkbenchAnalysis";
+import { ActiveFilterSummary } from "./CaseFilters";
 import { AgentQuestionBox, ErrorMessage, PageIntro, readUiError } from "./WorkbenchUi";
 
 export function AgentScreen() {

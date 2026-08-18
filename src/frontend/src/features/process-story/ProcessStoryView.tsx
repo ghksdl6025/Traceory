@@ -1,31 +1,20 @@
 import { Background, Controls, ReactFlow } from "@xyflow/react";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { CircleHelp, ListChecks, LoaderCircle, RotateCcw, Route, TriangleAlert } from "lucide-react";
+import { useMemo, useState } from "react";
+import { CircleHelp, ListChecks, RotateCcw, Route, TriangleAlert } from "lucide-react";
 import { adaptProcessMap } from "../../adapters/processMapAdapter";
 import { formatSeconds } from "../../adapters/profileAdapter";
-import {
-  runAssistantText,
-  snapshotRunOutcome,
-} from "../../adapters/runAdapter";
-import { getCaseDetail } from "../../api/cases";
-import { clearFindingReview, createJourney, getJourney, getJourneyByGeneratedLog, remeasureFinding, saveFindingReview } from "../../api/journeys";
-import { getProcessMap, getSourceRow, listLogs } from "../../api/logs";
-import { submitRuntimeQuery } from "../../api/runtime";
-import { cancelRun, getRun, getRunEvents } from "../../api/runs";
-import { ApiError } from "../../api/client";
-import { getVariants } from "../../api/variants";
-import { useRunPolling } from "../../hooks/useRunPolling";
-import { useApprovalResource } from "../approval/useApprovalResource";
-import { useToolProposalResource } from "../tool-proposal/useToolProposalResource";
-import { edgeTypes, nodeTypes } from "../process-map/ProcessMapGraph";
-import { readRunIdFromUrl, replaceCurrentRunUrl } from "../../navigation/runUrl";
+import { edgeTypes, nodeTypes, ProcessMapViewportBridge } from "../process-map/ProcessMapGraph";
+import { replaceCurrentRunUrl } from "../../navigation/runUrl";
 import { localeTag, tr } from "../../locale";
-import type { CaseDetailResponse, FindingRemeasureResponse, FindingReviewRecord, FindingReviewRequest, LogUploadResponse, ProcessMapMetric, ProcessMapResponse, RunEvent, RunResultResponse, SourceRowResponse, VariantListResponse } from "../../types/api";
+import type { FindingReviewRequest } from "../../types/api";
 import type { ProcessStoryViewModel } from "./adapter";
-import { phaseStatus, type AskPhase, type AskPhaseStatus } from "./runPhase";
 import { StoryError, StoryMessage } from "./StoryStates";
 import { StoryInterpretation } from "./StoryInterpretation";
-import { StoryConversation, type ConversationEvidenceSummary, type ConversationMessage } from "./StoryConversation";
+import { sourceReferenceKey, useProcessStorySelection } from "./useProcessStorySelection";
+import { useProcessStoryMap } from "./useProcessStoryMap";
+import { useFindingReviews } from "./useFindingReviews";
+import { ProcessStoryAsk } from "./ProcessStoryAsk";
+import { findingDestinationHref as buildFindingDestinationHref } from "./processStoryNavigation";
 
 export type ProcessStoryDisplayState = "ready" | "loading" | "empty" | "degraded" | "failed";
 
@@ -38,7 +27,6 @@ type ProcessStoryViewProps = {
   priorityLoading?: boolean;
 };
 
-type EvidenceRef = ProcessStoryViewModel["findings"][number]["evidenceRefs"][number];
 type FindingType = ProcessStoryViewModel["findings"][number]["findingType"];
 
 const findingReviewNotes: Record<FindingType, [string, string]> = {
@@ -48,9 +36,6 @@ const findingReviewNotes: Record<FindingType, [string, string]> = {
   unresolved: ["The work may still have been in progress when the data ended.", "Die Vorgänge waren am Ende der Daten möglicherweise noch in Bearbeitung."],
 };
 
-function sourceReferenceKey(reference: EvidenceRef): string {
-  return `${reference.source_log_id ?? ""}:${reference.source_row_number ?? ""}`;
-}
 
 function formatStoryDate(value: string | null): string {
   if (!value) return tr("Unavailable", "Nicht verfügbar");
@@ -70,416 +55,52 @@ function plainSegmentValue(value: string): string {
   return value;
 }
 
-type StorySelectionKind = "stage" | "finding" | "case" | "source";
-
-function updateStorySelection(kind?: StorySelectionKind, id?: string, contextFindingId?: string | null): void {
-  const params = new URLSearchParams(window.location.search);
-  for (const key of ["stage", "finding", "case", "source", "context_finding"]) params.delete(key);
-  if (kind && id) params.set(kind, id);
-  if ((kind === "case" || kind === "source") && contextFindingId) params.set("context_finding", contextFindingId);
-  window.history.pushState({}, "", `${window.location.pathname}?${params.toString()}${window.location.hash}`);
-  window.dispatchEvent(new PopStateEvent("popstate"));
-}
-
-const emptyReviewDraft: FindingReviewRequest = {
-  status: "new",
-  note: "",
-  next_check: "",
-  review_after: "",
-  expected_direction: "unknown",
-  user_confirmed_target: null,
-  verdict: null,
-  correction: null,
-};
-
 export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry, loadingMessage, priorityLoading = false }: ProcessStoryViewProps) {
-  const [selectedStageId, setSelectedStageId] = useState<string | null>(null);
-  const [selectedFindingId, setSelectedFindingId] = useState<string | null>(null);
-  const [selectedCaseId, setSelectedCaseId] = useState<string | null>(null);
-  const [caseDetail, setCaseDetail] = useState<CaseDetailResponse | null>(null);
-  const [caseError, setCaseError] = useState("");
-  const [sourceReference, setSourceReference] = useState<EvidenceRef | null>(null);
-  const [invalidSelection, setInvalidSelection] = useState(false);
-  const [sourceRow, setSourceRow] = useState<SourceRowResponse | null>(null);
-  const [sourceError, setSourceError] = useState("");
-  const [question, setQuestion] = useState("");
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [useWebSources, setUseWebSources] = useState(false);
-  const [conversationId, setConversationId] = useState<string | null>(null);
-  const [conversation, setConversation] = useState<ConversationMessage[]>([]);
-  const [runtimeRunId, setRuntimeRunId] = useState<string | null>(null);
-  const [runRestoreStatus, setRunRestoreStatus] = useState<"idle" | "loading" | "restored">("idle");
-  const [selectedApprovalId, setSelectedApprovalId] = useState<string | null>(null);
-  const [selectedToolProposalId, setSelectedToolProposalId] = useState<string | null>(null);
-  const [runtimeEvents, setRuntimeEvents] = useState<RunEvent[]>([]);
-  const [runtimeError, setRuntimeError] = useState("");
-  const [isCancelling, setIsCancelling] = useState(false);
-  const [processMap, setProcessMap] = useState<ProcessMapResponse | null>(null);
-  const [variants, setVariants] = useState<VariantListResponse | null>(null);
-  const [processMapMetric, setProcessMapMetric] = useState<ProcessMapMetric>("frequency");
-  const [showProcessMap, setShowProcessMap] = useState(false);
-  const [mapError, setMapError] = useState("");
+  const storySelection = useProcessStorySelection(story);
+  const {
+    selectedStageId,
+    selectedFindingId,
+    selectedCaseId,
+    caseDetail,
+    caseError,
+    sourceReference,
+    invalidSelection,
+    sourceRow,
+    sourceError,
+  } = storySelection;
+  const storyMap = useProcessStoryMap(
+    story?.generatedLogId ?? null,
+    story?.findings.find((finding) => finding.findingId === selectedFindingId)?.findingType,
+  );
+  const {
+    processMap,
+    variants,
+    metric: processMapMetric,
+    setMetric: setProcessMapMetric,
+    visible: showProcessMap,
+    setVisible: setShowProcessMap,
+    error: mapError,
+  } = storyMap;
+  const findingReview = useFindingReviews(story, selectedFindingId, onRetry);
+  const {
+    reviews: findingReviews,
+    draft: reviewDraft,
+    setDraft: setReviewDraft,
+    state: reviewState,
+    error: reviewError,
+    inferenceCorrection,
+    setInferenceCorrection,
+    inferenceFeedbackState,
+    inferenceFeedbackError,
+    followupLogs,
+    followupLogId,
+    setFollowupLogId,
+    remeasurement,
+    remeasureState,
+    remeasureError,
+  } = findingReview;
+  const [askResetKey, setAskResetKey] = useState(0);
   const [affectedCaseLimit, setAffectedCaseLimit] = useState(5);
-  const [findingReviews, setFindingReviews] = useState<Record<string, FindingReviewRecord>>({});
-  const [reviewJourneyId, setReviewJourneyId] = useState<string | null>(null);
-  const [reviewDraft, setReviewDraft] = useState<FindingReviewRequest>(emptyReviewDraft);
-  const [reviewState, setReviewState] = useState<"idle" | "loading" | "saving" | "error">("idle");
-  const [reviewError, setReviewError] = useState("");
-  const [inferenceCorrection, setInferenceCorrection] = useState("");
-  const [inferenceFeedbackState, setInferenceFeedbackState] = useState<"idle" | "saving" | "saved" | "error">("idle");
-  const [inferenceFeedbackError, setInferenceFeedbackError] = useState("");
-  const [followupLogs, setFollowupLogs] = useState<LogUploadResponse[]>([]);
-  const [followupLogId, setFollowupLogId] = useState("");
-  const [remeasurement, setRemeasurement] = useState<FindingRemeasureResponse | null>(null);
-  const [remeasureState, setRemeasureState] = useState<"idle" | "loading" | "error">("idle");
-  const [remeasureError, setRemeasureError] = useState("");
-  const restoredRunKeyRef = useRef<string | null>(null);
-  const runRestoreRequestRef = useRef<{ key: string; promise: Promise<RunResultResponse> } | null>(null);
-  const requestedUrlRunId = readRunIdFromUrl();
-  const polledRun = useRunPolling(runtimeRunId);
-  const approvalResource = useApprovalResource(selectedApprovalId);
-  const toolProposalResource = useToolProposalResource(selectedToolProposalId);
-
-  useEffect(() => {
-    if (!story) {
-      setFindingReviews({});
-      setReviewJourneyId(null);
-      return;
-    }
-    let current = true;
-    setReviewState("loading");
-    setReviewError("");
-    const loadJourney = story.journeyId.startsWith("log:")
-      ? getJourneyByGeneratedLog(story.generatedLogId)
-      : getJourney(story.journeyId);
-    loadJourney
-      .then((journey) => {
-        if (!current) return;
-        setReviewJourneyId(journey.journey_id);
-        setFindingReviews(journey.finding_reviews ?? {});
-        setReviewState("idle");
-      })
-      .catch((error: unknown) => {
-        if (!current) return;
-        if (story.journeyId.startsWith("log:")) {
-          setReviewJourneyId(null);
-          setFindingReviews({});
-          setReviewState("idle");
-        } else {
-          setReviewState("error");
-          setReviewError(error instanceof Error ? error.message : "Saved reviews could not be loaded.");
-        }
-      });
-    return () => { current = false; };
-  }, [story?.journeyId]);
-
-  useEffect(() => {
-    const review = selectedFindingId ? findingReviews[selectedFindingId] : undefined;
-    setReviewDraft(review ? {
-      status: review.status,
-      note: review.note,
-      next_check: review.next_check,
-      review_after: review.review_after,
-      expected_direction: review.expected_direction,
-      user_confirmed_target: review.user_confirmed_target ?? null,
-      verdict: review.verdict ?? null,
-      correction: review.correction ?? null,
-    } : emptyReviewDraft);
-    setReviewError("");
-  }, [findingReviews, selectedFindingId]);
-
-  useEffect(() => {
-    setRemeasurement(null);
-    setRemeasureError("");
-    setFollowupLogId("");
-    if (!story || !selectedFindingId || !findingReviews[selectedFindingId]) return;
-    let current = true;
-    listLogs(100).then((logs) => {
-      if (!current) return;
-      setFollowupLogs(logs.filter((log) => log.log_id !== story.generatedLogId && log.transformation_type === "journey_event_log"));
-    }).catch((error: unknown) => {
-      if (!current) return;
-      setRemeasureError(error instanceof Error ? error.message : "Later data could not be listed.");
-    });
-    return () => { current = false; };
-  }, [story?.generatedLogId, selectedFindingId, findingReviews]);
-
-  useEffect(() => {
-    if (!story) return;
-
-    const syncSelection = () => {
-      const params = new URLSearchParams(window.location.search);
-      const sourceKey = params.get("source");
-      const caseId = params.get("case");
-      const findingId = params.get("finding");
-      const contextFindingId = params.get("context_finding");
-      const stageId = params.get("stage");
-      const requestedFindingId = contextFindingId ?? findingId;
-      const requestedFinding = story.findings.find((item) => item.findingId === requestedFindingId) ?? null;
-      const caseFindings = caseId ? story.findings.filter((item) => item.affectedCaseIds.includes(caseId)) : [];
-      const sourceFindings = sourceKey
-        ? story.findings.filter((item) => item.evidenceRefs.some((reference) => sourceReferenceKey(reference) === sourceKey))
-        : [];
-      const finding = sourceKey
-        ? requestedFinding ?? (sourceFindings.length === 1 ? sourceFindings[0] : null)
-        : caseId
-          ? requestedFinding ?? (caseFindings.length === 1 ? caseFindings[0] : null)
-          : requestedFinding;
-      const source = sourceKey && finding
-        ? finding.evidenceRefs.find((reference) => sourceReferenceKey(reference) === sourceKey) ?? null
-        : null;
-      const validCaseId = caseId && finding?.affectedCaseIds.includes(caseId) ? caseId : source?.case_id ?? null;
-      const validStageId = stageId && story.stages.some((stage) => stage.stageId === stageId) ? stageId : null;
-      setInvalidSelection(Boolean(
-        (requestedFindingId && !requestedFinding)
-        || (caseId && !validCaseId)
-        || (sourceKey && !source)
-        || (stageId && !validStageId)
-        || (stageId && finding && !finding.stageIds.includes(stageId))
-        || (caseId && sourceKey)
-        || (findingId && contextFindingId && findingId !== contextFindingId),
-      ));
-
-      setSourceReference(source);
-      setSelectedCaseId(validCaseId);
-      setSelectedFindingId(finding?.findingId ?? null);
-      setSelectedStageId(finding?.stageIds[0] ?? validStageId);
-    };
-
-    syncSelection();
-    window.addEventListener("popstate", syncSelection);
-    return () => window.removeEventListener("popstate", syncSelection);
-  }, [story]);
-
-  useEffect(() => {
-    const anchor = window.location.hash.slice(1)
-      || (sourceReference ? "source-row-title" : selectedCaseId ? "selected-case-title" : selectedFindingId ? "selected-finding" : "");
-    if (!anchor) return;
-    window.requestAnimationFrame(() => document.getElementById(anchor)?.scrollIntoView({ block: "start" }));
-  }, [selectedCaseId, selectedFindingId, selectedStageId, sourceReference]);
-
-  useEffect(() => {
-    if (!story || !selectedCaseId) {
-      setCaseDetail(null);
-      setCaseError("");
-      return;
-    }
-
-    let current = true;
-    setCaseDetail(null);
-    setCaseError("");
-    getCaseDetail(story.generatedLogId, selectedCaseId)
-      .then((detail) => { if (current) setCaseDetail(detail); })
-      .catch((error: unknown) => {
-        if (current) setCaseError(error instanceof Error ? error.message : "This case could not be loaded.");
-      });
-    return () => { current = false; };
-  }, [selectedCaseId, story]);
-
-  useEffect(() => {
-    if (!story) return;
-    let current = true;
-    setProcessMap(null);
-    setMapError("");
-    getProcessMap(story.generatedLogId, processMapMetric)
-      .then((map) => { if (current) setProcessMap(map); })
-      .catch((error: unknown) => {
-        if (current) setMapError(error instanceof Error ? error.message : "The process map could not be loaded.");
-      });
-    return () => { current = false; };
-  }, [processMapMetric, story?.generatedLogId]);
-
-  useEffect(() => {
-    if (!story) return;
-    let current = true;
-    getVariants(story.generatedLogId, 50)
-      .then((response) => { if (current) setVariants(response); })
-      .catch(() => { if (current) setVariants(null); });
-    return () => { current = false; };
-  }, [story?.generatedLogId]);
-
-  useEffect(() => {
-    if (!story || !requestedUrlRunId) {
-      setRunRestoreStatus("idle");
-      return;
-    }
-    const expectedLogId = story.generatedLogId;
-    const key = `${expectedLogId}:${requestedUrlRunId}`;
-    if (restoredRunKeyRef.current === key) return;
-    if (runRestoreRequestRef.current?.key !== key) {
-      runRestoreRequestRef.current = { key, promise: getRun(requestedUrlRunId) };
-    }
-
-    let current = true;
-    setRunRestoreStatus("loading");
-    setRuntimeError("");
-    setRuntimeRunId(null);
-    setRuntimeEvents([]);
-    setConversation([]);
-    setConversationId(null);
-    setSelectedApprovalId(null);
-    approvalResource.reset();
-    setSelectedToolProposalId(null);
-    toolProposalResource.reset();
-    runRestoreRequestRef.current.promise
-      .then((run) => {
-        if (!current) return;
-        if (run.log_id !== expectedLogId) {
-          restoredRunKeyRef.current = key;
-          replaceCurrentRunUrl({ runId: null });
-          setRunRestoreStatus("idle");
-          setRuntimeError(tr(
-            "This saved analysis belongs to a different work file.",
-            "Diese gespeicherte Analyse gehört zu einem anderen Prozessprotokoll.",
-          ));
-          return;
-        }
-
-        const terminal = ["completed", "failed", "cancelled"].includes(run.lifecycle_status);
-        const assistantText = runAssistantText(run, tr(
-          "Traceory could not generate an interpretation. The verified Story is still available above.",
-          "Traceory konnte keine Interpretation erstellen. Die überprüfte Story ist oben weiterhin verfügbar.",
-        ));
-        restoredRunKeyRef.current = key;
-        setRuntimeRunId(run.run_id);
-        const runFindingId = typeof run.options.active_finding_id === "string"
-          ? run.options.active_finding_id
-          : null;
-        setConversation((messages) => {
-          const withQuestion = messages.some((message) => message.role === "user" && message.runId === run.run_id)
-            ? messages
-            : [...messages, { role: "user" as const, text: run.question, runId: run.run_id }];
-          return !terminal || withQuestion.some((message) => message.role === "assistant" && message.runId === run.run_id)
-            ? withQuestion
-            : [...withQuestion, {
-                role: "assistant",
-                text: assistantText,
-                runId: run.run_id,
-                runOutcome: snapshotRunOutcome(run),
-                evidenceSummary: evidenceSummaryForFinding(runFindingId),
-                ...(run.approval_id ? { approvalId: run.approval_id } : {}),
-                ...(run.tool_proposal_id ? { toolProposalId: run.tool_proposal_id } : {}),
-              }];
-        });
-        setSelectedApprovalId(run.approval_id ?? null);
-        setSelectedToolProposalId(run.tool_proposal_id ?? null);
-        setRunRestoreStatus("restored");
-      })
-      .catch((error: unknown) => {
-        if (!current) return;
-        setRunRestoreStatus("idle");
-        if (error instanceof ApiError && error.status === 404) {
-          restoredRunKeyRef.current = key;
-          replaceCurrentRunUrl({ runId: null });
-          setRuntimeError(tr(
-            "The saved analysis could not be found. The Process Story is still available.",
-            "Die gespeicherte Analyse wurde nicht gefunden. Die Process Story ist weiterhin verfügbar.",
-          ));
-        } else {
-          runRestoreRequestRef.current = null;
-          setRuntimeError(tr(
-            "The saved analysis could not be loaded. The Process Story is still available.",
-            "Die gespeicherte Analyse konnte nicht geladen werden. Die Process Story ist weiterhin verfügbar.",
-          ));
-        }
-      });
-    return () => { current = false; };
-  }, [requestedUrlRunId, story?.generatedLogId]);
-
-  useEffect(() => {
-    if (!runtimeRunId) {
-      setRuntimeEvents([]);
-      return;
-    }
-
-    let current = true;
-    getRunEvents(runtimeRunId)
-      .then((response) => { if (current) setRuntimeEvents(response.events); })
-      .catch((error: unknown) => {
-        if (current) setRuntimeError(error instanceof Error ? error.message : "Run events could not be loaded.");
-      });
-    return () => { current = false; };
-  }, [polledRun.run, runtimeRunId]);
-
-  useEffect(() => {
-    const run = polledRun.run;
-    if (!run || run.run_id !== runtimeRunId || !["completed", "failed", "cancelled"].includes(run.lifecycle_status)) return;
-    const text = runAssistantText(run, tr(
-      "Traceory could not generate an interpretation. The verified Story is still available above.",
-      "Traceory konnte keine Interpretation erstellen. Die überprüfte Story ist oben weiterhin verfügbar.",
-    ));
-    setSelectedApprovalId(run.approval_id ?? null);
-    setSelectedToolProposalId(run.tool_proposal_id ?? null);
-    setConversation((messages) => messages.some((message) => message.role === "assistant" && message.runId === run.run_id)
-      ? messages
-      : [...messages, {
-          role: "assistant",
-          text,
-          runId: run.run_id,
-          runOutcome: snapshotRunOutcome(run),
-          evidenceSummary: [...messages].reverse().find((message) => message.role === "user")?.evidenceSummary ?? null,
-          ...(run.approval_id ? { approvalId: run.approval_id } : {}),
-          ...(run.tool_proposal_id ? { toolProposalId: run.tool_proposal_id } : {}),
-        }]);
-  }, [polledRun.run, runtimeRunId]);
-
-  useEffect(() => {
-    const completedRun = polledRun.run;
-    if (completedRun?.run_id !== runtimeRunId || completedRun.runtime_status !== "needs_clarification") return;
-    window.requestAnimationFrame(() => {
-      const input = document.getElementById("process-story-question") as HTMLTextAreaElement | null;
-      input?.scrollIntoView({ behavior: "smooth", block: "center" });
-      input?.focus();
-    });
-  }, [polledRun.run?.runtime_status, polledRun.run?.run_id, runtimeRunId]);
-
-  useEffect(() => {
-    if (!sourceReference?.source_log_id || !sourceReference.source_row_number) {
-      setSourceRow(null);
-      setSourceError("");
-      return;
-    }
-
-    let current = true;
-    setSourceRow(null);
-    setSourceError("");
-    getSourceRow(sourceReference.source_log_id, sourceReference.source_row_number)
-      .then((row) => { if (current) setSourceRow(row); })
-      .catch((error: unknown) => {
-        if (current) setSourceError(error instanceof Error ? error.message : "This source row could not be loaded.");
-      });
-    return () => { current = false; };
-  }, [sourceReference]);
-
-  useEffect(() => {
-    const closePanel = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement | null;
-      if (event.key === "/" && !target?.matches("input, textarea, select, [contenteditable='true']")) {
-        event.preventDefault();
-        const input = document.getElementById("process-story-question") as HTMLTextAreaElement | null;
-        input?.scrollIntoView({ behavior: "smooth", block: "center" });
-        input?.focus();
-        return;
-      }
-      if (event.key !== "Escape") return;
-      if (sourceReference) {
-        updateStorySelection("case", selectedCaseId ?? undefined, selectedFindingId);
-        setSourceReference(null);
-      } else if (selectedCaseId) {
-        updateStorySelection("finding", selectedFindingId ?? undefined);
-        setSelectedCaseId(null);
-      } else if (selectedFindingId) {
-        updateStorySelection("stage", selectedStageId ?? undefined);
-        setSelectedFindingId(null);
-      } else if (selectedStageId) {
-        updateStorySelection();
-        setSelectedStageId(null);
-      } else return;
-      window.requestAnimationFrame(() => document.getElementById("process-story-main")?.focus());
-    };
-    window.addEventListener("keydown", closePanel);
-    return () => window.removeEventListener("keydown", closePanel);
-  }, [selectedCaseId, selectedFindingId, selectedStageId, sourceReference]);
 
   const visibleEvidence = useMemo(() => {
     const activeFinding = story?.findings.find((finding) => finding.findingId === selectedFindingId);
@@ -495,7 +116,7 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
     .map((stageId) => story?.stages.find((stage) => stage.stageId === stageId)?.label)
     .filter((label): label is string => Boolean(label)) ?? [];
   const mapView = useMemo(
-    () => adaptProcessMap(processMap, processMapMetric, 5, variants, focusedStageLabels),
+    () => adaptProcessMap(processMap, processMapMetric, 5, variants, focusedStageLabels, "horizontal", "complete"),
     [focusedStageLabels.join("|"), processMap, processMapMetric, variants, localeTag()],
   );
   const storyMapNodes = useMemo(() => {
@@ -507,24 +128,12 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
         ...node,
         data: {
           ...node.data,
-          onSelect: () => {
-            updateStorySelection("stage", stage.stageId);
-            setSelectedStageId(stage.stageId);
-            setSelectedFindingId(null);
-            setSelectedCaseId(null);
-            setSourceReference(null);
-          },
+          onSelect: () => storySelection.selectStage(stage.stageId),
         },
       };
     });
   }, [mapView.nodes, story?.stages]);
   const focusedMapNodes = mapView.nodes.filter((node) => node.data.isHighlighted).map((node) => ({ id: node.id }));
-
-  useEffect(() => {
-    if (activeFindingForMap) {
-      setProcessMapMetric(activeFindingForMap.findingType === "long_wait" ? "performance" : "frequency");
-    }
-  }, [activeFindingForMap?.findingId]);
 
   if (state === "loading") {
     return (
@@ -599,6 +208,11 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
   };
   const orderedStages = [...story.stages].sort((left, right) => left.position - right.position);
   const stagesById = new Map(orderedStages.map((stage) => [stage.stageId, stage]));
+  const longestTransition = [...story.transitions]
+    .filter((transition) => transition.medianWaitingSeconds != null)
+    .sort((left, right) => (right.medianWaitingSeconds ?? 0) - (left.medianWaitingSeconds ?? 0))[0];
+  const longestTransitionSource = longestTransition ? stagesById.get(longestTransition.sourceStageId)?.label : null;
+  const longestTransitionTarget = longestTransition ? stagesById.get(longestTransition.targetStageId)?.label : null;
   const primaryStages = story.primaryPathStageIds
     .map((stageId) => stagesById.get(stageId))
     .filter((stage): stage is ProcessStoryViewModel["stages"][number] => Boolean(stage));
@@ -630,189 +244,18 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
     : [];
 
   function findingDestinationHref(screen: "map" | "cases", finding: NonNullable<typeof selectedFinding>): string {
-    const params = new URLSearchParams({
-      screen,
-      log_id: story!.generatedLogId,
-      finding: finding.findingId,
-      from_story: "1",
-      priority_source: story!.priority.source,
-    });
-    if (!story!.journeyId.startsWith("log:")) params.set("journey", story!.journeyId);
-    if (screen === "map") params.set("metric", finding.findingType === "long_wait" ? "performance" : "frequency");
-    return `/?${params.toString()}`;
-  }
-
-  function selectStage(stageId: string) {
-    updateStorySelection("stage", stageId);
-    setSelectedStageId(stageId);
-    setSelectedFindingId(null);
-    setSelectedCaseId(null);
-    setSourceReference(null);
+    return buildFindingDestinationHref(story!, screen, finding);
   }
 
   function selectFinding(findingId: string) {
-    const finding = story!.findings.find((item) => item.findingId === findingId);
-    updateStorySelection("finding", findingId);
-    setSelectedFindingId(findingId);
-    setSelectedStageId(finding?.stageIds[0] ?? null);
-    setSelectedCaseId(null);
-    setSourceReference(null);
+    storySelection.selectFinding(findingId);
     setAffectedCaseLimit(5);
-    window.requestAnimationFrame(() => document.getElementById("selected-finding")?.scrollIntoView({ behavior: "smooth", block: "start" }));
-  }
-
-  function selectCase(caseId: string) {
-    updateStorySelection("case", caseId, selectedFindingId);
-    setSelectedCaseId(caseId);
-    setSourceReference(null);
-  }
-
-  function selectSource(reference: EvidenceRef) {
-    updateStorySelection("source", sourceReferenceKey(reference), selectedFindingId);
-    setSourceReference(reference);
-  }
-
-  function closeSelection(kind: StorySelectionKind) {
-    if (kind === "source" && selectedCaseId) updateStorySelection("case", selectedCaseId, selectedFindingId);
-    else if ((kind === "source" || kind === "case") && selectedFindingId) updateStorySelection("finding", selectedFindingId);
-    else if (selectedStageId) updateStorySelection("stage", selectedStageId);
-    else updateStorySelection();
-
-    if (kind === "source") setSourceReference(null);
-    else if (kind === "case") setSelectedCaseId(null);
-    else if (kind === "finding") setSelectedFindingId(null);
-    else setSelectedStageId(null);
-  }
-
-  function showFullProcess() {
-    updateStorySelection();
-    setInvalidSelection(false);
-    setSelectedFindingId(null);
-    setSelectedStageId(null);
-    setSelectedCaseId(null);
-    setSourceReference(null);
-    window.requestAnimationFrame(() => document.getElementById("process-story-main")?.focus());
   }
 
   function recoverSelection() {
     replaceCurrentRunUrl({ runId: null });
-    restoredRunKeyRef.current = null;
-    runRestoreRequestRef.current = null;
-    setRunRestoreStatus("idle");
-    setRuntimeRunId(null);
-    setRuntimeEvents([]);
-    setRuntimeError("");
-    setConversation([]);
-    setConversationId(null);
-    if (selectedFindingId) updateStorySelection("finding", selectedFindingId);
-    else if (selectedStageId) updateStorySelection("stage", selectedStageId);
-    else updateStorySelection();
-    setInvalidSelection(false);
-  }
-
-  function updateReviewTarget(field: "value" | "unit" | "evidence_reference", value: string) {
-    setReviewDraft((draft) => ({
-      ...draft,
-      user_confirmed_target: {
-        value: draft.user_confirmed_target?.value ?? "",
-        unit: draft.user_confirmed_target?.unit ?? "",
-        evidence_reference: draft.user_confirmed_target?.evidence_reference ?? "",
-        [field]: value,
-      },
-    }));
-  }
-
-  async function saveInferenceFeedback(
-    verdict: NonNullable<FindingReviewRequest["verdict"]>,
-    correction = "",
-  ) {
-    if (!story || !story.inference || !priorityFinding) return;
-    if (verdict === "corrected" && !correction.trim()) return;
-    setInferenceFeedbackState("saving");
-    setInferenceFeedbackError("");
-    try {
-      const previous = findingReviews[priorityFinding.findingId];
-      const journeyId = reviewJourneyId ?? (await createJourney([story.generatedLogId])).journey_id;
-      setReviewJourneyId(journeyId);
-      const journey = await saveFindingReview(journeyId, priorityFinding.findingId, {
-        status: previous?.status ?? "reviewing",
-        note: previous?.note ?? "",
-        next_check: previous?.next_check ?? story.inference.nextCheck,
-        review_after: previous?.review_after ?? new Date().toISOString().slice(0, 10),
-        expected_direction: previous?.expected_direction ?? "unknown",
-        user_confirmed_target: previous?.user_confirmed_target ?? null,
-        verdict,
-        correction: verdict === "corrected" ? correction.trim() : null,
-        priority_source_hint: story.priority.source,
-      });
-      setFindingReviews(journey.finding_reviews ?? {});
-      setInferenceFeedbackState("saved");
-      if (verdict === "corrected") setInferenceCorrection("");
-      if (verdict === "corrected" || verdict === "rejected") onRetry?.();
-    } catch (error) {
-      setInferenceFeedbackState("error");
-      setInferenceFeedbackError(error instanceof Error ? error.message : "This feedback could not be saved.");
-    }
-  }
-
-  async function persistReview() {
-    if (!story || !selectedFinding || story.journeyId.startsWith("log:") || !reviewDraft.next_check.trim() || !reviewDraft.review_after) return;
-    const journeyId = story.journeyId;
-    const findingId = selectedFinding.findingId;
-    const target = reviewDraft.user_confirmed_target;
-    if (target && (Boolean(target.value.trim()) !== Boolean(target.unit.trim()))) {
-      setReviewError(tr("Enter both a target value and unit, or leave both empty.", "Geben Sie Zielwert und Einheit ein oder lassen Sie beide Felder leer."));
-      return;
-    }
-    setReviewState("saving");
-    setReviewError("");
-    try {
-      const journey = await saveFindingReview(journeyId, findingId, {
-        ...reviewDraft,
-        priority_source_hint: story.priority.source,
-        note: reviewDraft.note.trim(),
-        next_check: reviewDraft.next_check.trim(),
-        user_confirmed_target: target?.value.trim() && target.unit.trim() ? {
-          value: target.value.trim(),
-          unit: target.unit.trim(),
-          evidence_reference: target.evidence_reference?.trim() || null,
-        } : null,
-      });
-      setFindingReviews(journey.finding_reviews ?? {});
-      setReviewState("idle");
-    } catch (error) {
-      setReviewState("error");
-      setReviewError(error instanceof Error ? error.message : "This review could not be saved.");
-    }
-  }
-
-  async function removeReview() {
-    if (!story || !selectedFinding || story.journeyId.startsWith("log:")) return;
-    const journeyId = story.journeyId;
-    const findingId = selectedFinding.findingId;
-    setReviewState("saving");
-    setReviewError("");
-    try {
-      const journey = await clearFindingReview(journeyId, findingId);
-      setFindingReviews(journey.finding_reviews ?? {});
-      setReviewState("idle");
-    } catch (error) {
-      setReviewState("error");
-      setReviewError(error instanceof Error ? error.message : "This review could not be cleared.");
-    }
-  }
-
-  async function compareWithLaterData() {
-    if (!story || !selectedFinding || !followupLogId || story.journeyId.startsWith("log:")) return;
-    setRemeasureState("loading");
-    setRemeasureError("");
-    try {
-      setRemeasurement(await remeasureFinding(story.journeyId, selectedFinding.findingId, followupLogId));
-      setRemeasureState("idle");
-    } catch (error) {
-      setRemeasureState("error");
-      setRemeasureError(error instanceof Error ? error.message : "The later data could not be compared.");
-    }
+    setAskResetKey((current) => current + 1);
+    storySelection.recoverCurrentSelection();
   }
 
   function formatMeasure(value: number | null, unit: "seconds" | "share"): string {
@@ -820,94 +263,6 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
     return unit === "seconds" ? formatSeconds(value) : `${(value * 100).toLocaleString(localeTag(), { maximumFractionDigits: 1 })}%`;
   }
 
-  async function askAboutSelection() {
-    const trimmedQuestion = question.trim();
-    if (!story || !trimmedQuestion || isRunning || isSubmitting || runRestoreStatus === "loading") return;
-    setIsSubmitting(true);
-    replaceCurrentRunUrl({ runId: null });
-    restoredRunKeyRef.current = null;
-    runRestoreRequestRef.current = null;
-    setRunRestoreStatus("idle");
-    setRuntimeRunId(null);
-    setSelectedApprovalId(null);
-    approvalResource.reset();
-    setSelectedToolProposalId(null);
-    toolProposalResource.reset();
-    setRuntimeError("");
-    setRuntimeEvents([]);
-    setConversation((messages) => [...messages, { role: "user", text: trimmedQuestion, evidenceSummary: answerEvidenceSummary }]);
-    setQuestion("");
-    try {
-      const submitted = await submitRuntimeQuery(
-        story.generatedLogId,
-        trimmedQuestion,
-        conversationId,
-        {},
-        {
-          journeyId: story.journeyId,
-          storyRevision: story.storyRevision,
-          storyProjection: story.storyProjection,
-          activeStageId: selectedStageId,
-          activeFindingId: selectedFindingId,
-          activeCaseId: selectedCaseId,
-          webEvidenceMode: useWebSources ? "required" : "auto",
-        },
-      );
-      setConversationId(submitted.conversation_id ?? conversationId);
-      setRuntimeRunId(submitted.run_id);
-      restoredRunKeyRef.current = `${story.generatedLogId}:${submitted.run_id}`;
-      replaceCurrentRunUrl({
-        runId: submitted.run_id,
-        logId: story.generatedLogId,
-      });
-      setUseWebSources(false);
-    } catch (error) {
-      setConversation((messages) => {
-        const last = messages.at(-1);
-        return last?.role === "user" && last.text === trimmedQuestion ? messages.slice(0, -1) : messages;
-      });
-      setQuestion(trimmedQuestion);
-      setRuntimeError(error instanceof Error ? error.message : "Traceory could not start this question.");
-    } finally {
-      setIsSubmitting(false);
-    }
-  }
-
-  async function stopAnalysis() {
-    if (!runtimeRunId || isCancelling) return;
-    setIsCancelling(true);
-    setRuntimeError("");
-    const lastQuestion = [...conversation].reverse().find((message) => message.role === "user")?.text ?? "";
-    try {
-      await cancelRun(runtimeRunId);
-      if (lastQuestion) setQuestion(lastQuestion);
-    } catch (error) {
-      setRuntimeError(error instanceof Error ? error.message : "Traceory could not stop this analysis.");
-    } finally {
-      setIsCancelling(false);
-    }
-  }
-
-  const run = polledRun.run?.run_id === runtimeRunId ? polledRun.run : null;
-  const isRunning = Boolean(runtimeRunId && (!run || !["completed", "failed", "cancelled"].includes(run.lifecycle_status)));
-  const phases: AskPhase[] = ["Plan", "Evidence", "Answer"];
-  const phaseLabels: Record<AskPhase, string> = {
-    Plan: tr("Understand question", "Frage verstehen"),
-    Evidence: tr("Check evidence", "Nachweise prüfen"),
-    Answer: tr("Write answer", "Antwort schreiben"),
-  };
-  const phaseStatusLabels: Record<AskPhaseStatus, string> = {
-    waiting: tr("waiting", "wartet"),
-    active: tr("active", "aktiv"),
-    complete: tr("complete", "abgeschlossen"),
-    degraded: tr("degraded", "eingeschränkt"),
-    failed: tr("failed", "fehlgeschlagen"),
-  };
-  const suggestedQuestions = selectedFinding
-    ? [tr("Why are these affected?", "Warum sind diese Vorgänge betroffen?"), tr("What should I check first?", "Was sollte ich zuerst prüfen?"), tr("Search the web for examples and sources.", "Im Web nach Beispielen und Quellen suchen.")]
-    : selectedStage
-      ? [tr("What happens at this step?", "Was passiert in diesem Schritt?"), tr("What should I check here?", "Was sollte ich hier prüfen?")]
-      : [tr("Which problem matters most?", "Welches Problem ist am wichtigsten?"), tr("What should I do first?", "Was sollte ich zuerst tun?"), tr("Search the web for examples and sources.", "Im Web nach Beispielen und Quellen suchen.")];
   const reviewPriorityLabel = selectedReview?.priority_source === "ai"
     ? tr("AI prioritized", "Von KI priorisiert")
     : selectedReview?.priority_source === "deterministic_fallback"
@@ -916,37 +271,6 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
   const reviewComparison = selectedFinding?.comparison
     ? `${tr("Typical", "Typisch")}: ${formatSeconds(selectedFinding.comparison.typicalMedianWaitingSeconds)} / ${tr("Flagged", "Markiert")}: ${formatSeconds(selectedFinding.comparison.flaggedMedianWaitingSeconds)}`
     : tr("No comparison is available for this finding.", "Für diesen Hinweis ist kein Vergleich verfügbar.");
-  function evidenceSummaryForFinding(findingId: string | null): ConversationEvidenceSummary | null {
-    const finding = story?.findings.find((item) => item.findingId === findingId);
-    if (!finding) return null;
-    return {
-      affectedCountLabel: `${finding.affectedCaseCount.toLocaleString(localeTag())} ${tr("affected items", "betroffene Vorgänge")}`,
-      affectedItemsHref: findingDestinationHref("cases", finding),
-      affectedLabel: tr("Affected items", "Betroffene Vorgänge"),
-      affectedSeconds: finding.comparison?.flaggedMedianWaitingSeconds ?? null,
-      affectedValue: formatSeconds(finding.comparison?.flaggedMedianWaitingSeconds ?? null),
-      correctionHref: "#process-story-explanation",
-      evidenceHref: "#finding-evidence",
-      typicalLabel: tr("Typical items", "Typische Vorgänge"),
-      typicalSeconds: finding.comparison?.typicalMedianWaitingSeconds ?? null,
-      typicalValue: formatSeconds(finding.comparison?.typicalMedianWaitingSeconds ?? null),
-    };
-  }
-  const answerEvidenceSummary: ConversationEvidenceSummary | null = selectedFinding ? {
-    affectedCountLabel: tr(
-      `${selectedFinding.affectedCaseCount.toLocaleString(localeTag())} affected items`,
-      `${selectedFinding.affectedCaseCount.toLocaleString(localeTag())} betroffene Vorgänge`,
-    ),
-    affectedItemsHref: findingDestinationHref("cases", selectedFinding),
-    affectedLabel: tr("Affected items", "Betroffene Vorgänge"),
-    affectedSeconds: selectedFinding.comparison?.flaggedMedianWaitingSeconds ?? null,
-    affectedValue: formatSeconds(selectedFinding.comparison?.flaggedMedianWaitingSeconds ?? null),
-    correctionHref: "#process-story-explanation",
-    evidenceHref: "#finding-evidence",
-    typicalLabel: tr("Typical items", "Typische Vorgänge"),
-    typicalSeconds: selectedFinding.comparison?.typicalMedianWaitingSeconds ?? null,
-    typicalValue: formatSeconds(selectedFinding.comparison?.typicalMedianWaitingSeconds ?? null),
-  } : null;
   const reviewSummaryText = selectedFinding && selectedReview ? [
     "Traceory Review summary",
     `${tr("Process", "Prozess")}: ${localizedStoryTitle}`,
@@ -970,79 +294,14 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
     ? `data:text/plain;charset=utf-8,${encodeURIComponent(reviewSummaryText)}`
     : "";
   const askPanel = (
-    <section className="process-story-ask" id="process-story-ask" aria-labelledby="process-story-ask-title">
-      <div>
-        <p className="eyebrow">{tr("Ask Traceory", "Traceory fragen")} <span className="process-story-shortcut-hint">{tr("Press", "Taste")} <kbd className="process-story-shortcut" title={tr("Keyboard shortcut", "Tastenkürzel")}>/</kbd> {tr("to focus", "zum Öffnen")}</span></p>
-        <h2 id="process-story-ask-title">{selectedFinding ? tr("Ask about this issue", "Zu diesem Problem fragen") : tr("Ask about your work", "Zu Ihren Abläufen fragen")}</h2>
-      </div>
-      {runRestoreStatus === "loading" && (
-        <p aria-label={tr("Loading saved analysis", "Gespeicherte Analyse wird geladen")} className="run-restore-loading" role="status">
-          <LoaderCircle className="spin" size={16} />
-          {tr("Loading saved analysis…", "Gespeicherte Analyse wird geladen…")}
-        </p>
-      )}
-      {runRestoreStatus === "restored" && (
-        <p className="recovered-run-notice" role="status">
-          <strong>{tr("Recovered saved analysis", "Gespeicherte Analyse wiederhergestellt")}</strong>
-          <span>{tr(
-            "Recovered one saved analysis from this link. Earlier chat messages were not restored.",
-            "Eine gespeicherte Analyse wurde über diesen Link wiederhergestellt. Frühere Chatnachrichten wurden nicht wiederhergestellt.",
-          )}</span>
-        </p>
-      )}
-      <div className="process-story-suggested-questions" aria-label={tr("Suggested questions", "Vorgeschlagene Fragen")}>
-        {suggestedQuestions.map((suggestion) => <button className="ghost" key={suggestion} onClick={() => {
-          setQuestion(suggestion);
-          setUseWebSources(/search the web|im web suchen/i.test(suggestion));
-        }} type="button">{suggestion}</button>)}
-      </div>
-      <StoryConversation
-        approvalResource={approvalResource}
-        messages={conversation}
-        onSelectApproval={setSelectedApprovalId}
-        onSelectToolProposal={setSelectedToolProposalId}
-        selectedApprovalId={selectedApprovalId}
-        selectedToolProposalId={selectedToolProposalId}
-        toolProposalResource={toolProposalResource}
-      />
-      {isRunning && (
-        <div className="process-story-run-status" aria-live="polite">
-          <div className="process-story-run-progress" aria-label={tr("Analysis progress", "Analysefortschritt")}>
-            {phases.map((phase) => {
-              const status = phaseStatus(phase, runtimeEvents, run);
-              const label = phaseLabels[phase];
-              const statusLabel = phaseStatusLabels[status];
-              return <span aria-label={`${label}: ${statusLabel}`} className={status} key={phase}><strong>{label}</strong><small>{statusLabel}</small></span>;
-            })}
-          </div>
-          <small>{tr("This may take about a minute. You can keep reviewing the evidence.", "Dies kann etwa eine Minute dauern. Sie können die Nachweise weiter prüfen.")}</small>
-          <button className="ghost process-story-cancel-run" disabled={isCancelling || run?.lifecycle_status === "cancelling"} onClick={() => void stopAnalysis()} type="button">
-            {isCancelling || run?.lifecycle_status === "cancelling" ? tr("Stopping…", "Wird beendet…") : tr("Stop analysis", "Analyse beenden")}
-          </button>
-        </div>
-      )}
-      {runtimeError && <StoryError message={runtimeError} />}
-      {polledRun.error && <StoryError message={polledRun.error} />}
-      <form className="process-story-ask-form" onSubmit={(event) => { event.preventDefault(); void askAboutSelection(); }}>
-        <label className="sr-only" htmlFor="process-story-question">{tr("Question about your work", "Frage zu Ihren Abläufen")}</label>
-        <textarea
-          aria-keyshortcuts="/"
-          id="process-story-question"
-          onChange={(event) => setQuestion(event.target.value)}
-          placeholder={tr("What is going wrong? What should I try first?", "Was läuft schief? Was sollte ich zuerst versuchen?")}
-          value={question}
-        />
-        <label className="process-story-web-option">
-          <input checked={useWebSources} disabled={isRunning || isSubmitting} onChange={(event) => setUseWebSources(event.target.checked)} type="checkbox" />
-          <span>{tr("Use current web sources", "Aktuelle Webquellen verwenden")}</span>
-        </label>
-        <button disabled={!question.trim() || isRunning || isSubmitting || runRestoreStatus === "loading"} type="submit">
-          {isRunning || isSubmitting ? tr("Analyzing…", "Analyse läuft…") : run?.runtime_status === "needs_clarification" ? tr("Continue analysis", "Analyse fortsetzen") : tr("Ask Traceory", "Traceory fragen")}
-        </button>
-      </form>
-    </section>
+    <ProcessStoryAsk
+      key={askResetKey}
+      selectedCaseId={selectedCaseId}
+      selectedFindingId={selectedFindingId}
+      selectedStageId={selectedStageId}
+      story={story}
+    />
   );
-
   const outcomeItem = "item";
   const outcomeItems = "items";
 
@@ -1084,25 +343,6 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
           </div>
         </section>
       )}
-
-      {!selectedFinding && <details className="process-story-explanation" id="process-story-explanation">
-        <summary>{tr("Explanation, alternatives, and outcome details", "Erklärung, Alternativen und Ergebnisdetails")}</summary>
-        <div>
-          <StoryInterpretation
-            evidenceLabel={evidenceLabel}
-            inferenceCorrection={inferenceCorrection}
-            inferenceFeedbackError={inferenceFeedbackError}
-            inferenceFeedbackState={inferenceFeedbackState}
-            inferenceReview={inferenceReview}
-            onCorrectionChange={setInferenceCorrection}
-            onSaveFeedback={saveInferenceFeedback}
-            onSelectFinding={selectFinding}
-            priorityFinding={priorityFinding}
-            reusedInferenceFeedback={reusedInferenceFeedback}
-            story={story}
-          />
-        </div>
-      </details>}
 
       {!story.inference && !story.terminalOutcomeSummary && <header className="process-story-header">
         <div>
@@ -1191,9 +431,39 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
         ) : priorityLoading ? (
           <p className="process-story-priority-status" role="status">{tr("Comparing evidence…", "Belege werden verglichen…")}</p>
         ) : (
-          <p>{tr("Nothing unusual found. The map is still available.", "Nichts Auffälliges gefunden. Die Karte bleibt verfügbar.")}</p>
+          <div className="process-story-neutral-finding">
+            <strong>{tr("No unusual pattern met the current checks.", "Kein ungewöhnliches Muster erfüllte die aktuellen Prüfkriterien.")}</strong>
+            <p>{longestTransition && longestTransitionSource && longestTransitionTarget
+              ? tr(
+                  `Longest median wait: ${formatSeconds(longestTransition.medianWaitingSeconds)} from ${longestTransitionSource} to ${longestTransitionTarget}.`,
+                  `Längste mediane Wartezeit: ${formatSeconds(longestTransition.medianWaitingSeconds)} von ${longestTransitionSource} bis ${longestTransitionTarget}.`,
+                )
+              : tr(
+                  `${story.scope.caseCount.toLocaleString(localeTag())} work items passed through ${story.stages.length.toLocaleString(localeTag())} steps.`,
+                  `${story.scope.caseCount.toLocaleString(localeTag())} Vorgänge durchliefen ${story.stages.length.toLocaleString(localeTag())} Schritte.`,
+                )}</p>
+          </div>
         )}
       </section>}
+
+      {!selectedFinding && <details className="process-story-explanation" id="process-story-explanation">
+        <summary>{tr("Explanation, alternatives, and outcome details", "Erklärung, Alternativen und Ergebnisdetails")}</summary>
+        <div>
+          <StoryInterpretation
+            evidenceLabel={evidenceLabel}
+            inferenceCorrection={inferenceCorrection}
+            inferenceFeedbackError={inferenceFeedbackError}
+            inferenceFeedbackState={inferenceFeedbackState}
+            inferenceReview={inferenceReview}
+            onCorrectionChange={setInferenceCorrection}
+            onSaveFeedback={findingReview.saveInferenceFeedback}
+            onSelectFinding={selectFinding}
+            priorityFinding={priorityFinding}
+            reusedInferenceFeedback={reusedInferenceFeedback}
+            story={story}
+          />
+        </div>
+      </details>}
 
       {!selectedFinding && <section className="process-story-map-disclosure" aria-labelledby="process-story-map-disclosure-title">
         <div>
@@ -1211,7 +481,7 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
           <div>
             <h2 id="process-story-flow-title">{tr("How work moves", "Arbeitsablauf")}</h2>
             {selectedFinding && (
-              <button className="ghost process-story-show-all" onClick={showFullProcess} type="button">
+              <button className="ghost process-story-show-all" onClick={storySelection.showFullProcess} type="button">
                 <RotateCcw aria-hidden="true" />
                 {tr("Show full process", "Gesamten Prozess anzeigen")}
               </button>
@@ -1235,12 +505,12 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
               fitView
               fitViewOptions={{
                 maxZoom: 1.25,
-                minZoom: 0.08,
+                minZoom: 0.6,
                 nodes: focusedMapNodes.length > 1 ? focusedMapNodes : undefined,
                 padding: selectedFinding ? 0.16 : 0.08,
               }}
               key={`${processMapMetric}-${selectedFindingId ?? "all"}-${mapView.nodes.length}-${mapView.flowEdges.length}`}
-              minZoom={0.08}
+              minZoom={0.6}
               nodes={storyMapNodes}
               nodesConnectable={false}
               nodesDraggable={false}
@@ -1250,13 +520,14 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
               proOptions={{ hideAttribution: true }}
               zoomOnScroll={false}
             >
+              <ProcessMapViewportBridge />
               <Background />
               <Controls />
             </ReactFlow>
           )}
           {mapError && hasPrimaryPath && (
             <ol className="process-story-path" aria-label={tr("Representative process route", "Repräsentative Prozessroute")}>
-              {primaryStages.map((stage) => <li key={stage.stageId}><button onClick={() => selectStage(stage.stageId)} type="button">{stage.label}</button></li>)}
+              {primaryStages.map((stage) => <li key={stage.stageId}><button onClick={() => storySelection.selectStage(stage.stageId)} type="button">{stage.label}</button></li>)}
             </ol>
           )}
           {mapError && !hasPrimaryPath && <StoryError message={mapError} />}
@@ -1293,7 +564,7 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
               <p className="eyebrow">{tr("Selected stage", "Ausgewählter Schritt")}</p>
               <h2 id="selected-stage-title">{selectedStage.label}</h2>
             </div>
-            <button className="ghost" onClick={() => closeSelection("stage")} type="button">{tr("Close", "Schließen")}</button>
+            <button className="ghost" onClick={() => storySelection.close("stage")} type="button">{tr("Close", "Schließen")}</button>
           </div>
           <p>{selectedStage.caseCount.toLocaleString(localeTag())} {tr("items reached this step.", "Vorgänge erreichten diesen Schritt.")}</p>
           <div className="process-story-stage-connections">
@@ -1336,7 +607,7 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
               <p className="eyebrow">{tr("What we found", "Was wir gefunden haben")}</p>
               <h2 id="selected-finding-title">{tr(selectedFinding.title, selectedFinding.titleDe ?? selectedFinding.title)}</h2>
             </div>
-            <button className="ghost" onClick={showFullProcess} type="button">{tr("Back to issues", "Zurück zu den Problemen")}</button>
+            <button className="ghost" onClick={storySelection.showFullProcess} type="button">{tr("Back to issues", "Zurück zu den Problemen")}</button>
           </div>
           <p className="process-story-finding-fact">{tr(selectedFinding.observedFact, selectedFinding.observedFactDe ?? selectedFinding.observedFact)}</p>
           {selectedFinding.segmentConcentration && (
@@ -1367,7 +638,7 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
                 </p>
               )}
               {reviewError && <StoryError message={reviewError} />}
-              <form className="process-story-review-form" onSubmit={(event) => { event.preventDefault(); void persistReview(); }}>
+              <form className="process-story-review-form" onSubmit={(event) => { event.preventDefault(); void findingReview.persist(); }}>
                 <label>
                   <span>{tr("Status", "Status")}</span>
                   <select value={reviewDraft.status} onChange={(event) => setReviewDraft((draft) => ({ ...draft, status: event.target.value as FindingReviewRequest["status"] }))}>
@@ -1404,14 +675,14 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
                 <details className="process-story-review-target process-story-review-wide">
                   <summary>{tr("Add a target (optional)", "Ziel hinzufügen (optional)")}</summary>
                   <div>
-                    <label><span>{tr("Value", "Wert")}</span><input value={reviewDraft.user_confirmed_target?.value ?? ""} onChange={(event) => updateReviewTarget("value", event.target.value)} /></label>
-                    <label><span>{tr("Unit", "Einheit")}</span><input value={reviewDraft.user_confirmed_target?.unit ?? ""} onChange={(event) => updateReviewTarget("unit", event.target.value)} /></label>
-                    <label><span>{tr("Where did this target come from?", "Woher kommt dieses Ziel?")}</span><input value={reviewDraft.user_confirmed_target?.evidence_reference ?? ""} onChange={(event) => updateReviewTarget("evidence_reference", event.target.value)} /></label>
+                    <label><span>{tr("Value", "Wert")}</span><input value={reviewDraft.user_confirmed_target?.value ?? ""} onChange={(event) => findingReview.updateTarget("value", event.target.value)} /></label>
+                    <label><span>{tr("Unit", "Einheit")}</span><input value={reviewDraft.user_confirmed_target?.unit ?? ""} onChange={(event) => findingReview.updateTarget("unit", event.target.value)} /></label>
+                    <label><span>{tr("Where did this target come from?", "Woher kommt dieses Ziel?")}</span><input value={reviewDraft.user_confirmed_target?.evidence_reference ?? ""} onChange={(event) => findingReview.updateTarget("evidence_reference", event.target.value)} /></label>
                   </div>
                 </details>
                 <div className="process-story-review-actions process-story-review-wide">
                   <button disabled={reviewState === "saving" || !reviewDraft.next_check.trim() || !reviewDraft.review_after} type="submit">{reviewState === "saving" ? tr("Saving…", "Wird gespeichert…") : tr("Save", "Speichern")}</button>
-                  {selectedReview && <button className="ghost" disabled={reviewState === "saving"} onClick={() => void removeReview()} type="button">{tr("Remove", "Löschen")}</button>}
+                  {selectedReview && <button className="ghost" disabled={reviewState === "saving"} onClick={() => void findingReview.remove()} type="button">{tr("Remove", "Löschen")}</button>}
                 </div>
               </form>
 
@@ -1448,12 +719,12 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
                     <div className="process-story-remeasure-controls">
                       <label>
                         <span>{tr("Later data", "Spätere Daten")}</span>
-                        <select value={followupLogId} onChange={(event) => { setFollowupLogId(event.target.value); setRemeasurement(null); }}>
+                        <select value={followupLogId} onChange={(event) => { setFollowupLogId(event.target.value); findingReview.clearRemeasurement(); }}>
                           <option value="">{tr("Choose a generated work file", "Erzeugte Arbeitsdatei auswählen")}</option>
                           {followupLogs.map((log) => <option key={log.log_id} value={log.log_id}>{log.original_filename} · {formatStoryDate(log.created_at)}</option>)}
                         </select>
                       </label>
-                      <button disabled={!followupLogId || remeasureState === "loading"} onClick={() => void compareWithLaterData()} type="button">
+                      <button disabled={!followupLogId || remeasureState === "loading"} onClick={() => void findingReview.compareWithLaterData()} type="button">
                         {remeasureState === "loading" ? tr("Checking…", "Prüfung läuft…") : tr("Check change", "Änderung prüfen")}
                       </button>
                     </div>
@@ -1514,7 +785,7 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
                   aria-expanded={selectedCaseId === caseId}
                   aria-pressed={selectedCaseId === caseId}
                   className="process-story-list-item"
-                  onClick={() => selectCase(caseId)}
+                  onClick={() => storySelection.selectCase(caseId)}
                   type="button"
                 >
                   <strong>{caseId}</strong>
@@ -1539,7 +810,7 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
                         {visibleEvidence.map((reference) => {
                           const available = reference.source_type === "event_log" && reference.source_log_id && reference.source_row_number;
                           return (
-                            <button className="process-story-list-item" disabled={!available} key={sourceReferenceKey(reference)} onClick={() => selectSource(reference)} type="button">
+                            <button className="process-story-list-item" disabled={!available} key={sourceReferenceKey(reference)} onClick={() => storySelection.selectSource(reference)} type="button">
                               <strong>{reference.label}</strong>
                               <span>{available ? `${reference.source_filename ?? tr("Source file", "Quelldatei")}, ${tr("row", "Zeile")} ${reference.source_row_number}` : tr("Source row unavailable", "Quellzeile nicht verfügbar")}</span>
                             </button>
@@ -1551,7 +822,7 @@ export function ProcessStoryView({ story, state = "ready", errorMessage, onRetry
                       <section className="process-story-source" aria-live="polite" aria-labelledby="source-row-title">
                         <div className="process-story-panel-header">
                           <h3 id="source-row-title">{tr("Source row", "Quellzeile")}</h3>
-                          <button className="ghost" onClick={() => closeSelection("source")} type="button">{tr("Back", "Zurück")}</button>
+                          <button className="ghost" onClick={() => storySelection.close("source")} type="button">{tr("Back", "Zurück")}</button>
                         </div>
                         {sourceError && <StoryError message={sourceError} />}
                         {!sourceError && !sourceRow && <p>{tr("Loading source row…", "Quellzeile wird geladen…")}</p>}

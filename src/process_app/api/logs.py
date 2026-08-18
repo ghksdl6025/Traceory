@@ -19,6 +19,7 @@ from process_app.schemas.api_log_profile import (
 )
 from process_app.schemas.api_logs import LogProcessContext, LogStructureConfirmation, LogUploadResponse
 from process_app.schemas.api_process_map import ProcessMapResponse
+from process_app.schemas.api_process_replay import ProcessReplayResponse
 from process_app.schemas.api_process_story import ProcessStory
 from process_app.services.log_profile_service import LogProfileService
 from process_app.services.log_service import LogService, LogUploadError
@@ -27,6 +28,7 @@ from process_app.services.process_context_service import (
     ProcessContextService,
 )
 from process_app.services.process_map_service import ProcessMapService
+from process_app.services.process_replay_service import ProcessReplayService
 from process_app.services.process_story_service import ProcessStoryError, ProcessStoryService
 
 
@@ -37,7 +39,7 @@ def case_filter_context(
     filter_key: str | None = Query(default=None),
     start_time: str | None = Query(default=None),
     end_time: str | None = Query(default=None),
-    variant: str | None = Query(default=None),
+    variant: list[str] | None = Query(default=None),
     min_duration_seconds: float | None = Query(default=None, ge=0),
     max_duration_seconds: float | None = Query(default=None, ge=0),
     activity: str | None = Query(default=None),
@@ -48,7 +50,8 @@ def case_filter_context(
         preset=filter_key,
         start_time=start_time,
         end_time=end_time,
-        variant=variant,
+        variant=variant[0] if variant and len(variant) == 1 else None,
+        variants=variant or [],
         min_duration_seconds=min_duration_seconds,
         max_duration_seconds=max_duration_seconds,
         activity=activity,
@@ -279,9 +282,12 @@ def compare_variants(
 
 
 @router.get("/{log_id}/profile", response_model=LogProfileResponse)
-def profile_log(log_id: str) -> LogProfileResponse:
+def profile_log(
+    log_id: str,
+    filter_context: CaseFilterContext = Depends(case_filter_context),
+) -> LogProfileResponse:
     try:
-        profile = LogProfileService().profile(log_id)
+        profile = LogProfileService().profile(log_id, filter_context=filter_context)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=error_detail("invalid_csv", str(exc))) from exc
     if profile is None:
@@ -303,6 +309,25 @@ def process_map(
             metric=metric,  # type: ignore[arg-type]
             max_nodes=max_nodes,
             max_edges=max_edges,
+            filter_context=filter_context,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=error_detail("invalid_csv", str(exc))) from exc
+    if result is None:
+        raise HTTPException(status_code=404, detail=error_detail("log_not_found", "Log not found"))
+    return result
+
+
+@router.get("/{log_id}/process-replay", response_model=ProcessReplayResponse)
+def process_replay(
+    log_id: str,
+    frame_limit: int = Query(default=180, ge=2, le=360),
+    filter_context: CaseFilterContext = Depends(case_filter_context),
+) -> ProcessReplayResponse:
+    try:
+        result = ProcessReplayService().build(
+            log_id,
+            frame_limit=frame_limit,
             filter_context=filter_context,
         )
     except ValueError as exc:

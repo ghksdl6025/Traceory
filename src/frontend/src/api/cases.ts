@@ -9,8 +9,12 @@ import type {
 export function caseFilterParams(context: CaseFilterContext = {}): URLSearchParams {
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(context)) {
-    if (value !== null && value !== undefined && value !== "") {
-      params.set(key === "preset" ? "filter_key" : key, String(value));
+    if (value === null || value === undefined || value === "") continue;
+    const queryKey = key === "preset" ? "filter_key" : key === "variants" ? "variant" : key;
+    if (Array.isArray(value)) {
+      value.filter(Boolean).forEach((item) => params.append(queryKey, String(item)));
+    } else {
+      params.set(queryKey, String(value));
     }
   }
   return params;

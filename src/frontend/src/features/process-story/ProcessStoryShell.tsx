@@ -57,15 +57,19 @@ function storyTour(screen: StoryScreen, hasPriorityFinding: boolean): GuidedTour
   return [
     {
       title: tr("Start here", "Hier starten"),
-      body: tr("See your work and the first problem.", "Sehen Sie Ihre Abläufe und das erste Problem."),
+      body: hasPriorityFinding
+        ? tr("See your work and the first issue to review.", "Sehen Sie Ihre Abläufe und den ersten zu prüfenden Hinweis.")
+        : tr("Confirm the file summary, then open the process overview.", "Bestätigen Sie die Dateiübersicht und öffnen Sie dann die Prozessübersicht."),
     },
     ...(hasPriorityFinding ? [{
       title: tr("Look at this problem first", "Dieses Problem zuerst ansehen"),
       body: tr("Traceory picked this from the work data. Open it to see where it happens.", "Traceory hat dies aus den Arbeitsdaten gewählt. Öffnen Sie es und sehen Sie, wo es passiert."),
     }] : []),
     {
-      title: tr("Open the problem", "Problem öffnen"),
-      body: tr("See the problem, map, and evidence.", "Sehen Sie Problem, Karte und Belege."),
+      title: hasPriorityFinding ? tr("Open the issue", "Hinweis öffnen") : tr("Open the overview", "Übersicht öffnen"),
+      body: hasPriorityFinding
+        ? tr("See the issue, map, and evidence.", "Sehen Sie Hinweis, Karte und Belege.")
+        : tr("See the process summary and the longest observed wait.", "Sehen Sie die Prozessübersicht und die längste beobachtete Wartezeit."),
     },
   ];
 }
@@ -437,7 +441,9 @@ export function ProcessStoryShell() {
           ) : story ? (
             <>
               <h2 id="story-home-title">{tr(`${storyName} is ready`, `${storyName} ist bereit`)}</h2>
-              <p>{tr("Check what Traceory read before opening the first problem.", "Prüfen Sie, was Traceory gelesen hat, bevor Sie das erste Problem öffnen.")}</p>
+              <p>{priorityFinding
+                ? tr("Check what Traceory read before opening the first issue.", "Prüfen Sie, was Traceory gelesen hat, bevor Sie den ersten Hinweis öffnen.")
+                : tr("Check what Traceory read before opening the process overview.", "Prüfen Sie, was Traceory gelesen hat, bevor Sie die Prozessübersicht öffnen.")}</p>
               {priorityFinding && (
                 <div className="process-story-home-finding">
                   <span className="eyebrow">{tr("Check this first", "Zuerst prüfen")}</span>
@@ -471,7 +477,9 @@ export function ProcessStoryShell() {
               </details>
               <div className="process-story-screen-actions">
                 <button className="primary-button" data-tour="continue-story" onClick={() => navigate("process")} type="button">
-                  {tr("View first problem", "Erstes Problem ansehen")}
+                  {priorityFinding
+                    ? tr("Review first issue", "Ersten Hinweis prüfen")
+                    : tr("Open process overview", "Prozessübersicht öffnen")}
                 </button>
               </div>
             </>

@@ -33,7 +33,7 @@ export function OnboardingGuide({
     getAppSettings().then((next) => {
       setSettings(next);
       setModel(next.openai_model);
-      setProvider(next.ai_setup_complete ? next.ai_provider : null);
+      setProvider(next.ai_setup_complete ? next.ai_provider : "none");
     }).catch(() => {
       setProvider("none");
       setSettingsLoadFailed(true);
@@ -168,13 +168,13 @@ export function OnboardingGuide({
               <label className={provider === "none" ? "ai-provider-option selected" : "ai-provider-option"}>
                 <input autoFocus checked={provider === "none"} name="ai-provider" onChange={() => setProvider("none")} type="radio" />
                 <span className="ai-provider-option-icon"><ShieldCheck /></span>
-                <span className="ai-provider-option-copy"><strong>{tr("Continue without AI", "Ohne KI fortfahren")}</strong><small>{tr("Uses deterministic analysis only. No data is sent to an AI provider.", "Verwendet nur deterministische Analyse. Es werden keine Daten an einen KI-Anbieter gesendet.")}</small></span>
+                <span className="ai-provider-option-copy"><strong>{tr("Continue without AI", "Ohne KI fortfahren")} <em>{tr("Recommended", "Empfohlen")}</em></strong><small>{tr("Uses deterministic analysis only. No data is sent to an AI provider.", "Verwendet nur deterministische Analyse. Es werden keine Daten an einen KI-Anbieter gesendet.")}</small></span>
                 <span aria-hidden="true" className="ai-provider-option-check"><Check /></span>
               </label>
               <label className={provider === "openai" ? "ai-provider-option selected" : "ai-provider-option"}>
                 <input checked={provider === "openai"} name="ai-provider" onChange={() => setProvider("openai")} type="radio" />
                 <span className="ai-provider-option-icon"><Bot /></span>
-                <span className="ai-provider-option-copy"><strong>OpenAI</strong><small>{tr("Full AI prioritization, explanations, Agent, and web evidence. Requires your API key.", "Vollständige KI-Priorisierung, Erklärungen, Agent und Webquellen. Erfordert Ihren API-Schlüssel.")}</small></span>
+                <span className="ai-provider-option-copy"><strong>OpenAI</strong><small>{tr("Adds ranked findings, explanations, follow-up questions, and current web sources. Requires your API key.", "Fügt priorisierte Befunde, Erklärungen, Rückfragen und aktuelle Webquellen hinzu. Erfordert Ihren API-Schlüssel.")}</small></span>
                 <span aria-hidden="true" className="ai-provider-option-check"><Check /></span>
               </label>
               {provider === "openai" && (
@@ -208,7 +208,7 @@ export function OnboardingGuide({
           {step === 0 ? (
             <button disabled={saving || settingsLoading || !provider} onClick={() => void saveChoice()} type="button">
               {saving
-                ? tr("Saving...", "Speichern...")
+                ? tr("Saving…", "Speichern…")
                 : settingsLoadFailed && provider === "none"
                   ? tr("Continue offline", "Offline fortfahren")
                   : tr("Save and continue", "Speichern und fortfahren")}

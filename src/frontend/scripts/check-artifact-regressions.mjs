@@ -5,7 +5,10 @@ const source = (path) => readFileSync(new URL(`../src/${path}`, import.meta.url)
 const types = source("types/api.ts");
 const adapter = source("adapters/artifactAdapter.ts");
 const agent = source("workbench/WorkbenchAgent.tsx");
-const provider = source("workbench/WorkbenchProvider.tsx");
+const provider = [
+  source("workbench/WorkbenchProvider.tsx"),
+  source("workbench/useWorkbenchRuntime.ts"),
+].join("\n");
 const storyShell = source("features/process-story/ProcessStoryShell.tsx");
 const client = source("api/client.ts");
 const artifactScreen = agent.slice(agent.indexOf("export function ArtifactsScreen"), agent.indexOf("function RightAgentPanel"));
@@ -50,7 +53,7 @@ for (const state of ["!activeRun", 'artifactsStatus === "loading"', 'lifecycle_s
 assert(provider.includes("artifactRequestRef"));
 assert(provider.includes("activeRunIdRef.current !== nextRunId"));
 assert(provider.includes("setArtifacts([])"));
-assert(provider.includes("if (!activeRun) return"));
+assert(provider.includes('setArtifactsStatus(activeRun ? "loading" : "idle")'));
 assert(provider.includes("if (activeRun) await loadArtifacts(activeRun.run_id)"));
 
 assert(storyShell.includes("readRunIdFromUrl()"));
